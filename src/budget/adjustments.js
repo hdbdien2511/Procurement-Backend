@@ -1,0 +1,156 @@
+const { Router } = require('express');
+const { z } = require('zod');
+const { audit } = require('../audit');
+const { assertDivision, authenticate, hasGlobalScope, requireRole } = require('../auth/middleware');
+const { pool, tx } = require('../db');
+const { E6_MESSAGE, h, HttpError } = require('../http');
+const { hasEnough, lockActiveLine } = require('./ledger');
+
+const adjustmentsRouter = Router();
+adjustmentsRouter.use(authenticate);
+
+async function lineDivision(c, lineId) {
+  const r = await c.query(
+    `SELECT p.division FROM budget_lines l JOIN budget_plans p ON p.id = l.plan_id
+     WHERE l.id = $1 AND p.status = 'ACTIVE'`,
+    [lineId],
+  );
+  if (!r.rows[0]) throw new HttpError(404, 'LINE_NOT_ACTIVE', 'Dòng ngân sách không tồn tại hoặc chưa đang hiệu lực.');
+  return r.rows[0].division;
+}
+
+const createSchema = z.object({
+  type: z.enum(['SUPPLEMENT', 'TRANSFER', 'ADJUST']),
+  sourceLineId: z.number().int().nullish(),
+  targetLineId: z.number().int().nullish(),
+  amount: z.number().positive().max(1e15),
+  reason: z.string().trim().min(1).max(1000),
+});
+
+adjustmentsRouter.post(
+  '/',
+  requireRole('REQUESTER', 'BUDGET_OWNER'),
+  h(async (req, res) => {
+    const user = req.user;
+    const b = createSchema.parse(req.body);
+    const src = b.sourceLineId ?? null;
+    const tgt = b.targetLineId ?? null;
+    const shapeOk =
+      (b.type === 'SUPPLEMENT' && tgt !== null && src === null) ||
+      (b.type === 'TRANSFER' && tgt !== null && src !== null && tgt !== src) ||
+      (b.type === 'ADJUST' && src !== null && tgt === null);
+    if (!shapeOk) throw new HttpError(400, 'VALIDATION', 'Nguồn/đích không phù hợp với loại đề nghị.');
+
+    const id = await tx(async (c) => {
+      if (src !== null) {
+        assertDivision(user, await lineDivision(c, src));
+        const bal = await hasEnough(c, src, b.amount);
+        if (!bal.ok) throw new HttpError(422, 'BUDGET_INSUFFICIENT', E6_MESSAGE);
+      }
+      if (tgt !== null) {
+        const d = await lineDivision(c, tgt);
+        if (src === null) assertDivision(user, d);
+      }
+      const r = await c.query(
+        `INSERT INTO budget_adjustments (type, source_line_id, target_line_id, amount, reason, created_by)
+         VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`,
+        [b.type, src, tgt, b.amount, b.reason, user.id],
+      );
+      await audit(c, user.id, 'ADJUSTMENT_CREATE', 'budget_adjustment', r.rows[0].id, null, b);
+      return r.rows[0].id;
+    });
+    res.status(201).json({ id });
+  }),
+);
+
+adjustmentsRouter.get(
+  '/',
+  requireRole('REQUESTER', 'BUDGET_OWNER', 'FAD_BUDGET', 'APPROVER', 'EXECUTIVE', 'INTERNAL_AUDITOR'),
+  h(async (req, res) => {
+    const user = req.user;
+    const params = [];
+    let where = '';
+    if (!hasGlobalScope(user)) {
+      params.push(user.divisions);
+      where = 'WHERE sp.division = ANY($1) OR tp.division = ANY($1)';
+    }
+    const r = await pool.query(
+      `SELECT a.id, a.type, a.source_line_id AS "sourceLineId", a.target_line_id AS "targetLineId",
+              a.amount::float8 AS amount, a.reason, a.status, a.created_at AS "createdAt",
+              a.decision_comment AS "decisionComment", cu.full_name AS "createdByName",
+              sp.division AS "sourceDivision", tp.division AS "targetDivision",
+              sl.cost_code AS "sourceCostCode", tl.cost_code AS "targetCostCode"
+       FROM budget_adjustments a
+       JOIN users cu ON cu.id = a.created_by
+       LEFT JOIN budget_lines sl ON sl.id = a.source_line_id
+       LEFT JOIN budget_plans sp ON sp.id = sl.plan_id
+       LEFT JOIN budget_lines tl ON tl.id = a.target_line_id
+       LEFT JOIN budget_plans tp ON tp.id = tl.plan_id
+       ${where}
+       ORDER BY a.id DESC LIMIT 200`,
+      params,
+    );
+    res.json(r.rows);
+  }),
+);
+
+const decisionSchema = z.object({
+  decision: z.enum(['APPROVE', 'REJECT']),
+  comment: z.string().max(1000).nullish(),
+});
+
+adjustmentsRouter.post(
+  '/:id/decision',
+  requireRole('FAD_BUDGET'),
+  h(async (req, res) => {
+    const user = req.user;
+    const id = z.coerce.number().int().parse(req.params.id);
+    const b = decisionSchema.parse(req.body);
+    if (b.decision === 'REJECT' && !(b.comment && b.comment.trim())) {
+      throw new HttpError(400, 'COMMENT_REQUIRED', 'Cần nhập nhận xét khi từ chối.');
+    }
+    await tx(async (c) => {
+      const r = await c.query('SELECT * FROM budget_adjustments WHERE id = $1 FOR UPDATE', [id]);
+      const a = r.rows[0];
+      if (!a) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy đề nghị.');
+      if (a.status !== 'PENDING') throw new HttpError(409, 'BAD_STATE', 'Đề nghị đã được xử lý.');
+      if (a.created_by === user.id) {
+        throw new HttpError(403, 'SELF_APPROVAL', 'Không được tự duyệt đề nghị do chính mình lập.');
+      }
+
+      if (b.decision === 'APPROVE') {
+        const lockIds = [a.source_line_id, a.target_line_id].filter((x) => x !== null).sort((x, y) => x - y);
+        for (const lid of lockIds) await lockActiveLine(c, lid);
+        if (a.source_line_id !== null) {
+          const bal = await hasEnough(c, a.source_line_id, Number(a.amount));
+          if (!bal.ok) throw new HttpError(422, 'BUDGET_INSUFFICIENT', E6_MESSAGE);
+          await c.query(
+            `INSERT INTO budget_ledger (line_id, type, amount, ref_type, ref_id, note, created_by)
+             VALUES ($1,'ADJUST_OUT',$2,'budget_adjustment',$3,$4,$5)`,
+            [a.source_line_id, a.amount, String(id), a.reason, user.id],
+          );
+        }
+        if (a.target_line_id !== null) {
+          await c.query(
+            `INSERT INTO budget_ledger (line_id, type, amount, ref_type, ref_id, note, created_by)
+             VALUES ($1,'ADJUST_IN',$2,'budget_adjustment',$3,$4,$5)`,
+            [a.target_line_id, a.amount, String(id), a.reason, user.id],
+          );
+        }
+      }
+      const status = b.decision === 'APPROVE' ? 'APPROVED' : 'REJECTED';
+      await c.query(
+        'UPDATE budget_adjustments SET status = $2, decided_by = $3, decided_at = now(), decision_comment = $4 WHERE id = $1',
+        [id, status, user.id, b.comment || null],
+      );
+      await c.query(
+        'INSERT INTO approvals (entity_type, entity_id, step, actor_id, decision, comment) VALUES ($1,$2,$3,$4,$5,$6)',
+        ['budget_adjustment', id, 'FAD_BUDGET', user.id, b.decision, b.comment || null],
+      );
+      await audit(c, user.id, `ADJUSTMENT_${b.decision}`, 'budget_adjustment', id, { status: a.status }, { status });
+    });
+    res.json({ ok: true });
+  }),
+);
+
+module.exports = { adjustmentsRouter };

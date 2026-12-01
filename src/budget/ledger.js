@@ -1,0 +1,121 @@
+const { Router } = require('express');
+const { z } = require('zod');
+const { audit } = require('../audit');
+const { authenticate, requireRole } = require('../auth/middleware');
+const { pool, tx } = require('../db');
+const { E6_MESSAGE, h, HttpError } = require('../http');
+
+const ledgerRouter = Router();
+ledgerRouter.use(authenticate);
+
+const REMAINING_SQL = `
+  COALESCE(SUM(CASE WHEN type IN ('APPROVE','ADJUST_IN','RELEASE') THEN amount
+                    WHEN type IN ('ADJUST_OUT','RESERVE','ACTUAL') THEN -amount END), 0)`;
+
+async function lockActiveLine(c, lineId) {
+  const r = await c.query(
+    `SELECT l.id FROM budget_lines l JOIN budget_plans p ON p.id = l.plan_id
+     WHERE l.id = $1 AND p.status = 'ACTIVE' FOR UPDATE OF l`,
+    [lineId],
+  );
+  if (!r.rows[0]) throw new HttpError(404, 'LINE_NOT_ACTIVE', 'Dòng ngân sách không tồn tại hoặc chưa đang hiệu lực.');
+}
+
+async function hasEnough(c, lineId, amount) {
+  const r = await c.query(
+    `SELECT (${REMAINING_SQL} >= $2::numeric) AS ok, ${REMAINING_SQL}::float8 AS remaining
+     FROM budget_ledger WHERE line_id = $1`,
+    [lineId, amount],
+  );
+  return { ok: Boolean(r.rows[0].ok), remaining: Number(r.rows[0].remaining) };
+}
+
+const moveSchema = z.object({
+  lineId: z.number().int(),
+  amount: z.number().positive().max(1e15),
+  refType: z.string().min(1).max(50),
+  refId: z.string().min(1).max(100),
+  note: z.string().max(500).nullish(),
+});
+
+ledgerRouter.post(
+  '/reserve',
+  requireRole('FAD_BUDGET'),
+  h(async (req, res) => {
+    const user = req.user;
+    const b = moveSchema.parse(req.body);
+    await tx(async (c) => {
+      await lockActiveLine(c, b.lineId);
+      const bal = await hasEnough(c, b.lineId, b.amount);
+      if (!bal.ok) {
+        throw new HttpError(422, 'BUDGET_INSUFFICIENT', E6_MESSAGE);
+      }
+      await c.query(
+        `INSERT INTO budget_ledger (line_id, type, amount, ref_type, ref_id, note, created_by)
+         VALUES ($1,'RESERVE',$2,$3,$4,$5,$6)`,
+        [b.lineId, b.amount, b.refType, b.refId, b.note || null, user.id],
+      );
+      await audit(c, user.id, 'RESERVE', 'budget_line', b.lineId, { remaining: bal.remaining }, b);
+    });
+    res.status(201).json({ ok: true });
+  }),
+);
+
+ledgerRouter.post(
+  '/release',
+  requireRole('FAD_BUDGET'),
+  h(async (req, res) => {
+    const user = req.user;
+    const b = moveSchema.parse(req.body);
+    await tx(async (c) => {
+      await lockActiveLine(c, b.lineId);
+      const r = await c.query(
+        `SELECT COALESCE(SUM(CASE WHEN type = 'RESERVE' THEN amount WHEN type = 'RELEASE' THEN -amount END), 0)
+                  >= $4::numeric AS ok
+         FROM budget_ledger WHERE line_id = $1 AND ref_type = $2 AND ref_id = $3`,
+        [b.lineId, b.refType, b.refId, b.amount],
+      );
+      if (!r.rows[0].ok) {
+        throw new HttpError(422, 'RELEASE_EXCEEDS_RESERVED', 'Số hoàn trả lớn hơn số đang tạm giữ của hồ sơ này.');
+      }
+      await c.query(
+        `INSERT INTO budget_ledger (line_id, type, amount, ref_type, ref_id, note, created_by)
+         VALUES ($1,'RELEASE',$2,$3,$4,$5,$6)`,
+        [b.lineId, b.amount, b.refType, b.refId, b.note || null, user.id],
+      );
+      await audit(c, user.id, 'RELEASE', 'budget_line', b.lineId, null, b);
+    });
+    res.status(201).json({ ok: true });
+  }),
+);
+
+ledgerRouter.get(
+  '/',
+  requireRole('FAD_BUDGET', 'INTERNAL_AUDITOR'),
+  h(async (req, res) => {
+    const q = z
+      .object({ lineId: z.coerce.number().int().optional(), limit: z.coerce.number().int().min(1).max(500).default(200) })
+      .parse(req.query);
+    const params = [q.limit];
+    let where = '';
+    if (q.lineId) {
+      params.push(q.lineId);
+      where = 'WHERE g.line_id = $2';
+    }
+    const r = await pool.query(
+      `SELECT g.id, g.line_id AS "lineId", g.type, g.amount::float8 AS amount, g.ref_type AS "refType",
+              g.ref_id AS "refId", g.note, g.created_at AS "createdAt", u.full_name AS "actorName",
+              l.cost_code AS "costCode", l.cost_center AS "costCenter", p.division, p.year
+       FROM budget_ledger g
+       JOIN budget_lines l ON l.id = g.line_id
+       JOIN budget_plans p ON p.id = l.plan_id
+       LEFT JOIN users u ON u.id = g.created_by
+       ${where}
+       ORDER BY g.id DESC LIMIT $1`,
+      params,
+    );
+    res.json(r.rows);
+  }),
+);
+
+module.exports = { ledgerRouter, lockActiveLine, hasEnough };

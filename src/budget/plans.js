@@ -1,0 +1,282 @@
+const { Router } = require('express');
+const { z } = require('zod');
+const { audit } = require('../audit');
+const { assertDivision, authenticate, hasGlobalScope, requireRole } = require('../auth/middleware');
+const { pool, tx } = require('../db');
+const { h, HttpError } = require('../http');
+
+const plansRouter = Router();
+plansRouter.use(authenticate);
+
+const VIEW_ROLES = ['REQUESTER', 'BUDGET_OWNER', 'FAD_BUDGET', 'APPROVER', 'EXECUTIVE', 'INTERNAL_AUDITOR'];
+
+const lineSchema = z.object({
+  costCode: z.string().min(1),
+  costCenter: z.string().min(1),
+  projectCode: z.string().min(1).nullish(),
+  amount: z.number().positive().max(1e15),
+});
+
+const planSchema = z.object({
+  year: z.number().int().min(2000).max(2100),
+  division: z.string().min(1),
+  note: z.string().max(1000).nullish(),
+  lines: z.array(lineSchema).min(1),
+});
+
+async function insertLines(c, planId, lines) {
+  for (const l of lines) {
+    await c.query(
+      'INSERT INTO budget_lines (plan_id, cost_code, cost_center, project_code, amount) VALUES ($1,$2,$3,$4,$5)',
+      [planId, l.costCode, l.costCenter, l.projectCode || null, l.amount],
+    );
+  }
+}
+
+async function loadPlan(c, id, forUpdate = false) {
+  const r = await c.query(`SELECT * FROM budget_plans WHERE id = $1${forUpdate ? ' FOR UPDATE' : ''}`, [id]);
+  if (!r.rows[0]) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy phiếu dự toán.');
+  return r.rows[0];
+}
+
+async function loadLines(c, planId) {
+  const r = await c.query(
+    `SELECT id, cost_code AS "costCode", cost_center AS "costCenter", project_code AS "projectCode",
+            amount::float8 AS amount
+     FROM budget_lines WHERE plan_id = $1 ORDER BY id`,
+    [planId],
+  );
+  return r.rows;
+}
+
+function planDto(p) {
+  return {
+    id: p.id,
+    year: p.year,
+    division: p.division,
+    status: p.status,
+    note: p.note,
+    createdBy: p.created_by,
+    createdAt: p.created_at,
+    submittedAt: p.submitted_at,
+    approvedAt: p.approved_at,
+  };
+}
+
+plansRouter.get(
+  '/',
+  requireRole(...VIEW_ROLES),
+  h(async (req, res) => {
+    const user = req.user;
+    const q = z
+      .object({
+        year: z.coerce.number().int().optional(),
+        division: z.string().optional(),
+        status: z.string().optional(),
+      })
+      .parse(req.query);
+    const params = [];
+    const where = [];
+    if (q.year) { params.push(q.year); where.push(`p.year = $${params.length}`); }
+    if (q.division) { params.push(q.division); where.push(`p.division = $${params.length}`); }
+    if (q.status) { params.push(q.status); where.push(`p.status = $${params.length}`); }
+    if (!hasGlobalScope(user)) {
+      params.push(user.divisions);
+      where.push(`p.division = ANY($${params.length})`);
+    }
+    const r = await pool.query(
+      `SELECT p.*, COALESCE((SELECT SUM(amount) FROM budget_lines WHERE plan_id = p.id), 0)::float8 AS total
+       FROM budget_plans p ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+       ORDER BY p.year DESC, p.division`,
+      params,
+    );
+    res.json(r.rows.map((p) => ({ ...planDto(p), total: p.total })));
+  }),
+);
+
+plansRouter.post(
+  '/',
+  requireRole('REQUESTER'),
+  h(async (req, res) => {
+    const user = req.user;
+    const body = planSchema.parse(req.body);
+    assertDivision(user, body.division);
+    const id = await tx(async (c) => {
+      const r = await c.query(
+        'INSERT INTO budget_plans (year, division, note, created_by) VALUES ($1,$2,$3,$4) RETURNING id',
+        [body.year, body.division, body.note || null, user.id],
+      );
+      const planId = r.rows[0].id;
+      await insertLines(c, planId, body.lines);
+      await audit(c, user.id, 'PLAN_CREATE', 'budget_plan', planId, null, body);
+      return planId;
+    });
+    res.status(201).json({ id });
+  }),
+);
+
+plansRouter.post(
+  '/clone',
+  requireRole('REQUESTER'),
+  h(async (req, res) => {
+    const user = req.user;
+    const body = z.object({ fromPlanId: z.number().int(), year: z.number().int().min(2000).max(2100) }).parse(req.body);
+    const id = await tx(async (c) => {
+      const src = await loadPlan(c, body.fromPlanId);
+      assertDivision(user, src.division);
+      const lines = await loadLines(c, src.id);
+      const r = await c.query(
+        'INSERT INTO budget_plans (year, division, note, created_by) VALUES ($1,$2,$3,$4) RETURNING id',
+        [body.year, src.division, `Kế thừa từ phiếu #${src.id} (${src.year})`, user.id],
+      );
+      const planId = r.rows[0].id;
+      await insertLines(c, planId, lines);
+      await audit(c, user.id, 'PLAN_CLONE', 'budget_plan', planId, null, { fromPlanId: src.id, year: body.year });
+      return planId;
+    });
+    res.status(201).json({ id });
+  }),
+);
+
+plansRouter.get(
+  '/:id',
+  requireRole(...VIEW_ROLES),
+  h(async (req, res) => {
+    const user = req.user;
+    const id = z.coerce.number().int().parse(req.params.id);
+    const plan = await loadPlan(pool, id);
+    assertDivision(user, plan.division);
+    const lines = await loadLines(pool, id);
+    const ap = await pool.query(
+      `SELECT a.id, a.step, a.decision, a.comment, a.created_at AS "createdAt", u.full_name AS "actorName"
+       FROM approvals a JOIN users u ON u.id = a.actor_id
+       WHERE a.entity_type = 'budget_plan' AND a.entity_id = $1 ORDER BY a.id`,
+      [id],
+    );
+    res.json({ ...planDto(plan), lines, approvals: ap.rows });
+  }),
+);
+
+plansRouter.put(
+  '/:id',
+  requireRole('REQUESTER'),
+  h(async (req, res) => {
+    const user = req.user;
+    const id = z.coerce.number().int().parse(req.params.id);
+    const body = planSchema.omit({ year: true, division: true }).parse(req.body);
+    await tx(async (c) => {
+      const plan = await loadPlan(c, id, true);
+      assertDivision(user, plan.division);
+      if (!['DRAFT', 'RETURNED'].includes(plan.status)) {
+        throw new HttpError(409, 'LOCKED', 'Phiếu đã gửi duyệt hoặc đang hiệu lực, không thể sửa.');
+      }
+      const before = await loadLines(c, id);
+      await c.query('DELETE FROM budget_lines WHERE plan_id = $1', [id]);
+      await insertLines(c, id, body.lines);
+      await c.query('UPDATE budget_plans SET note = $2 WHERE id = $1', [id, body.note || null]);
+      await audit(c, user.id, 'PLAN_UPDATE', 'budget_plan', id, { lines: before }, body);
+    });
+    res.json({ ok: true });
+  }),
+);
+
+plansRouter.delete(
+  '/:id',
+  requireRole('REQUESTER'),
+  h(async (req, res) => {
+    const user = req.user;
+    const id = z.coerce.number().int().parse(req.params.id);
+    await tx(async (c) => {
+      const plan = await loadPlan(c, id, true);
+      assertDivision(user, plan.division);
+      if (plan.status !== 'DRAFT') throw new HttpError(409, 'LOCKED', 'Chỉ xóa được phiếu nháp.');
+      await c.query('DELETE FROM budget_plans WHERE id = $1', [id]);
+      await audit(c, user.id, 'PLAN_DELETE', 'budget_plan', id, planDto(plan), null);
+    });
+    res.json({ ok: true });
+  }),
+);
+
+plansRouter.post(
+  '/:id/submit',
+  requireRole('REQUESTER'),
+  h(async (req, res) => {
+    const user = req.user;
+    const id = z.coerce.number().int().parse(req.params.id);
+    await tx(async (c) => {
+      const plan = await loadPlan(c, id, true);
+      assertDivision(user, plan.division);
+      if (!['DRAFT', 'RETURNED'].includes(plan.status)) {
+        throw new HttpError(409, 'BAD_STATE', 'Phiếu không ở trạng thái có thể gửi duyệt.');
+      }
+      const lines = await loadLines(c, id);
+      if (!lines.length) throw new HttpError(400, 'NO_LINES', 'Phiếu chưa có dòng dự toán.');
+      await c.query("UPDATE budget_plans SET status = 'PENDING_OWNER', submitted_at = now() WHERE id = $1", [id]);
+      await audit(c, user.id, 'PLAN_SUBMIT', 'budget_plan', id, { status: plan.status }, { status: 'PENDING_OWNER' });
+    });
+    res.json({ ok: true });
+  }),
+);
+
+const decisionSchema = z.object({
+  decision: z.enum(['APPROVE', 'RETURN']),
+  comment: z.string().max(1000).nullish(),
+});
+
+plansRouter.post(
+  '/:id/decision',
+  requireRole('BUDGET_OWNER', 'FAD_BUDGET'),
+  h(async (req, res) => {
+    const user = req.user;
+    const id = z.coerce.number().int().parse(req.params.id);
+    const body = decisionSchema.parse(req.body);
+    if (body.decision === 'RETURN' && !(body.comment && body.comment.trim())) {
+      throw new HttpError(400, 'COMMENT_REQUIRED', 'Cần nhập nhận xét khi trả lại.');
+    }
+    const status = await tx(async (c) => {
+      const plan = await loadPlan(c, id, true);
+      if (plan.created_by === user.id) {
+        throw new HttpError(403, 'SELF_APPROVAL', 'Không được tự duyệt phiếu do chính mình lập.');
+      }
+      let step;
+      let next;
+      if (plan.status === 'PENDING_OWNER') {
+        if (!user.roles.includes('BUDGET_OWNER')) {
+          throw new HttpError(403, 'FORBIDDEN_ROLE', 'Bước này cần vai trò BUDGET_OWNER.');
+        }
+        assertDivision(user, plan.division);
+        step = 'BUDGET_OWNER';
+        next = body.decision === 'APPROVE' ? 'PENDING_FAD' : 'RETURNED';
+      } else if (plan.status === 'PENDING_FAD') {
+        if (!user.roles.includes('FAD_BUDGET')) {
+          throw new HttpError(403, 'FORBIDDEN_ROLE', 'Bước này cần vai trò FAD_BUDGET.');
+        }
+        step = 'FAD_BUDGET';
+        next = body.decision === 'APPROVE' ? 'ACTIVE' : 'RETURNED';
+      } else {
+        throw new HttpError(409, 'BAD_STATE', 'Phiếu không ở trạng thái chờ duyệt.');
+      }
+
+      await c.query(
+        'INSERT INTO approvals (entity_type, entity_id, step, actor_id, decision, comment) VALUES ($1,$2,$3,$4,$5,$6)',
+        ['budget_plan', id, step, user.id, body.decision, body.comment || null],
+      );
+
+      if (next === 'ACTIVE') {
+        await c.query("UPDATE budget_plans SET status = 'ACTIVE', approved_at = now() WHERE id = $1", [id]);
+        await c.query(
+          `INSERT INTO budget_ledger (line_id, type, amount, ref_type, ref_id, note, created_by)
+           SELECT id, 'APPROVE', amount, 'budget_plan', $3::text, 'Duyệt dự toán', $2::int FROM budget_lines WHERE plan_id = $1::int`,
+          [id, user.id, String(id)],
+        );
+      } else {
+        await c.query('UPDATE budget_plans SET status = $2 WHERE id = $1', [id, next]);
+      }
+      await audit(c, user.id, `PLAN_${body.decision}`, 'budget_plan', id, { status: plan.status }, { status: next, step });
+      return next;
+    });
+    res.json({ status });
+  }),
+);
+
+module.exports = { plansRouter };
