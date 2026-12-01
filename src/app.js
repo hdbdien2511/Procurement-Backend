@@ -6,6 +6,7 @@ const { adjustmentsRouter } = require('./budget/adjustments');
 const { controlRouter } = require('./budget/control');
 const { ledgerRouter } = require('./budget/ledger');
 const { plansRouter } = require('./budget/plans');
+const { suppliersRouter } = require('./suppliers/suppliers');
 const { catalogRouter } = require('./catalog');
 const { config } = require('./config');
 const { errorHandler } = require('./http');
@@ -27,6 +28,7 @@ app.use('/api/budget-plans', plansRouter);
 app.use('/api/budget-control', controlRouter);
 app.use('/api/budget-adjustments', adjustmentsRouter);
 app.use('/api/budget-ledger', ledgerRouter);
+app.use('/api/suppliers', suppliersRouter);
 
 app.use(errorHandler);
 

@@ -11,6 +11,9 @@ class HttpError extends Error {
 const E6_MESSAGE =
   'Số dư ngân sách khả dụng không đủ cho yêu cầu này. Vui lòng tạo đề nghị điều chuyển hoặc bổ sung ngân sách.';
 
+const E7_SUPPLIER_MESSAGE =
+  'Nhà cung cấp chưa được phê duyệt hoặc hồ sơ chưa đáp ứng điều kiện số lượng báo giá theo chính sách.';
+
 const h = (fn) => (req, res, next) => {
   fn(req, res).catch(next);
 };
@@ -34,4 +37,4 @@ function errorHandler(err, _req, res, _next) {
   return res.status(500).json({ error: { code: 'INTERNAL', message: 'Lỗi hệ thống.' } });
 }
 
-module.exports = { HttpError, E6_MESSAGE, h, errorHandler };
+module.exports = { HttpError, E6_MESSAGE, E7_SUPPLIER_MESSAGE, h, errorHandler };
