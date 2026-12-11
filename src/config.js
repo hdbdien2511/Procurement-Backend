@@ -11,6 +11,8 @@ module.exports = {
     jwtSecret: required('JWT_SECRET'),
     jwtExpiresIn: process.env.JWT_EXPIRES_IN || '8h',
     corsOrigin: process.env.CORS_ORIGIN || '',
+    maxLoginAttempts: Number(process.env.MAX_LOGIN_ATTEMPTS || 5),
+    lockMinutes: Number(process.env.LOCK_MINUTES || 15),
     adHocThreshold: Number(process.env.ADHOC_SUPPLIER_THRESHOLD || 20000000),
   },
 };

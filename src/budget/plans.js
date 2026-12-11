@@ -1,14 +1,17 @@
 const { Router } = require('express');
 const { z } = require('zod');
 const { audit } = require('../audit');
-const { assertDivision, authenticate, hasGlobalScope, requireRole } = require('../auth/middleware');
+const { assertDivision, assertWriteDivision, authenticate, hasGlobalScope, requireRole } = require('../auth/middleware');
 const { pool, tx } = require('../db');
 const { h, HttpError } = require('../http');
+const { activeCodes, assertLines, codeErrors, lineKey } = require('./validate');
 
 const plansRouter = Router();
 plansRouter.use(authenticate);
 
 const VIEW_ROLES = ['REQUESTER', 'BUDGET_OWNER', 'FAD_BUDGET', 'APPROVER', 'EXECUTIVE', 'INTERNAL_AUDITOR'];
+const WRITE_ROLES = ['REQUESTER', 'FAD_BUDGET'];
+const EDIT_ACTIONS = ['PLAN_CREATE', 'PLAN_CLONE', 'PLAN_IMPORT', 'PLAN_UPDATE', 'PLAN_SUBMIT'];
 
 const lineSchema = z.object({
   costCode: z.string().min(1),
@@ -47,6 +50,21 @@ async function loadLines(c, planId) {
     [planId],
   );
   return r.rows;
+}
+
+async function editorIds(c, planId) {
+  const r = await c.query(
+    "SELECT DISTINCT actor_id FROM audit_log WHERE entity = 'budget_plan' AND entity_id = $1 AND action = ANY($2)",
+    [String(planId), EDIT_ACTIONS],
+  );
+  return r.rows.map((x) => x.actor_id);
+}
+
+async function assertNoPlan(c, year, division) {
+  const r = await c.query('SELECT id FROM budget_plans WHERE year = $1 AND division = $2', [year, division]);
+  if (r.rows[0]) {
+    throw new HttpError(409, 'DUPLICATE', `Khối ${division} đã có phiếu năm ${year} (phiếu #${r.rows[0].id}).`);
+  }
 }
 
 function planDto(p) {
@@ -96,12 +114,14 @@ plansRouter.get(
 
 plansRouter.post(
   '/',
-  requireRole('REQUESTER'),
+  requireRole(...WRITE_ROLES),
   h(async (req, res) => {
     const user = req.user;
     const body = planSchema.parse(req.body);
-    assertDivision(user, body.division);
+    assertWriteDivision(user, body.division);
     const id = await tx(async (c) => {
+      await assertLines(c, body.division, body.lines);
+      await assertNoPlan(c, body.year, body.division);
       const r = await c.query(
         'INSERT INTO budget_plans (year, division, note, created_by) VALUES ($1,$2,$3,$4) RETURNING id',
         [body.year, body.division, body.note || null, user.id],
@@ -117,14 +137,16 @@ plansRouter.post(
 
 plansRouter.post(
   '/clone',
-  requireRole('REQUESTER'),
+  requireRole(...WRITE_ROLES),
   h(async (req, res) => {
     const user = req.user;
     const body = z.object({ fromPlanId: z.number().int(), year: z.number().int().min(2000).max(2100) }).parse(req.body);
     const id = await tx(async (c) => {
       const src = await loadPlan(c, body.fromPlanId);
-      assertDivision(user, src.division);
+      assertWriteDivision(user, src.division);
       const lines = await loadLines(c, src.id);
+      await assertLines(c, src.division, lines);
+      await assertNoPlan(c, body.year, src.division);
       const r = await c.query(
         'INSERT INTO budget_plans (year, division, note, created_by) VALUES ($1,$2,$3,$4) RETURNING id',
         [body.year, src.division, `Kế thừa từ phiếu #${src.id} (${src.year})`, user.id],
@@ -153,24 +175,25 @@ plansRouter.get(
        WHERE a.entity_type = 'budget_plan' AND a.entity_id = $1 ORDER BY a.id`,
       [id],
     );
-    res.json({ ...planDto(plan), lines, approvals: ap.rows });
+    res.json({ ...planDto(plan), lines, approvals: ap.rows, editorIds: await editorIds(pool, id) });
   }),
 );
 
 plansRouter.put(
   '/:id',
-  requireRole('REQUESTER'),
+  requireRole(...WRITE_ROLES),
   h(async (req, res) => {
     const user = req.user;
     const id = z.coerce.number().int().parse(req.params.id);
     const body = planSchema.omit({ year: true, division: true }).parse(req.body);
     await tx(async (c) => {
       const plan = await loadPlan(c, id, true);
-      assertDivision(user, plan.division);
+      assertWriteDivision(user, plan.division);
       if (!['DRAFT', 'RETURNED'].includes(plan.status)) {
         throw new HttpError(409, 'LOCKED', 'Phiếu đã gửi duyệt hoặc đang hiệu lực, không thể sửa.');
       }
       const before = await loadLines(c, id);
+      await assertLines(c, plan.division, body.lines);
       await c.query('DELETE FROM budget_lines WHERE plan_id = $1', [id]);
       await insertLines(c, id, body.lines);
       await c.query('UPDATE budget_plans SET note = $2 WHERE id = $1', [id, body.note || null]);
@@ -182,14 +205,16 @@ plansRouter.put(
 
 plansRouter.delete(
   '/:id',
-  requireRole('REQUESTER'),
+  requireRole(...WRITE_ROLES),
   h(async (req, res) => {
     const user = req.user;
     const id = z.coerce.number().int().parse(req.params.id);
     await tx(async (c) => {
       const plan = await loadPlan(c, id, true);
-      assertDivision(user, plan.division);
-      if (plan.status !== 'DRAFT') throw new HttpError(409, 'LOCKED', 'Chỉ xóa được phiếu nháp.');
+      assertWriteDivision(user, plan.division);
+      if (!['DRAFT', 'RETURNED'].includes(plan.status)) {
+        throw new HttpError(409, 'LOCKED', 'Chỉ xóa được phiếu nháp hoặc bị trả lại.');
+      }
       await c.query('DELETE FROM budget_plans WHERE id = $1', [id]);
       await audit(c, user.id, 'PLAN_DELETE', 'budget_plan', id, planDto(plan), null);
     });
@@ -199,18 +224,19 @@ plansRouter.delete(
 
 plansRouter.post(
   '/:id/submit',
-  requireRole('REQUESTER'),
+  requireRole(...WRITE_ROLES),
   h(async (req, res) => {
     const user = req.user;
     const id = z.coerce.number().int().parse(req.params.id);
     await tx(async (c) => {
       const plan = await loadPlan(c, id, true);
-      assertDivision(user, plan.division);
+      assertWriteDivision(user, plan.division);
       if (!['DRAFT', 'RETURNED'].includes(plan.status)) {
         throw new HttpError(409, 'BAD_STATE', 'Phiếu không ở trạng thái có thể gửi duyệt.');
       }
       const lines = await loadLines(c, id);
       if (!lines.length) throw new HttpError(400, 'NO_LINES', 'Phiếu chưa có dòng dự toán.');
+      await assertLines(c, plan.division, lines);
       await c.query("UPDATE budget_plans SET status = 'PENDING_OWNER', submitted_at = now() WHERE id = $1", [id]);
       await audit(c, user.id, 'PLAN_SUBMIT', 'budget_plan', id, { status: plan.status }, { status: 'PENDING_OWNER' });
     });
@@ -235,8 +261,8 @@ plansRouter.post(
     }
     const status = await tx(async (c) => {
       const plan = await loadPlan(c, id, true);
-      if (plan.created_by === user.id) {
-        throw new HttpError(403, 'SELF_APPROVAL', 'Không được tự duyệt phiếu do chính mình lập.');
+      if (plan.created_by === user.id || (await editorIds(c, id)).includes(user.id)) {
+        throw new HttpError(403, 'SELF_APPROVAL', 'Không được tự duyệt phiếu do chính mình lập hoặc sửa.');
       }
       let step;
       let next;
@@ -276,6 +302,72 @@ plansRouter.post(
       return next;
     });
     res.json({ status });
+  }),
+);
+
+const importSchema = z.object({
+  dryRun: z.boolean(),
+  rows: z
+    .array(
+      z.object({
+        year: z.number().int().min(2000).max(2100),
+        division: z.string().min(1),
+        costCode: z.string().min(1),
+        costCenter: z.string().min(1),
+        projectCode: z.string().min(1).nullish(),
+        amount: z.number().positive().max(1e15),
+      }),
+    )
+    .min(1)
+    .max(2000),
+});
+
+// Một file có thể gồm nhiều Khối/năm: mỗi cặp thành một phiếu nháp, vẫn đi đủ luồng duyệt.
+plansRouter.post(
+  '/import',
+  requireRole('FAD_BUDGET'),
+  h(async (req, res) => {
+    const user = req.user;
+    const body = importSchema.parse(req.body);
+    const result = await tx(async (c) => {
+      const codes = await activeCodes(c);
+      const errors = [];
+      const groups = new Map();
+      const seen = new Map();
+      body.rows.forEach((row, i) => {
+        const messages = codeErrors(codes, row.division, row);
+        const key = `${row.year}|${row.division}|${lineKey(row)}`;
+        if (seen.has(key)) messages.push(`Trùng với dòng ${seen.get(key)}`);
+        seen.set(key, i + 1);
+        if (messages.length) errors.push({ row: i + 1, message: messages.join('; ') });
+        const group = `${row.year}|${row.division}`;
+        if (!groups.has(group)) groups.set(group, { year: row.year, division: row.division, lines: [], total: 0 });
+        groups.get(group).lines.push(row);
+        groups.get(group).total += row.amount;
+      });
+      for (const g of groups.values()) {
+        const r = await c.query('SELECT id FROM budget_plans WHERE year = $1 AND division = $2', [g.year, g.division]);
+        if (r.rows[0]) {
+          errors.push({ row: null, message: `Khối ${g.division} đã có phiếu năm ${g.year} (phiếu #${r.rows[0].id})` });
+        }
+      }
+      const plans = [...groups.values()].map((g) => ({
+        year: g.year, division: g.division, lineCount: g.lines.length, total: g.total,
+      }));
+      if (errors.length || body.dryRun) return { errors, plans, created: false };
+
+      for (const [i, g] of [...groups.values()].entries()) {
+        const r = await c.query(
+          'INSERT INTO budget_plans (year, division, note, created_by) VALUES ($1,$2,$3,$4) RETURNING id',
+          [g.year, g.division, 'Nạp từ file', user.id],
+        );
+        plans[i].id = r.rows[0].id;
+        await insertLines(c, plans[i].id, g.lines);
+        await audit(c, user.id, 'PLAN_IMPORT', 'budget_plan', plans[i].id, null, { lines: g.lines });
+      }
+      return { errors, plans, created: true };
+    });
+    res.json(result);
   }),
 );
 

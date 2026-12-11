@@ -29,7 +29,7 @@ const createSchema = z.object({
 
 adjustmentsRouter.post(
   '/',
-  requireRole('REQUESTER', 'BUDGET_OWNER'),
+  requireRole('REQUESTER', 'BUDGET_OWNER', 'FAD_BUDGET'),
   h(async (req, res) => {
     const user = req.user;
     const b = createSchema.parse(req.body);

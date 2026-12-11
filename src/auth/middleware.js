@@ -5,6 +5,8 @@ const { HttpError } = require('../http');
 
 const GLOBAL_SCOPE_ROLES = ['FAD_BUDGET', 'APPROVER', 'EXECUTIVE', 'INTERNAL_AUDITOR'];
 
+const passwordVersion = (changedAt) => (changedAt ? changedAt.getTime() : 0);
+
 function hasGlobalScope(user) {
   return user.roles.some((r) => GLOBAL_SCOPE_ROLES.includes(r));
 }
@@ -15,6 +17,13 @@ function canAccessDivision(user, division) {
 
 function assertDivision(user, division) {
   if (!canAccessDivision(user, division)) {
+    throw new HttpError(403, 'FORBIDDEN_SCOPE', 'Bạn không có quyền với Khối/Phòng ban này.');
+  }
+}
+
+// Quyền ghi: FAD_BUDGET quản trị ngân sách mọi Khối, vai trò khác chỉ trong Khối được gán.
+function assertWriteDivision(user, division) {
+  if (!user.roles.includes('FAD_BUDGET') && !user.divisions.includes(division)) {
     throw new HttpError(403, 'FORBIDDEN_SCOPE', 'Bạn không có quyền với Khối/Phòng ban này.');
   }
 }
@@ -38,7 +47,7 @@ async function authenticate(req, _res, next) {
     if (revoked.rowCount) throw new HttpError(401, 'UNAUTHENTICATED', 'Phiên đăng nhập đã kết thúc.');
 
     const u = await pool.query(
-      `SELECT u.id, u.username, u.full_name, u.active,
+      `SELECT u.id, u.username, u.full_name, u.active, u.password_changed_at,
               COALESCE((SELECT array_agg(role_code) FROM user_roles WHERE user_id = u.id), '{}') AS roles,
               COALESCE((SELECT array_agg(division) FROM user_scopes WHERE user_id = u.id), '{}') AS divisions
        FROM users u WHERE u.id = $1`,
@@ -46,6 +55,9 @@ async function authenticate(req, _res, next) {
     );
     const row = u.rows[0];
     if (!row || !row.active) throw new HttpError(401, 'UNAUTHENTICATED', 'Tài khoản không hợp lệ.');
+    if (Number(payload.pv || 0) !== passwordVersion(row.password_changed_at)) {
+      throw new HttpError(401, 'UNAUTHENTICATED', 'Mật khẩu đã đổi, vui lòng đăng nhập lại.');
+    }
 
     req.user = {
       id: row.id,
@@ -73,4 +85,4 @@ function requireRole(...roles) {
   };
 }
 
-module.exports = { hasGlobalScope, canAccessDivision, assertDivision, authenticate, requireRole };
+module.exports = { hasGlobalScope, canAccessDivision, assertDivision, assertWriteDivision, passwordVersion, authenticate, requireRole };

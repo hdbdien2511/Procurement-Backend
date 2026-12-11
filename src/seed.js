@@ -46,6 +46,7 @@ const USERS = [
   { username: 'bms_officer', fullName: 'Lý Văn K (BMS_OFFICER)', roles: ['BMS_OFFICER'], divisions: [] },
   { username: 'bms_manager', fullName: 'Mai Thị L (BMS_MANAGER)', roles: ['BMS_MANAGER'], divisions: [] },
   { username: 'fad_budget', fullName: 'Hoàng Văn E (FAD_BUDGET)', roles: ['FAD_BUDGET'], divisions: [] },
+  { username: 'fad_budget2', fullName: 'Trịnh Văn M (FAD_BUDGET 2)', roles: ['FAD_BUDGET'], divisions: [] },
   { username: 'approver', fullName: 'Võ Thị F (APPROVER)', roles: ['APPROVER'], divisions: [] },
   { username: 'exec', fullName: 'Đặng Văn G (EXECUTIVE)', roles: ['EXECUTIVE'], divisions: [] },
   { username: 'auditor', fullName: 'Bùi Thị H (INTERNAL_AUDITOR)', roles: ['INTERNAL_AUDITOR'], divisions: [] },

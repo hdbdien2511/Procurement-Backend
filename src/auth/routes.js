@@ -7,11 +7,29 @@ const { audit } = require('../audit');
 const { config } = require('../config');
 const { pool, tx } = require('../db');
 const { h, HttpError } = require('../http');
-const { authenticate } = require('./middleware');
+const { authenticate, passwordVersion } = require('./middleware');
 
 const authRouter = Router();
 
 const DUMMY_HASH = bcrypt.hashSync('dummy-password-for-timing', 10);
+
+const BAD_LOGIN = `Sai tên đăng nhập hoặc mật khẩu, hoặc tài khoản đang tạm khóa (sai ${config.maxLoginAttempts} lần thì khóa ${config.lockMinutes} phút).`;
+
+async function registerFailure(userId) {
+  await pool.query(
+    `UPDATE users SET
+       failed_attempts = CASE WHEN failed_attempts + 1 >= $2 THEN 0 ELSE failed_attempts + 1 END,
+       locked_until = CASE WHEN failed_attempts + 1 >= $2 THEN now() + make_interval(mins => $3) ELSE locked_until END
+     WHERE id = $1`,
+    [userId, config.maxLoginAttempts, config.lockMinutes],
+  );
+}
+
+function signToken(userId, changedAt) {
+  return jwt.sign({ sub: String(userId), jti: randomUUID(), pv: passwordVersion(changedAt) }, config.jwtSecret, {
+    expiresIn: config.jwtExpiresIn,
+  });
+}
 
 const loginSchema = z.object({
   username: z.string().min(1).max(100),
@@ -23,7 +41,7 @@ authRouter.post(
   h(async (req, res) => {
     const { username, password } = loginSchema.parse(req.body);
     const r = await pool.query(
-      `SELECT u.id, u.username, u.full_name, u.password_hash, u.active,
+      `SELECT u.id, u.username, u.full_name, u.password_hash, u.active, u.password_changed_at, COALESCE(u.locked_until > now(), false) AS locked,
               COALESCE((SELECT array_agg(role_code) FROM user_roles WHERE user_id = u.id), '{}') AS roles,
               COALESCE((SELECT array_agg(division) FROM user_scopes WHERE user_id = u.id), '{}') AS divisions
        FROM users u WHERE lower(u.username) = lower($1)`,
@@ -31,12 +49,13 @@ authRouter.post(
     );
     const row = r.rows[0];
     const ok = await bcrypt.compare(password, row ? row.password_hash : DUMMY_HASH);
-    if (!row || !row.active || !ok) {
+    if (!row || !row.active || row.locked || !ok) {
+      if (row && !row.locked && !ok) await registerFailure(row.id);
       await audit(pool, row ? row.id : null, 'LOGIN_FAILED', 'user', username, null, null);
-      throw new HttpError(401, 'BAD_CREDENTIALS', 'Sai tên đăng nhập hoặc mật khẩu.');
+      throw new HttpError(401, 'BAD_CREDENTIALS', BAD_LOGIN);
     }
-    const jti = randomUUID();
-    const token = jwt.sign({ sub: String(row.id), jti }, config.jwtSecret, { expiresIn: config.jwtExpiresIn });
+    await pool.query('UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = $1', [row.id]);
+    const token = signToken(row.id, row.password_changed_at);
     await audit(pool, row.id, 'LOGIN', 'user', row.id, null, null);
     res.json({
       token,
@@ -68,6 +87,47 @@ authRouter.get(
   h(async (req, res) => {
     const u = req.user;
     res.json({ id: u.id, username: u.username, fullName: u.fullName, roles: u.roles, divisions: u.divisions });
+  }),
+);
+
+const passwordSchema = z.object({
+  currentPassword: z.string().min(1).max(200),
+  newPassword: z
+    .string()
+    .min(8, 'Mật khẩu tối thiểu 8 ký tự.')
+    .max(72)
+    .refine((v) => /\p{L}/u.test(v) && /\d/.test(v), 'Mật khẩu cần có cả chữ và số.'),
+});
+
+// Đổi mật khẩu làm mọi token cũ mất hiệu lực; trả token mới cho phiên hiện tại.
+authRouter.post(
+  '/password',
+  authenticate,
+  h(async (req, res) => {
+    const b = passwordSchema.parse(req.body);
+    const id = req.user.id;
+    const r = await pool.query(
+      'SELECT password_hash, COALESCE(locked_until > now(), false) AS locked FROM users WHERE id = $1',
+      [id],
+    );
+    const row = r.rows[0];
+    if (row.locked || !(await bcrypt.compare(b.currentPassword, row.password_hash))) {
+      if (!row.locked) await registerFailure(id);
+      throw new HttpError(400, 'BAD_PASSWORD', 'Mật khẩu hiện tại không đúng hoặc tài khoản đang tạm khóa.');
+    }
+    if (b.newPassword === b.currentPassword) {
+      throw new HttpError(400, 'SAME_PASSWORD', 'Mật khẩu mới phải khác mật khẩu hiện tại.');
+    }
+    const hash = await bcrypt.hash(b.newPassword, 10);
+    const changedAt = new Date();
+    await tx(async (c) => {
+      await c.query(
+        'UPDATE users SET password_hash = $2, password_changed_at = $3, failed_attempts = 0 WHERE id = $1',
+        [id, hash, changedAt],
+      );
+      await audit(c, id, 'PASSWORD_CHANGE', 'user', id, null, null);
+    });
+    res.json({ token: signToken(id, changedAt) });
   }),
 );
 
