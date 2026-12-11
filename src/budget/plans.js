@@ -4,6 +4,8 @@ const { audit } = require('../audit');
 const { assertDivision, assertWriteDivision, authenticate, hasGlobalScope, requireRole } = require('../auth/middleware');
 const { pool, tx } = require('../db');
 const { h, HttpError } = require('../http');
+const { APPROVER_ROLES, MESSAGES, advance, blockReason } = require('../workflow/engine');
+const { assertCanDecide, startFlow } = require('../workflow/store');
 const { activeCodes, assertLines, codeErrors, lineKey } = require('./validate');
 
 const plansRouter = Router();
@@ -73,6 +75,8 @@ function planDto(p) {
     year: p.year,
     division: p.division,
     status: p.status,
+    flow: p.flow || [],
+    stepIndex: p.step_index,
     note: p.note,
     createdBy: p.created_by,
     createdAt: p.created_at,
@@ -108,7 +112,14 @@ plansRouter.get(
        ORDER BY p.year DESC, p.division`,
       params,
     );
-    res.json(r.rows.map((p) => ({ ...planDto(p), total: p.total })));
+    const items = [];
+    for (const p of r.rows) {
+      const canDecide = p.status === 'PENDING' && !blockReason(p.flow, p.step_index, user, {
+        creatorIds: [p.created_by, ...(await editorIds(pool, p.id))], division: p.division,
+      });
+      items.push({ ...planDto(p), total: p.total, canDecide });
+    }
+    res.json(items);
   }),
 );
 
@@ -175,7 +186,14 @@ plansRouter.get(
        WHERE a.entity_type = 'budget_plan' AND a.entity_id = $1 ORDER BY a.id`,
       [id],
     );
-    res.json({ ...planDto(plan), lines, approvals: ap.rows, editorIds: await editorIds(pool, id) });
+    const editors = await editorIds(pool, id);
+    const code = plan.status === 'PENDING'
+      ? blockReason(plan.flow, plan.step_index, user, { creatorIds: [plan.created_by, ...editors], division: plan.division })
+      : 'BAD_STATE';
+    res.json({
+      ...planDto(plan), lines, approvals: ap.rows, editorIds: editors,
+      canDecide: !code, blockedMessage: plan.status === 'PENDING' && code ? MESSAGES[code] : null,
+    });
   }),
 );
 
@@ -237,8 +255,12 @@ plansRouter.post(
       const lines = await loadLines(c, id);
       if (!lines.length) throw new HttpError(400, 'NO_LINES', 'Phiếu chưa có dòng dự toán.');
       await assertLines(c, plan.division, lines);
-      await c.query("UPDATE budget_plans SET status = 'PENDING_OWNER', submitted_at = now() WHERE id = $1", [id]);
-      await audit(c, user.id, 'PLAN_SUBMIT', 'budget_plan', id, { status: plan.status }, { status: 'PENDING_OWNER' });
+      const flow = await startFlow(c, 'budget_plan', lines.reduce((sum, l) => sum + l.amount, 0));
+      await c.query(
+        "UPDATE budget_plans SET status = 'PENDING', flow = $2, step_index = 0, submitted_at = now() WHERE id = $1",
+        [id, JSON.stringify(flow)],
+      );
+      await audit(c, user.id, 'PLAN_SUBMIT', 'budget_plan', id, { status: plan.status }, { status: 'PENDING', flow });
     });
     res.json({ ok: true });
   }),
@@ -251,7 +273,7 @@ const decisionSchema = z.object({
 
 plansRouter.post(
   '/:id/decision',
-  requireRole('BUDGET_OWNER', 'FAD_BUDGET'),
+  requireRole(...APPROVER_ROLES.budget_plan),
   h(async (req, res) => {
     const user = req.user;
     const id = z.coerce.number().int().parse(req.params.id);
@@ -261,27 +283,13 @@ plansRouter.post(
     }
     const status = await tx(async (c) => {
       const plan = await loadPlan(c, id, true);
-      if (plan.created_by === user.id || (await editorIds(c, id)).includes(user.id)) {
-        throw new HttpError(403, 'SELF_APPROVAL', 'Không được tự duyệt phiếu do chính mình lập hoặc sửa.');
-      }
-      let step;
-      let next;
-      if (plan.status === 'PENDING_OWNER') {
-        if (!user.roles.includes('BUDGET_OWNER')) {
-          throw new HttpError(403, 'FORBIDDEN_ROLE', 'Bước này cần vai trò BUDGET_OWNER.');
-        }
-        assertDivision(user, plan.division);
-        step = 'BUDGET_OWNER';
-        next = body.decision === 'APPROVE' ? 'PENDING_FAD' : 'RETURNED';
-      } else if (plan.status === 'PENDING_FAD') {
-        if (!user.roles.includes('FAD_BUDGET')) {
-          throw new HttpError(403, 'FORBIDDEN_ROLE', 'Bước này cần vai trò FAD_BUDGET.');
-        }
-        step = 'FAD_BUDGET';
-        next = body.decision === 'APPROVE' ? 'ACTIVE' : 'RETURNED';
-      } else {
-        throw new HttpError(409, 'BAD_STATE', 'Phiếu không ở trạng thái chờ duyệt.');
-      }
+      if (plan.status !== 'PENDING') throw new HttpError(409, 'BAD_STATE', 'Phiếu không ở trạng thái chờ duyệt.');
+      const creatorIds = [plan.created_by, ...(await editorIds(c, id))];
+      assertCanDecide(plan.flow, plan.step_index, user, { creatorIds, division: plan.division });
+      const step = plan.flow[plan.step_index].role;
+      const moved = advance(plan.flow, plan.step_index, user.id);
+      let next = 'RETURNED';
+      if (body.decision === 'APPROVE') next = moved.done ? 'ACTIVE' : 'PENDING';
 
       await c.query(
         'INSERT INTO approvals (entity_type, entity_id, step, actor_id, decision, comment) VALUES ($1,$2,$3,$4,$5,$6)',
@@ -295,6 +303,10 @@ plansRouter.post(
            SELECT id, 'APPROVE', amount, 'budget_plan', $3::text, 'Duyệt dự toán', $2::int FROM budget_lines WHERE plan_id = $1::int`,
           [id, user.id, String(id)],
         );
+      } else if (next === 'PENDING') {
+        await c.query('UPDATE budget_plans SET flow = $2, step_index = $3 WHERE id = $1', [
+          id, JSON.stringify(moved.flow), moved.stepIndex,
+        ]);
       } else {
         await c.query('UPDATE budget_plans SET status = $2 WHERE id = $1', [id, next]);
       }

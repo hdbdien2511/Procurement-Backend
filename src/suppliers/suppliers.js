@@ -2,9 +2,10 @@ const { Router } = require('express');
 const { z } = require('zod');
 const { audit } = require('../audit');
 const { authenticate, requireRole } = require('../auth/middleware');
-const { config } = require('../config');
 const { pool, tx } = require('../db');
 const { E7_SUPPLIER_MESSAGE, h, HttpError } = require('../http');
+const { APPROVER_ROLES, advance, blockReason } = require('../workflow/engine');
+const { assertCanDecide, startFlow } = require('../workflow/store');
 
 const suppliersRouter = Router();
 suppliersRouter.use(authenticate);
@@ -17,12 +18,14 @@ const COLS = `s.id, s.legal_name AS "legalName", s.tax_code AS "taxCode", s.addr
   s.bank_name AS "bankName", s.bank_account AS "bankAccount", s.group_id AS "groupId",
   g.name AS "groupName", s.approval_type AS "approvalType", s.linked_value::float8 AS "linkedValue",
   s.adhoc_reason AS "adhocReason", s.status, s.created_at AS "createdAt",
-  s.decision_comment AS "decisionComment", cu.full_name AS "createdByName"`;
+  s.decision_comment AS "decisionComment", cu.full_name AS "createdByName",
+  s.flow, s.step_index AS "stepIndex", s.created_by AS "createdBy"`;
 const FROM = `FROM suppliers s JOIN supplier_groups g ON g.id = s.group_id JOIN users cu ON cu.id = s.created_by`;
 
-function needsApproverStep(s) {
-  return s.approval_type === 'AD_HOC' && Number(s.linked_value) > config.adHocThreshold;
-}
+const withDecide = (s, user) => ({
+  ...s,
+  canDecide: s.status === 'PENDING' && !blockReason(s.flow, s.stepIndex, user, { creatorIds: [s.createdBy] }),
+});
 
 async function assertSupplierApproved(c, supplierId) {
   const r = await c.query('SELECT status FROM suppliers WHERE id = $1', [supplierId]);
@@ -82,7 +85,7 @@ suppliersRouter.get(
       `SELECT ${COLS} ${FROM} ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY s.id DESC LIMIT 200`,
       params,
     );
-    res.json(r.rows);
+    res.json(r.rows.map((s) => withDecide(s, req.user)));
   }),
 );
 
@@ -99,7 +102,7 @@ suppliersRouter.get(
        WHERE a.entity_type = 'supplier' AND a.entity_id = $1 ORDER BY a.id`,
       [id],
     );
-    res.json({ ...r.rows[0], approvals: approvals.rows });
+    res.json({ ...withDecide(r.rows[0], req.user), approvals: approvals.rows });
   }),
 );
 
@@ -133,13 +136,14 @@ suppliersRouter.post(
           `Dữ liệu đã tồn tại trên hệ thống (Mã tham chiếu: NCC-${dup.rows[0].id}). Không thể tạo trùng.`,
         );
       }
+      const flow = await startFlow(c, 'supplier', b.approvalType === 'AD_HOC' ? b.linkedValue : 0);
       const r = await c.query(
         `INSERT INTO suppliers (legal_name, tax_code, address, bank_name, bank_account, group_id,
-                                approval_type, linked_value, adhoc_reason, created_by)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,
+                                approval_type, linked_value, adhoc_reason, created_by, flow)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,
         [
           b.legalName, b.taxCode, b.address, b.bankName, b.bankAccount, b.groupId,
-          b.approvalType, b.linkedValue ?? null, b.adhocReason ?? null, req.user.id,
+          b.approvalType, b.linkedValue ?? null, b.adhocReason ?? null, req.user.id, JSON.stringify(flow),
         ],
       );
       await audit(c, req.user.id, 'SUPPLIER_CREATE', 'supplier', r.rows[0].id, null, b);
@@ -156,7 +160,7 @@ const decisionSchema = z.object({
 
 suppliersRouter.post(
   '/:id/decision',
-  requireRole('BMS_MANAGER', 'APPROVER'),
+  requireRole(...APPROVER_ROLES.supplier),
   h(async (req, res) => {
     const user = req.user;
     const id = z.coerce.number().int().parse(req.params.id);
@@ -169,20 +173,18 @@ suppliersRouter.post(
       const s = r.rows[0];
       if (!s) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy nhà cung cấp.');
 
-      const step = s.status === 'PENDING_BMS' ? 'BMS_MANAGER' : s.status === 'PENDING_APPROVER' ? 'APPROVER' : null;
-      if (!step) throw new HttpError(409, 'BAD_STATE', 'Hồ sơ đã được xử lý.');
-      if (!user.roles.includes(step)) {
-        throw new HttpError(403, 'FORBIDDEN_ROLE', 'Bạn không có quyền duyệt ở bước hiện tại.');
-      }
-      if (s.created_by === user.id) {
-        throw new HttpError(403, 'SELF_APPROVAL', 'Không được tự duyệt hồ sơ do chính mình lập.');
-      }
-
+      if (s.status !== 'PENDING') throw new HttpError(409, 'BAD_STATE', 'Hồ sơ đã được xử lý.');
+      assertCanDecide(s.flow, s.step_index, user, { creatorIds: [s.created_by] });
+      const step = s.flow[s.step_index].role;
+      const moved = advance(s.flow, s.step_index, user.id);
       let status = 'REJECTED';
       if (b.decision === 'APPROVE') {
-        status = step === 'BMS_MANAGER' && needsApproverStep(s) ? 'PENDING_APPROVER' : 'APPROVED';
+        status = moved.done ? 'APPROVED' : 'PENDING';
+        await c.query('UPDATE suppliers SET flow = $2, step_index = $3 WHERE id = $1', [
+          id, JSON.stringify(moved.flow), moved.stepIndex,
+        ]);
       }
-      const final = status !== 'PENDING_APPROVER';
+      const final = status !== 'PENDING';
       await c.query(
         `UPDATE suppliers SET status = $2,
            decided_by = CASE WHEN $5 THEN $3 ELSE decided_by END,

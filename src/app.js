@@ -1,6 +1,7 @@
 const cors = require('cors');
 const express = require('express');
 const helmet = require('helmet');
+const { adminRouter } = require('./admin/routes');
 const { authRouter } = require('./auth/routes');
 const { adjustmentsRouter } = require('./budget/adjustments');
 const { controlRouter } = require('./budget/control');
@@ -23,6 +24,7 @@ app.get('/health', health);
 app.get('/api/health', health);
 
 app.use('/api/auth', authRouter);
+app.use('/api/admin', adminRouter);
 app.use('/api/catalog', catalogRouter);
 app.use('/api/budget-plans', plansRouter);
 app.use('/api/budget-control', controlRouter);
