@@ -121,6 +121,28 @@ adminRouter.post(
   }),
 );
 
+// Chỉ xóa được tài khoản chưa phát sinh dữ liệu; còn lại phải khóa để giữ truy vết.
+adminRouter.delete(
+  '/users/:id',
+  h(async (req, res) => {
+    const id = z.coerce.number().int().parse(req.params.id);
+    if (id === req.user.id) throw new HttpError(403, 'SELF_EDIT', 'Không được tự xóa tài khoản của mình.');
+    const inUse = new HttpError(409, 'IN_USE', 'Tài khoản đã phát sinh dữ liệu, chỉ có thể khóa.');
+    try {
+      await tx(async (c) => {
+        if ((await c.query('SELECT 1 FROM audit_log WHERE actor_id = $1 LIMIT 1', [id])).rowCount) throw inUse;
+        const r = await c.query('DELETE FROM users WHERE id = $1 RETURNING username', [id]);
+        if (!r.rows[0]) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy tài khoản.');
+        await audit(c, req.user.id, 'USER_DELETE', 'user', id, r.rows[0], null);
+      });
+    } catch (e) {
+      if (e.code === '23503') throw inUse;
+      throw e;
+    }
+    res.json({ ok: true });
+  }),
+);
+
 adminRouter.get(
   '/workflows',
   h(async (_req, res) => {

@@ -1,6 +1,7 @@
 const { Router } = require('express');
 const { z } = require('zod');
 const { audit } = require('../audit');
+const { activeRates, priceLine } = require('../currency');
 const { assertDivision, assertWriteDivision, authenticate, hasGlobalScope, requireRole } = require('../auth/middleware');
 const { pool, tx } = require('../db');
 const { h, HttpError } = require('../http');
@@ -20,6 +21,7 @@ const lineSchema = z.object({
   costCenter: z.string().min(1),
   projectCode: z.string().min(1).nullish(),
   amount: z.number().positive().max(1e15),
+  currency: z.string().regex(/^[A-Z]{3}$/).nullish(),
 });
 
 const planSchema = z.object({
@@ -29,11 +31,16 @@ const planSchema = z.object({
   lines: z.array(lineSchema).min(1),
 });
 
+// lines.amount là nguyên tệ; cột amount luôn lưu VND theo tỷ giá hiện hành.
 async function insertLines(c, planId, lines) {
-  for (const l of lines) {
+  const rates = await activeRates(c);
+  for (const [i, line] of lines.entries()) {
+    const l = priceLine(rates, line);
+    if (!l) throw new HttpError(400, 'INVALID_CURRENCY', `Dòng ${i + 1}: loại tiền ${line.currency} không có hoặc đã ngừng dùng.`);
     await c.query(
-      'INSERT INTO budget_lines (plan_id, cost_code, cost_center, project_code, amount) VALUES ($1,$2,$3,$4,$5)',
-      [planId, l.costCode, l.costCenter, l.projectCode || null, l.amount],
+      `INSERT INTO budget_lines (plan_id, cost_code, cost_center, project_code, amount, currency, fx_rate, original_amount)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+      [planId, l.costCode, l.costCenter, l.projectCode || null, l.amount, l.currency, l.fxRate, l.originalAmount],
     );
   }
 }
@@ -47,7 +54,7 @@ async function loadPlan(c, id, forUpdate = false) {
 async function loadLines(c, planId) {
   const r = await c.query(
     `SELECT id, cost_code AS "costCode", cost_center AS "costCenter", project_code AS "projectCode",
-            amount::float8 AS amount
+            amount::float8 AS amount, currency, fx_rate::float8 AS "fxRate", original_amount::float8 AS "originalAmount"
      FROM budget_lines WHERE plan_id = $1 ORDER BY id`,
     [planId],
   );
@@ -163,7 +170,7 @@ plansRouter.post(
         [body.year, src.division, `Kế thừa từ phiếu #${src.id} (${src.year})`, user.id],
       );
       const planId = r.rows[0].id;
-      await insertLines(c, planId, lines);
+      await insertLines(c, planId, lines.map((l) => ({ ...l, amount: l.originalAmount })));
       await audit(c, user.id, 'PLAN_CLONE', 'budget_plan', planId, null, { fromPlanId: src.id, year: body.year });
       return planId;
     });
@@ -328,6 +335,7 @@ const importSchema = z.object({
         costCenter: z.string().min(1),
         projectCode: z.string().min(1).nullish(),
         amount: z.number().positive().max(1e15),
+        currency: z.string().regex(/^[A-Z]{3}$/).nullish(),
       }),
     )
     .min(1)
@@ -343,11 +351,14 @@ plansRouter.post(
     const body = importSchema.parse(req.body);
     const result = await tx(async (c) => {
       const codes = await activeCodes(c);
+      const rates = await activeRates(c);
       const errors = [];
       const groups = new Map();
       const seen = new Map();
       body.rows.forEach((row, i) => {
         const messages = codeErrors(codes, row.division, row);
+        const priced = priceLine(rates, row);
+        if (!priced) messages.push(`Loại tiền ${row.currency} không có hoặc đã ngừng dùng`);
         const key = `${row.year}|${row.division}|${lineKey(row)}`;
         if (seen.has(key)) messages.push(`Trùng với dòng ${seen.get(key)}`);
         seen.set(key, i + 1);
@@ -355,7 +366,7 @@ plansRouter.post(
         const group = `${row.year}|${row.division}`;
         if (!groups.has(group)) groups.set(group, { year: row.year, division: row.division, lines: [], total: 0 });
         groups.get(group).lines.push(row);
-        groups.get(group).total += row.amount;
+        groups.get(group).total += priced ? priced.amount : 0;
       });
       for (const g of groups.values()) {
         const r = await c.query('SELECT id FROM budget_plans WHERE year = $1 AND division = $2', [g.year, g.division]);
