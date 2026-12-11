@@ -15,6 +15,22 @@ const DUMMY_HASH = bcrypt.hashSync('dummy-password-for-timing', 10);
 
 const BAD_LOGIN = `Sai tên đăng nhập hoặc mật khẩu, hoặc tài khoản đang tạm khóa (sai ${config.maxLoginAttempts} lần thì khóa ${config.lockMinutes} phút).`;
 
+async function findUser(username) {
+  const r = await pool.query(
+    `SELECT u.id, u.username, u.full_name, u.password_hash, u.active, u.password_changed_at, COALESCE(u.locked_until > now(), false) AS locked,
+            COALESCE((SELECT array_agg(role_code) FROM user_roles WHERE user_id = u.id), '{}') AS roles,
+            COALESCE((SELECT array_agg(division) FROM user_scopes WHERE user_id = u.id), '{}') AS divisions
+     FROM users u WHERE lower(u.username) = lower($1)`,
+    [username],
+  );
+  return r.rows[0];
+}
+
+const session = (row) => ({
+  token: signToken(row.id, row.password_changed_at),
+  user: { id: row.id, username: row.username, fullName: row.full_name, roles: row.roles, divisions: row.divisions },
+});
+
 async function registerFailure(userId) {
   await pool.query(
     `UPDATE users SET
@@ -40,14 +56,7 @@ authRouter.post(
   '/login',
   h(async (req, res) => {
     const { username, password } = loginSchema.parse(req.body);
-    const r = await pool.query(
-      `SELECT u.id, u.username, u.full_name, u.password_hash, u.active, u.password_changed_at, COALESCE(u.locked_until > now(), false) AS locked,
-              COALESCE((SELECT array_agg(role_code) FROM user_roles WHERE user_id = u.id), '{}') AS roles,
-              COALESCE((SELECT array_agg(division) FROM user_scopes WHERE user_id = u.id), '{}') AS divisions
-       FROM users u WHERE lower(u.username) = lower($1)`,
-      [username],
-    );
-    const row = r.rows[0];
+    const row = await findUser(username);
     const ok = await bcrypt.compare(password, row ? row.password_hash : DUMMY_HASH);
     if (!row || !row.active || row.locked || !ok) {
       if (row && !row.locked && !ok) await registerFailure(row.id);
@@ -55,12 +64,25 @@ authRouter.post(
       throw new HttpError(401, 'BAD_CREDENTIALS', BAD_LOGIN);
     }
     await pool.query('UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = $1', [row.id]);
-    const token = signToken(row.id, row.password_changed_at);
     await audit(pool, row.id, 'LOGIN', 'user', row.id, null, null);
-    res.json({
-      token,
-      user: { id: row.id, username: row.username, fullName: row.full_name, roles: row.roles, divisions: row.divisions },
-    });
+    res.json(session(row));
+  }),
+);
+
+authRouter.get('/config', (req, res) => res.json({ ssoMock: config.ssoMock }));
+
+authRouter.post(
+  '/sso-mock',
+  h(async (req, res) => {
+    if (!config.ssoMock) throw new HttpError(404, 'NOT_FOUND', 'SSO mô phỏng đang tắt.');
+    const { username } = loginSchema.pick({ username: true }).parse(req.body);
+    const row = await findUser(username);
+    if (!row || !row.active || row.locked) {
+      await audit(pool, row ? row.id : null, 'LOGIN_FAILED', 'user', username, null, null);
+      throw new HttpError(401, 'BAD_CREDENTIALS', 'Tài khoản không tồn tại hoặc đang bị khóa.');
+    }
+    await audit(pool, row.id, 'LOGIN_SSO_MOCK', 'user', row.id, null, null);
+    res.json(session(row));
   }),
 );
 
