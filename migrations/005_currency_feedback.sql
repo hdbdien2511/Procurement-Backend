@@ -26,7 +26,7 @@ CREATE TABLE feedback (
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now()
 );
--- Ảnh lưu trong DB cho tới khi Backend nối MinIO.
+-- Ảnh lưu trong DB cho tới khi Backend nối kho tệp RustFS.
 CREATE TABLE feedback_images (
   id serial PRIMARY KEY,
   feedback_id int NOT NULL REFERENCES feedback(id) ON DELETE CASCADE,
