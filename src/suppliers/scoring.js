@@ -11,6 +11,9 @@ const STANDARD = [
 
 const EXTRA_WEIGHT = 30;
 
+// Cấp 2 do FAD chấm, chiếm 10% tổng điểm; phần người dùng chấm (70 + 30) chiếm 90%. Hai mục bằng trọng số.
+const FAD_SHARE = 10;
+
 // Trả về thông báo lỗi, hoặc null nếu bộ tiêu chí mở rộng hợp lệ.
 function validateExtra(list) {
   if (!Array.isArray(list) || list.length < 2 || list.length > 4) return 'Tiêu chí mở rộng phải có từ 2 đến 4 mục.';
@@ -51,12 +54,29 @@ function rankOf(score) {
   return 'A*';
 }
 
-// Trung bình những người đã chấm, làm tròn 1 chữ số rồi xếp hạng. Cộng số nguyên để không lệch khi làm tròn.
-function result(criteria, sheets) {
+// Trung bình những người đã chấm, cộng phần FAD nếu có, làm tròn 1 chữ số rồi xếp hạng.
+// Tính bằng số nguyên để không lệch khi làm tròn.
+function result(criteria, sheets, fad) {
   if (!sheets.length) return null;
+  const n = sheets.length;
   const sum = sheets.reduce((s, scores) => s + points(criteria, scores), 0);
-  const score = Math.round(sum / (sheets.length * 10)) / 10;
+  const score = fad
+    ? Math.round(((100 - FAD_SHARE) * sum + 50 * FAD_SHARE * n * (fad.document + fad.credit)) / (1000 * n)) / 10
+    : Math.round(sum / (n * 10)) / 10;
   return { score, rank: rankOf(score) };
 }
 
-module.exports = { EXTRA_WEIGHT, STANDARD, points, rankOf, result, snapshot, validateExtra, validateScores };
+// Số liệu theo cột của biểu mẫu: điểm trung bình từng tiêu chí, điểm cấp 1 và cấp 2.
+function summarize(criteria, sheets, fadDocument, fadCredit) {
+  const round = (x) => Math.round(x * 100) / 100;
+  return {
+    averages: criteria.map((c) => ({
+      key: c.key, name: c.name, weight: c.weight, standard: c.standard,
+      score: round(sheets.reduce((s, x) => s + x[c.key], 0) / sheets.length),
+    })),
+    level1: round(sheets.reduce((s, x) => s + points(criteria, x), 0) / (sheets.length * 100)),
+    level2: fadDocument && fadCredit ? (fadDocument + fadCredit) / 2 : null,
+  };
+}
+
+module.exports = { EXTRA_WEIGHT, FAD_SHARE, STANDARD, points, rankOf, result, snapshot, summarize, validateExtra, validateScores };

@@ -31,6 +31,7 @@ const SELECT = `SELECT e.id, e.supplier_id AS "supplierId", s.legal_name AS "sup
     e.year, e.type, e.criteria, e.status, e.score::float8 AS score, e.rank, e.flow, e.step_index AS "stepIndex",
     e.created_by AS "createdBy", e.submitted_by AS "submittedBy", e.decision_comment AS "decisionComment",
     cu.full_name AS "createdByName",
+    e.fad_document AS "fadDocument", e.fad_credit AS "fadCredit", e.fad_note AS "fadNote", e.fad_by AS "fadBy",
     (SELECT count(*)::int FROM evaluation_raters WHERE evaluation_id = e.id) AS "raterCount",
     (SELECT count(*)::int FROM evaluation_raters WHERE evaluation_id = e.id AND submitted_at IS NOT NULL) AS "submittedCount",
     r.user_id IS NOT NULL AS invited, r.submitted_at IS NOT NULL AS "mySubmitted"
@@ -40,7 +41,8 @@ const SELECT = `SELECT e.id, e.supplier_id AS "supplierId", s.legal_name AS "sup
   JOIN users cu ON cu.id = e.created_by
   LEFT JOIN evaluation_raters r ON r.evaluation_id = e.id AND r.user_id = $1`;
 
-const creators = (e) => [e.createdBy, e.submittedBy].filter((x) => x !== null);
+// Người lập, người trình và người chấm phần FAD không được duyệt (BR-01).
+const creators = (e) => [e.createdBy, e.submittedBy, e.fadBy].filter((x) => x !== null);
 
 const dto = (e, user) => ({
   ...e,
@@ -228,6 +230,28 @@ evaluationsRouter.put(
   }),
 );
 
+evaluationsRouter.put(
+  '/:id/fad-score',
+  requirePermission('supplier_eval.fad'),
+  h(async (req, res) => {
+    const id = idOf(req);
+    const score = z.number().int().min(1).max(10);
+    const b = z.object({ document: score, credit: score, note: z.string().max(1000).nullish() }).parse(req.body);
+    await tx(async (c) => {
+      const e = await lockEvaluation(c, id);
+      if (e.status !== 'OPEN') throw new HttpError(409, 'BAD_STATE', 'Đợt đánh giá đã chốt.');
+      await c.query(
+        `UPDATE supplier_evaluations SET fad_document = $2, fad_credit = $3, fad_note = $4, fad_by = $5, fad_at = now()
+         WHERE id = $1`,
+        [id, b.document, b.credit, b.note || null, req.user.id],
+      );
+      await audit(c, req.user.id, 'EVAL_FAD_SCORE', 'supplier_evaluation', id,
+        { document: e.fad_document, credit: e.fad_credit }, b);
+    });
+    res.json({ ok: true });
+  }),
+);
+
 evaluationsRouter.post(
   '/:id/submit',
   requirePermission('supplier_eval.manage'),
@@ -240,7 +264,11 @@ evaluationsRouter.post(
         'SELECT scores FROM evaluation_raters WHERE evaluation_id = $1 AND submitted_at IS NOT NULL',
         [id],
       );
-      const total = result(e.criteria, sheets.rows.map((x) => x.scores));
+      if (!e.fad_document || !e.fad_credit) {
+        throw new HttpError(422, 'NO_FAD_SCORE', 'FAD chưa chấm phần chứng từ thanh toán và công nợ.');
+      }
+      const fad = { document: e.fad_document, credit: e.fad_credit };
+      const total = result(e.criteria, sheets.rows.map((x) => x.scores), fad);
       if (!total) throw new HttpError(422, 'NO_SCORES', 'Chưa có ai nộp phiếu chấm.');
       const flow = await startFlow(c, 'supplier_evaluation', 0);
       await c.query(
@@ -269,7 +297,7 @@ evaluationsRouter.post(
       const e = await lockEvaluation(c, id);
       if (e.status !== 'PENDING') throw new HttpError(409, 'BAD_STATE', 'Đợt đánh giá không ở trạng thái chờ duyệt.');
       const onBehalfOf = assertCanDecide(e.flow, e.step_index, user, {
-        creatorIds: [e.created_by, e.submitted_by], type: 'supplier_evaluation',
+        creatorIds: [e.created_by, e.submitted_by, e.fad_by], type: 'supplier_evaluation',
       });
       const current = e.flow[e.step_index];
       const moved = advance(e.flow, e.step_index, user.id, onBehalfOf);

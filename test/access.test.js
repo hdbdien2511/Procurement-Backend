@@ -156,7 +156,7 @@ test('cấu hình cũ chưa có kind: bước cuối và bước không ngưỡn
   assert.deepEqual(kinds([{}, {}, {}]), ['CONTROL', 'CONTROL', 'APPROVE']);
 });
 
-const sql7 = ['007_budget_type_supplier_eval.sql', '010_budget_apply_versions.sql']
+const sql7 = ['007_budget_type_supplier_eval.sql', '010_budget_apply_versions.sql', '011_supplier_divisions.sql']
   .map((f) => fs.readFileSync(path.join(__dirname, '../migrations', f), 'utf8')).join('\n');
 for (const [, permission, list] of sql7.matchAll(/\('([a-z_]+\.[a-z]+)', ARRAY\[([^\]]+)\]\)/g)) {
   for (const code of list.match(/[A-Z_0-9]+/g)) (GRANTS[code] ||= []).push(permission);
@@ -186,4 +186,16 @@ test('chỉ ADMIN hủy được hồ sơ lỗi', () => {
   assert.ok(allowed(ADMIN).includes(key));
   for (const code of [SUPER_ADMIN, ...BUSINESS]) assert.ok(!allowed(code).includes(key), code);
   assert.ok(validateGrant(['record.cancel']), 'không cấp được cho vai trò nghiệp vụ');
+});
+
+test('danh mục NCC theo Phòng ban và điểm FAD: quyền theo vai trò', () => {
+  const has = (code, key) => allowed(code).includes(key);
+  assert.ok(has('REQUESTER', 'POST /api/supplier-divisions'));
+  assert.ok(has('BUDGET_OWNER', 'PUT /api/supplier-divisions/:id'));
+  assert.ok(!has('BMS_OFFICER', 'POST /api/supplier-divisions'));
+  assert.ok(has('BMS_OFFICER', 'GET /api/supplier-divisions'));
+  assert.ok(has('FAD_ACCOUNTANT', 'PUT /api/supplier-evaluations/:id/fad-score'));
+  assert.ok(!has('REQUESTER', 'PUT /api/supplier-evaluations/:id/fad-score'));
+  assert.ok(has(ADMIN, 'GET /api/supplier-divisions'));
+  for (const code of [SUPER_ADMIN, ADMIN]) assert.ok(!has(code, 'POST /api/supplier-divisions'), code);
 });

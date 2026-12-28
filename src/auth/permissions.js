@@ -20,6 +20,9 @@ const PERMISSIONS = [
   ['supplier.create', 'Nhà cung cấp', 'Thêm hồ sơ nhà cung cấp', true],
   ['supplier.approve', 'Nhà cung cấp', 'Duyệt hồ sơ nhà cung cấp', true],
   ['supplier_group.manage', 'Nhà cung cấp', 'Quản lý nhóm nhà cung cấp', true],
+  ['supplier_list.view', 'Nhà cung cấp', 'Xem danh mục NCC theo Phòng ban', true],
+  ['supplier_list.manage', 'Nhà cung cấp', 'Cập nhật danh mục NCC của Phòng ban', true],
+  ['supplier_eval.fad', 'Đánh giá NCC', 'Chấm phần FAD: chứng từ thanh toán, công nợ', true],
   ['supplier_evaluation.view', 'Đánh giá NCC', 'Xem đợt đánh giá và điểm', true],
   ['supplier_eval.manage', 'Đánh giá NCC', 'Mở đợt, mời người chấm, cấu hình tiêu chí mở rộng', true],
   ['supplier_evaluation.approve', 'Đánh giá NCC', 'Duyệt kết quả đánh giá', true],
@@ -51,7 +54,7 @@ const SYSTEM_ROLES = {
       'access.assign', 'role.manage', 'workflow.configure', 'delegation.revoke', 'record.cancel',
       'catalog.manage', 'currency.manage', 'announcement.manage', 'audit.view',
       'budget_plan.view', 'budget_adjustment.view', 'budget_control.view', 'budget_ledger.view', 'supplier.view',
-      'supplier_evaluation.view',
+      'supplier_evaluation.view', 'supplier_list.view',
     ],
   },
 };

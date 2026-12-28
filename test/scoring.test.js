@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { STANDARD, rankOf, result, snapshot, validateExtra, validateScores } = require('../src/suppliers/scoring');
+const { STANDARD, rankOf, result, snapshot, summarize, validateExtra, validateScores } = require('../src/suppliers/scoring');
 
 const extra = [{ name: 'Tiến độ', weight: 20 }, { name: 'Hỗ trợ', weight: 10 }];
 const criteria = snapshot(extra);
@@ -36,4 +36,14 @@ test('làm tròn 1 chữ số rồi xếp hạng: 7,95 thành A, 5,95 thành C',
   assert.deepEqual(result(criteria, [all(8), lower(8, 'security')]), { score: 8, rank: 'A' });
   assert.deepEqual(result(criteria, [all(6), lower(6, 'security')]), { score: 6, rank: 'C' });
   assert.equal(result(criteria, []), null);
+});
+
+test('tổng điểm = 90% người dùng chấm + 10% FAD, đúng công thức biểu mẫu', () => {
+  assert.deepEqual(result(criteria, [all(8)], { document: 10, credit: 10 }), { score: 8.2, rank: 'A' });
+  assert.deepEqual(result(criteria, [all(8), all(6)], { document: 5, credit: 6 }), { score: 6.9, rank: 'C' });
+  const s = summarize(criteria, [all(8), all(6)], 10, 9);
+  assert.equal(s.level1, 7);
+  assert.equal(s.level2, 9.5);
+  assert.equal(s.averages[0].score, 7);
+  assert.equal(summarize(criteria, [all(7)], null, null).level2, null);
 });
