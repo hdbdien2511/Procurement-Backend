@@ -45,7 +45,7 @@ const createSchema = z.object({
     .string()
     .trim()
     .toUpperCase()
-    .regex(/^[A-Z0-9][A-Z0-9_-]{0,29}$/, 'Mã gồm chữ, số, gạch ngang, gạch dưới, tối đa 30 ký tự.'),
+    .regex(/^[A-Z0-9][A-Z0-9_.-]{0,29}$/, 'Mã gồm chữ, số, chấm, gạch ngang, gạch dưới, tối đa 30 ký tự.'),
   name: nameSchema,
   expenseType: z.enum(EXPENSE_TYPES).nullish(),
 });
@@ -55,7 +55,7 @@ catalogRouter.get(
   '/',
   h(async (_req, res) => {
     const list = (table) => {
-      let extra = table === 'cost_codes' ? ', expense_type AS "expenseType"' : '';
+      let extra = table === 'cost_codes' ? ', expense_type AS "expenseType", budget_level AS "budgetLevel"' : '';
       if (table === 'divisions') {
         extra = `, group_name AS "groupName",
           COALESCE((SELECT array_agg(cost_code ORDER BY cost_code) FROM division_cost_codes WHERE division = code), '{}') AS "costCodes"`;

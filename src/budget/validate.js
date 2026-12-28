@@ -3,6 +3,22 @@ const EXPENSE_TYPES = ['BAU', 'NEW'];
 const expenseTypeOf = (codes, l) => l.expenseType || codes.expenseTypes.get(l.costCode) || 'BAU';
 const lineKey = (codes, l) => `${l.costCode}|${l.costCenter}|${l.projectCode || ''}|${expenseTypeOf(codes, l)}`;
 
+// months: 12 số tiền nguyên tệ; số tiền cả năm là tổng, làm tròn 2 số lẻ.
+const sumMonths = (months) => Math.round(months.reduce((s, m) => s + m, 0) * 100) / 100;
+
+// Mã chi phí, Cost Center trong file nạp mà Danh mục chưa có. Mã đã ngừng dùng không tính là thiếu.
+function missingCodes(lines, known) {
+  const costCodes = new Map();
+  const costCenters = new Set();
+  for (const l of lines) {
+    if (!known.costCodes.has(l.costCode) && !costCodes.has(l.costCode)) {
+      costCodes.set(l.costCode, { code: l.costCode, name: l.costName || l.costCode, budgetLevel: l.budgetLevel || null, expenseType: l.expenseType || 'BAU' });
+    }
+    if (!known.costCenters.has(l.costCenter)) costCenters.add(l.costCenter);
+  }
+  return { costCodes: [...costCodes.values()], costCenters: [...costCenters] };
+}
+
 async function activeCodes(c) {
   const get = async (table) =>
     new Set((await c.query(`SELECT code FROM ${table} WHERE active`)).rows.map((r) => r.code));
@@ -50,4 +66,4 @@ async function assertLines(c, division, lines) {
   });
 }
 
-module.exports = { EXPENSE_TYPES, activeCodes, assertLines, codeErrors, expenseTypeOf, lineKey };
+module.exports = { EXPENSE_TYPES, activeCodes, assertLines, codeErrors, expenseTypeOf, lineKey, missingCodes, sumMonths };

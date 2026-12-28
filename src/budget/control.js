@@ -27,6 +27,8 @@ controlRouter.get(
               (SELECT group_name FROM divisions WHERE code = p.division) AS "groupName",
               l.cost_code AS "costCode", l.cost_center AS "costCenter", l.project_code AS "projectCode",
               l.expense_type AS "expenseType",
+              (SELECT name FROM cost_codes WHERE code = l.cost_code) AS "costName",
+              (SELECT budget_level FROM cost_codes WHERE code = l.cost_code) AS "budgetLevel",
               COALESCE(SUM(CASE WHEN g.type IN ('APPROVE','ADJUST_IN') THEN g.amount
                                 WHEN g.type = 'ADJUST_OUT' THEN -g.amount END), 0)::float8 AS budget,
               COALESCE(SUM(CASE WHEN g.type = 'RESERVE' THEN g.amount

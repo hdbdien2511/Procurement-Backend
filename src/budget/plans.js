@@ -2,17 +2,19 @@ const { Router } = require('express');
 const { z } = require('zod');
 const { audit } = require('../audit');
 const { activeRates, priceLine } = require('../currency');
-const { assertViewDivision, assertWriteDivision, authenticate, requirePermission, viewDivisions } = require('../auth/middleware');
+const { assertViewDivision, assertWriteDivision, authenticate, can, requirePermission, viewDivisions } = require('../auth/middleware');
 const { pool, tx } = require('../db');
 const { h, HttpError } = require('../http');
 const { MESSAGES, advance, blockReason } = require('../workflow/engine');
 const { assertCanDecide, startFlow } = require('../workflow/store');
 const { consolidate } = require('./consolidate');
-const { EXPENSE_TYPES, activeCodes, assertLines, codeErrors, lineKey } = require('./validate');
+const { EXPENSE_TYPES, activeCodes, assertLines, codeErrors, lineKey, missingCodes, sumMonths } = require('./validate');
 
 const plansRouter = Router();
 plansRouter.use(authenticate);
 
+// Mẫu ngân sách dùng mã có dấu chấm, ví dụ SW_1.1.
+const CODE_PATTERN = /^[A-Z0-9][A-Z0-9_.-]{0,29}$/;
 const EDIT_ACTIONS = ['PLAN_CREATE', 'PLAN_CLONE', 'PLAN_IMPORT', 'PLAN_UPDATE', 'PLAN_SUBMIT'];
 
 const lineSchema = z.object({
@@ -22,6 +24,8 @@ const lineSchema = z.object({
   amount: z.number().positive().max(1e15),
   currency: z.string().regex(/^[A-Z]{3}$/).nullish(),
   expenseType: z.enum(EXPENSE_TYPES).nullish(),
+  months: z.array(z.number().min(0).max(1e15)).length(12).nullish(),
+  attributes: z.record(z.string().max(500)).nullish(),
 });
 
 const planSchema = z.object({
@@ -35,12 +39,13 @@ const planSchema = z.object({
 async function insertLines(c, planId, lines) {
   const rates = await activeRates(c);
   for (const [i, line] of lines.entries()) {
-    const l = priceLine(rates, line);
+    const l = priceLine(rates, line.months ? { ...line, amount: sumMonths(line.months) } : line);
     if (!l) throw new HttpError(400, 'INVALID_CURRENCY', `Dòng ${i + 1}: loại tiền ${line.currency} không có hoặc đã ngừng dùng.`);
     await c.query(
-      `INSERT INTO budget_lines (plan_id, cost_code, cost_center, project_code, amount, currency, fx_rate, original_amount, expense_type)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8, COALESCE($9::text, (SELECT expense_type FROM cost_codes WHERE code = $2)))`,
-      [planId, l.costCode, l.costCenter, l.projectCode || null, l.amount, l.currency, l.fxRate, l.originalAmount, l.expenseType || null],
+      `INSERT INTO budget_lines (plan_id, cost_code, cost_center, project_code, amount, currency, fx_rate, original_amount, expense_type, monthly, attributes)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8, COALESCE($9::text, (SELECT expense_type FROM cost_codes WHERE code = $2)), $10, $11)`,
+      [planId, l.costCode, l.costCenter, l.projectCode || null, l.amount, l.currency, l.fxRate, l.originalAmount, l.expenseType || null,
+        l.months || null, JSON.stringify(l.attributes || {})],
     );
   }
 }
@@ -55,7 +60,9 @@ async function loadLines(c, planId) {
   const r = await c.query(
     `SELECT id, cost_code AS "costCode", cost_center AS "costCenter", project_code AS "projectCode",
             amount::float8 AS amount, currency, fx_rate::float8 AS "fxRate", original_amount::float8 AS "originalAmount",
-            expense_type AS "expenseType"
+            expense_type AS "expenseType", monthly::float8[] AS months, attributes,
+            (SELECT name FROM cost_codes WHERE code = cost_code) AS "costName",
+            (SELECT budget_level FROM cost_codes WHERE code = cost_code) AS "budgetLevel"
      FROM budget_lines WHERE plan_id = $1 ORDER BY id`,
     [planId],
   );
@@ -447,20 +454,35 @@ const importSchema = z.object({
   dryRun: z.boolean(),
   rows: z
     .array(
-      z.object({
+      lineSchema.extend({
         year: z.number().int().min(2000).max(2100),
         division: z.string().min(1),
-        costCode: z.string().min(1),
-        costCenter: z.string().min(1),
-        projectCode: z.string().min(1).nullish(),
-        amount: z.number().positive().max(1e15),
-        currency: z.string().regex(/^[A-Z]{3}$/).nullish(),
-        expenseType: z.enum(EXPENSE_TYPES).nullish(),
+        costCode: z.string().regex(CODE_PATTERN, 'Mã chi phí không hợp lệ.'),
+        costCenter: z.string().regex(CODE_PATTERN, 'Cost Center không hợp lệ.'),
+        costName: z.string().trim().max(200).nullish(),
+        budgetLevel: z.string().trim().max(200).nullish(),
       }),
     )
     .min(1)
     .max(2000),
 });
+
+async function createCodes(c, userId, missing, codes) {
+  for (const x of missing.costCodes) {
+    await c.query('INSERT INTO cost_codes (code, name, expense_type, budget_level) VALUES ($1,$2,$3,$4)', [x.code, x.name, x.expenseType, x.budgetLevel]);
+    await audit(c, userId, 'CATALOG_CREATE', 'cost_codes', x.code, null, x);
+  }
+  for (const code of missing.costCenters) {
+    await c.query('INSERT INTO cost_centers (code, name) VALUES ($1,$1)', [code]);
+    await audit(c, userId, 'CATALOG_CREATE', 'cost_centers', code, null, { code, name: code });
+  }
+  // Phòng ban đã khai danh sách mã thì thêm mã mới vào danh sách đó.
+  for (const [division, list] of codes.allowed) {
+    for (const x of missing.costCodes) {
+      if (list.has(x.code)) await c.query('INSERT INTO division_cost_codes (division, cost_code) VALUES ($1,$2) ON CONFLICT DO NOTHING', [division, x.code]);
+    }
+  }
+}
 
 // Một file có thể gồm nhiều Phòng ban/năm: mỗi cặp thành một phiếu nháp, vẫn đi đủ luồng duyệt.
 plansRouter.post(
@@ -469,16 +491,30 @@ plansRouter.post(
   h(async (req, res) => {
     const user = req.user;
     const body = importSchema.parse(req.body);
+    const manage = can(user, 'catalog.manage');
     const result = await tx(async (c) => {
       const codes = await activeCodes(c);
       const rates = await activeRates(c);
+      // Mã ngừng dùng vẫn nằm trong Danh mục nên không được tạo lại.
+      const known = async (table) => new Set((await c.query(`SELECT code FROM ${table}`)).rows.map((r) => r.code));
+      const missing = missingCodes(body.rows, { costCodes: await known('cost_codes'), costCenters: await known('cost_centers') });
+      if (manage) {
+        for (const x of missing.costCodes) {
+          codes.costCodes.add(x.code);
+          codes.expenseTypes.set(x.code, x.expenseType);
+          for (const row of body.rows) if (row.costCode === x.code) codes.allowed.get(row.division)?.add(x.code);
+        }
+        for (const code of missing.costCenters) codes.costCenters.add(code);
+      }
       const errors = [];
       const groups = new Map();
       const seen = new Map();
       body.rows.forEach((row, i) => {
         const messages = codeErrors(codes, row.division, row);
+        if (!user.writeAll && !user.divisions.includes(row.division)) messages.push(`Bạn không có quyền ghi Phòng ban ${row.division}`);
         const priced = priceLine(rates, row);
         if (!priced) messages.push(`Loại tiền ${row.currency} không có hoặc đã ngừng dùng`);
+        if (row.months && Math.abs(sumMonths(row.months) - row.amount) > 0.01) messages.push('Số tiền không bằng tổng 12 tháng');
         const key = `${row.year}|${row.division}|${lineKey(codes, row)}`;
         if (seen.has(key)) messages.push(`Trùng với dòng ${seen.get(key)}`);
         seen.set(key, i + 1);
@@ -497,8 +533,16 @@ plansRouter.post(
       const plans = [...groups.values()].map((g) => ({
         year: g.year, division: g.division, lineCount: g.lines.length, total: g.total,
       }));
-      if (errors.length || body.dryRun) return { errors, plans, created: false };
+      const newCodes = { costCodes: missing.costCodes.map((x) => x.code), costCenters: missing.costCenters };
+      if (errors.length || body.dryRun) return { errors, plans, newCodes, created: false };
 
+      if (manage) {
+        await createCodes(c, user.id, missing, codes);
+        // Bổ sung nhóm ngân sách cho mã đã có nhưng chưa khai.
+        for (const row of body.rows) {
+          if (row.budgetLevel) await c.query('UPDATE cost_codes SET budget_level = $2 WHERE code = $1 AND budget_level IS NULL', [row.costCode, row.budgetLevel]);
+        }
+      }
       for (const [i, g] of [...groups.values()].entries()) {
         const r = await c.query(
           'INSERT INTO budget_plans (year, division, note, created_by) VALUES ($1,$2,$3,$4) RETURNING id',
@@ -508,7 +552,7 @@ plansRouter.post(
         await insertLines(c, plans[i].id, g.lines);
         await audit(c, user.id, 'PLAN_IMPORT', 'budget_plan', plans[i].id, null, { lines: g.lines });
       }
-      return { errors, plans, created: true };
+      return { errors, plans, newCodes, created: true };
     });
     res.json(result);
   }),
