@@ -2,31 +2,38 @@ const jwt = require('jsonwebtoken');
 const { config } = require('../config');
 const { pool } = require('../db');
 const { HttpError } = require('../http');
-
-const GLOBAL_SCOPE_ROLES = ['FAD_BUDGET', 'APPROVER', 'EXECUTIVE', 'INTERNAL_AUDITOR'];
+const { loadAccess } = require('./access');
 
 const passwordVersion = (changedAt) => (changedAt ? changedAt.getTime() : 0);
 
-function hasGlobalScope(user) {
-  return user.roles.some((r) => GLOBAL_SCOPE_ROLES.includes(r));
+// Phạm vi đọc, gồm cả phần được ủy quyền. null nghĩa là mọi Khối.
+function viewDivisions(user) {
+  if (user.readAll || user.delegatedReadAll) return null;
+  return [...new Set([...user.divisions, ...(user.delegatedDivisions || [])])];
 }
 
-function canAccessDivision(user, division) {
-  return hasGlobalScope(user) || user.divisions.includes(division);
+function assertViewDivision(user, division) {
+  const list = viewDivisions(user);
+  if (list && !list.includes(division)) {
+    throw new HttpError(403, 'FORBIDDEN_SCOPE', 'Bạn không có quyền với Khối/Phòng ban này.');
+  }
 }
 
+// Phạm vi thao tác theo vai trò của chính mình, không mở rộng theo ủy quyền.
 function assertDivision(user, division) {
-  if (!canAccessDivision(user, division)) {
+  if (!user.readAll && !user.divisions.includes(division)) {
     throw new HttpError(403, 'FORBIDDEN_SCOPE', 'Bạn không có quyền với Khối/Phòng ban này.');
   }
 }
 
-// Quyền ghi: FAD_BUDGET quản trị ngân sách mọi Khối, vai trò khác chỉ trong Khối được gán.
+// Quyền ghi: vai trò có write_all (mặc định FAD_BUDGET) ghi mọi Khối, còn lại chỉ Khối được gán.
 function assertWriteDivision(user, division) {
-  if (!user.roles.includes('FAD_BUDGET') && !user.divisions.includes(division)) {
+  if (!user.writeAll && !user.divisions.includes(division)) {
     throw new HttpError(403, 'FORBIDDEN_SCOPE', 'Bạn không có quyền với Khối/Phòng ban này.');
   }
 }
+
+const can = (user, permission) => user.permissions.includes(permission);
 
 async function authenticate(req, _res, next) {
   try {
@@ -65,6 +72,7 @@ async function authenticate(req, _res, next) {
       fullName: row.full_name,
       roles: row.roles,
       divisions: row.divisions,
+      ...(await loadAccess(pool, row.id)),
       jti,
       exp: Number(payload.exp),
     };
@@ -74,15 +82,18 @@ async function authenticate(req, _res, next) {
   }
 }
 
-function requireRole(...roles) {
+// Chỉ cần một trong các quyền được liệt kê.
+function requirePermission(...permissions) {
   return (req, _res, next) => {
     const user = req.user;
     if (!user) return next(new HttpError(401, 'UNAUTHENTICATED', 'Chưa đăng nhập.'));
-    if (!user.roles.some((r) => roles.includes(r))) {
+    if (!permissions.some((p) => can(user, p))) {
       return next(new HttpError(403, 'FORBIDDEN_ROLE', 'Bạn không có quyền thực hiện thao tác này.'));
     }
     next();
   };
 }
 
-module.exports = { hasGlobalScope, canAccessDivision, assertDivision, assertWriteDivision, passwordVersion, authenticate, requireRole };
+module.exports = {
+  assertDivision, assertViewDivision, assertWriteDivision, authenticate, can, passwordVersion, requirePermission, viewDivisions,
+};

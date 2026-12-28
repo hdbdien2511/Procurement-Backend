@@ -1,7 +1,7 @@
 const { Router } = require('express');
 const { z } = require('zod');
 const { audit } = require('../audit');
-const { authenticate, requireRole } = require('../auth/middleware');
+const { assertWriteDivision, authenticate, requirePermission, viewDivisions } = require('../auth/middleware');
 const { pool, tx } = require('../db');
 const { E6_MESSAGE, h, HttpError } = require('../http');
 
@@ -40,12 +40,14 @@ const moveSchema = z.object({
 
 ledgerRouter.post(
   '/reserve',
-  requireRole('FAD_BUDGET'),
+  requirePermission('budget_ledger.post'),
   h(async (req, res) => {
     const user = req.user;
     const b = moveSchema.parse(req.body);
     await tx(async (c) => {
       await lockActiveLine(c, b.lineId);
+      const d = await c.query('SELECT p.division FROM budget_lines l JOIN budget_plans p ON p.id = l.plan_id WHERE l.id = $1', [b.lineId]);
+      assertWriteDivision(user, d.rows[0].division);
       const bal = await hasEnough(c, b.lineId, b.amount);
       if (!bal.ok) {
         throw new HttpError(422, 'BUDGET_INSUFFICIENT', E6_MESSAGE);
@@ -63,12 +65,14 @@ ledgerRouter.post(
 
 ledgerRouter.post(
   '/release',
-  requireRole('FAD_BUDGET'),
+  requirePermission('budget_ledger.post'),
   h(async (req, res) => {
     const user = req.user;
     const b = moveSchema.parse(req.body);
     await tx(async (c) => {
       await lockActiveLine(c, b.lineId);
+      const d = await c.query('SELECT p.division FROM budget_lines l JOIN budget_plans p ON p.id = l.plan_id WHERE l.id = $1', [b.lineId]);
+      assertWriteDivision(user, d.rows[0].division);
       const r = await c.query(
         `SELECT COALESCE(SUM(CASE WHEN type = 'RESERVE' THEN amount WHEN type = 'RELEASE' THEN -amount END), 0)
                   >= $4::numeric AS ok
@@ -91,17 +95,23 @@ ledgerRouter.post(
 
 ledgerRouter.get(
   '/',
-  requireRole('FAD_BUDGET', 'INTERNAL_AUDITOR'),
+  requirePermission('budget_ledger.view'),
   h(async (req, res) => {
     const q = z
       .object({ lineId: z.coerce.number().int().optional(), limit: z.coerce.number().int().min(1).max(500).default(200) })
       .parse(req.query);
     const params = [q.limit];
-    let where = '';
+    const filters = [];
     if (q.lineId) {
       params.push(q.lineId);
-      where = 'WHERE g.line_id = $2';
+      filters.push(`g.line_id = $${params.length}`);
     }
+    const scope = viewDivisions(req.user);
+    if (scope) {
+      params.push(scope);
+      filters.push(`p.division = ANY($${params.length})`);
+    }
+    const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
     const r = await pool.query(
       `SELECT g.id, g.line_id AS "lineId", g.type, g.amount::float8 AS amount, g.ref_type AS "refType",
               g.ref_id AS "refId", g.note, g.created_at AS "createdAt", u.full_name AS "actorName",

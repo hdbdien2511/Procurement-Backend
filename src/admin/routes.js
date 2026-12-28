@@ -1,25 +1,17 @@
-// Cổng D: tài khoản và cấu hình luồng duyệt. Chỉ SYSTEM_ADMIN, không đụng số liệu nghiệp vụ.
+// Cổng D: tài khoản (SUPER_ADMIN), phân quyền và luồng duyệt (ADMIN). Không đụng số liệu nghiệp vụ.
 const { Router } = require('express');
 const bcrypt = require('bcryptjs');
 const { z } = require('zod');
 const { audit } = require('../audit');
-const { authenticate, requireRole } = require('../auth/middleware');
+const { authenticate, requirePermission } = require('../auth/middleware');
+const { ADMIN, APPROVE_TYPES, SUPER_ADMIN, isSystemRole } = require('../auth/permissions');
 const { pool, tx } = require('../db');
 const { h, HttpError } = require('../http');
-const { APPROVER_ROLES, validateSteps } = require('../workflow/engine');
-const { getSteps } = require('../workflow/store');
+const { validateSteps } = require('../workflow/engine');
+const { approverRoles, getSteps } = require('../workflow/store');
 
 const adminRouter = Router();
-adminRouter.use(authenticate, requireRole('SYSTEM_ADMIN'));
-
-const BUSINESS_APPROVERS = new Set(Object.values(APPROVER_ROLES).flat());
-
-// Giới hạn cứng: tài khoản quản trị không được kiêm vai trò duyệt nghiệp vụ.
-function assertRoles(roles) {
-  if (roles.includes('SYSTEM_ADMIN') && roles.some((r) => BUSINESS_APPROVERS.has(r))) {
-    throw new HttpError(400, 'ADMIN_APPROVER', 'SYSTEM_ADMIN không được kiêm vai trò phê duyệt nghiệp vụ.');
-  }
-}
+adminRouter.use(authenticate);
 
 const password = z
   .string()
@@ -27,12 +19,13 @@ const password = z
   .max(72)
   .refine((v) => /\p{L}/u.test(v) && /\d/.test(v), 'Mật khẩu cần có cả chữ và số.');
 
-const profile = z.object({
+const account = z.object({
   fullName: z.string().trim().min(1).max(200),
-  roles: z.array(z.string()).min(1, 'Cần ít nhất một vai trò.'),
-  divisions: z.array(z.string()),
   active: z.boolean(),
+  systemRole: z.enum([SUPER_ADMIN, ADMIN]).nullable(),
 });
+
+const access = z.object({ roles: z.array(z.string()), divisions: z.array(z.string()) });
 
 const SELECT_USERS = `SELECT u.id, u.username, u.full_name AS "fullName", u.active,
     COALESCE(u.locked_until > now(), false) AS locked,
@@ -40,32 +33,54 @@ const SELECT_USERS = `SELECT u.id, u.username, u.full_name AS "fullName", u.acti
     COALESCE((SELECT array_agg(division) FROM user_scopes WHERE user_id = u.id), '{}') AS divisions
   FROM users u`;
 
-async function setAccess(c, userId, roles, divisions) {
-  await c.query('DELETE FROM user_roles WHERE user_id = $1', [userId]);
-  await c.query('DELETE FROM user_scopes WHERE user_id = $1', [userId]);
-  for (const r of new Set(roles)) await c.query('INSERT INTO user_roles (user_id, role_code) VALUES ($1,$2)', [userId, r]);
-  for (const d of new Set(divisions)) await c.query('INSERT INTO user_scopes (user_id, division) VALUES ($1,$2)', [userId, d]);
+async function findUser(c, id) {
+  const user = (await c.query(`${SELECT_USERS} WHERE u.id = $1`, [id])).rows[0];
+  if (!user) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy tài khoản.');
+  return user;
+}
+
+// Vai trò hệ thống không kiêm vai trò nghiệp vụ; SUPER_ADMIN không được tự gỡ quyền nghiệp vụ của người khác.
+async function setSystemRole(c, user, systemRole) {
+  const business = user.roles.filter((r) => !isSystemRole(r));
+  if (systemRole && business.length) {
+    throw new HttpError(409, 'HAS_BUSINESS_ROLE', 'Tài khoản đang có vai trò nghiệp vụ, ADMIN phải gỡ trước.');
+  }
+  await c.query('DELETE FROM user_roles WHERE user_id = $1 AND role_code = ANY($2)', [user.id, [SUPER_ADMIN, ADMIN]]);
+  if (systemRole) {
+    await c.query('DELETE FROM user_scopes WHERE user_id = $1', [user.id]);
+    await c.query('INSERT INTO user_roles (user_id, role_code) VALUES ($1,$2)', [user.id, systemRole]);
+  }
+}
+
+async function assertSuperAdminLeft(c) {
+  const r = await c.query(
+    'SELECT 1 FROM users u JOIN user_roles ur ON ur.user_id = u.id WHERE u.active AND ur.role_code = $1 LIMIT 1',
+    [SUPER_ADMIN],
+  );
+  if (!r.rowCount) throw new HttpError(409, 'LAST_SUPER_ADMIN', 'Phải còn ít nhất một SUPER_ADMIN đang hoạt động.');
 }
 
 adminRouter.get(
   '/users',
+  requirePermission('user.manage', 'access.assign'),
   h(async (_req, res) => {
     const [users, roles, divisions] = await Promise.all([
       pool.query(`${SELECT_USERS} ORDER BY u.username`),
-      pool.query('SELECT code, name FROM roles ORDER BY code'),
+      pool.query('SELECT code, name, is_system AS "isSystem", active FROM roles ORDER BY code'),
       pool.query('SELECT code, name FROM divisions WHERE active ORDER BY code'),
     ]);
     res.json({ users: users.rows, roles: roles.rows, divisions: divisions.rows });
   }),
 );
 
+// Tài khoản mới chưa có quyền nghiệp vụ, ADMIN gán sau.
 adminRouter.post(
   '/users',
+  requirePermission('user.manage'),
   h(async (req, res) => {
-    const b = profile
+    const b = account
       .extend({ username: z.string().trim().regex(/^[a-zA-Z0-9._-]{3,50}$/, 'Tên đăng nhập 3-50 ký tự, không dấu.'), password })
       .parse(req.body);
-    assertRoles(b.roles);
     const hash = await bcrypt.hash(b.password, 10);
     const id = await tx(async (c) => {
       const dup = await c.query('SELECT 1 FROM users WHERE lower(username) = lower($1)', [b.username]);
@@ -74,7 +89,7 @@ adminRouter.post(
         'INSERT INTO users (username, password_hash, full_name, active) VALUES ($1,$2,$3,$4) RETURNING id',
         [b.username, hash, b.fullName, b.active],
       );
-      await setAccess(c, r.rows[0].id, b.roles, b.divisions);
+      await setSystemRole(c, { id: r.rows[0].id, roles: [] }, b.systemRole);
       const { password: _omit, ...safe } = b;
       await audit(c, req.user.id, 'USER_CREATE', 'user', r.rows[0].id, null, safe);
       return r.rows[0].id;
@@ -85,17 +100,40 @@ adminRouter.post(
 
 adminRouter.put(
   '/users/:id',
+  requirePermission('user.manage'),
   h(async (req, res) => {
     const id = z.coerce.number().int().parse(req.params.id);
-    const b = profile.parse(req.body);
+    const b = account.parse(req.body);
     if (id === req.user.id) throw new HttpError(403, 'SELF_EDIT', 'Không được tự đổi quyền của chính mình.');
-    assertRoles(b.roles);
     await tx(async (c) => {
-      const before = (await c.query(`${SELECT_USERS} WHERE u.id = $1`, [id])).rows[0];
-      if (!before) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy tài khoản.');
+      const before = await findUser(c, id);
       await c.query('UPDATE users SET full_name = $2, active = $3 WHERE id = $1', [id, b.fullName, b.active]);
-      await setAccess(c, id, b.roles, b.divisions);
+      await setSystemRole(c, before, b.systemRole);
+      await assertSuperAdminLeft(c);
       await audit(c, req.user.id, 'USER_UPDATE', 'user', id, before, b);
+    });
+    res.json({ ok: true });
+  }),
+);
+
+adminRouter.put(
+  '/users/:id/access',
+  requirePermission('access.assign'),
+  h(async (req, res) => {
+    const id = z.coerce.number().int().parse(req.params.id);
+    const b = access.parse(req.body);
+    if (id === req.user.id) throw new HttpError(403, 'SELF_EDIT', 'Không được tự đổi quyền của chính mình.');
+    if (b.roles.some(isSystemRole)) throw new HttpError(403, 'SYSTEM_ROLE', 'Chỉ SUPER_ADMIN chỉ định vai trò hệ thống.');
+    await tx(async (c) => {
+      const before = await findUser(c, id);
+      if (before.roles.some(isSystemRole)) {
+        throw new HttpError(403, 'SYSTEM_ACCOUNT', 'Tài khoản quản trị không nhận vai trò nghiệp vụ.');
+      }
+      await c.query('DELETE FROM user_roles WHERE user_id = $1', [id]);
+      await c.query('DELETE FROM user_scopes WHERE user_id = $1', [id]);
+      for (const r of new Set(b.roles)) await c.query('INSERT INTO user_roles (user_id, role_code) VALUES ($1,$2)', [id, r]);
+      for (const d of new Set(b.divisions)) await c.query('INSERT INTO user_scopes (user_id, division) VALUES ($1,$2)', [id, d]);
+      await audit(c, req.user.id, 'USER_ACCESS_UPDATE', 'user_access', id, { roles: before.roles, divisions: before.divisions }, b);
     });
     res.json({ ok: true });
   }),
@@ -104,6 +142,7 @@ adminRouter.put(
 // Đặt lại mật khẩu đồng thời mở khóa và làm mất hiệu lực phiên cũ.
 adminRouter.post(
   '/users/:id/password',
+  requirePermission('user.manage'),
   h(async (req, res) => {
     const id = z.coerce.number().int().parse(req.params.id);
     const b = z.object({ password }).parse(req.body);
@@ -124,6 +163,7 @@ adminRouter.post(
 // Chỉ xóa được tài khoản chưa phát sinh dữ liệu; còn lại phải khóa để giữ truy vết.
 adminRouter.delete(
   '/users/:id',
+  requirePermission('user.manage'),
   h(async (req, res) => {
     const id = z.coerce.number().int().parse(req.params.id);
     if (id === req.user.id) throw new HttpError(403, 'SELF_EDIT', 'Không được tự xóa tài khoản của mình.');
@@ -133,6 +173,7 @@ adminRouter.delete(
         if ((await c.query('SELECT 1 FROM audit_log WHERE actor_id = $1 LIMIT 1', [id])).rowCount) throw inUse;
         const r = await c.query('DELETE FROM users WHERE id = $1 RETURNING username', [id]);
         if (!r.rows[0]) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy tài khoản.');
+        await assertSuperAdminLeft(c);
         await audit(c, req.user.id, 'USER_DELETE', 'user', id, r.rows[0], null);
       });
     } catch (e) {
@@ -145,10 +186,17 @@ adminRouter.delete(
 
 adminRouter.get(
   '/workflows',
+  requirePermission('workflow.configure'),
   h(async (_req, res) => {
     const items = [];
-    for (const [type, roles] of Object.entries(APPROVER_ROLES)) {
-      items.push({ type, roles, steps: await getSteps(pool, type) });
+    for (const type of APPROVE_TYPES) {
+      const roles = await approverRoles(pool, type);
+      items.push({
+        type,
+        roles: roles.map((r) => r.code),
+        roleNames: Object.fromEntries(roles.map((r) => [r.code, r.name])),
+        steps: await getSteps(pool, type),
+      });
     }
     res.json(items);
   }),
@@ -156,6 +204,7 @@ adminRouter.get(
 
 adminRouter.put(
   '/workflows/:type',
+  requirePermission('workflow.configure'),
   h(async (req, res) => {
     const { type } = req.params;
     const b = z
@@ -165,7 +214,8 @@ adminRouter.put(
         ),
       })
       .parse(req.body);
-    const error = validateSteps(type, b.steps);
+    const allowed = APPROVE_TYPES.includes(type) ? (await approverRoles(pool, type)).map((r) => r.code) : [];
+    const error = validateSteps(type, b.steps, allowed);
     if (error) throw new HttpError(400, 'BAD_WORKFLOW', error);
     await tx(async (c) => {
       const before = await getSteps(c, type);

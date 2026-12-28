@@ -1,25 +1,6 @@
 const bcrypt = require('bcryptjs');
 const { pool, tx } = require('./db');
 
-const ROLES = [
-  ['REQUESTER', 'Đơn vị đề xuất'],
-  ['BUDGET_OWNER', 'Owner Budget'],
-  ['BMS_OFFICER', 'BMS - chuyên viên'],
-  ['BMS_MANAGER', 'BMS - quản lý'],
-  ['FAD_BUDGET', 'FAD - ngân sách'],
-  ['FAD_CHECKER_1', 'FAD - kiểm soát 1'],
-  ['FAD_CHECKER_2', 'FAD - kiểm soát 2'],
-  ['FAD_ACCOUNTANT', 'FAD - kế toán'],
-  ['FAD_TREASURY', 'FAD - thủ quỹ'],
-  ['LEGAL_REVIEWER', 'Pháp chế'],
-  ['DOMAIN_EXPERT', 'Chuyên gia chuyên môn'],
-  ['APPROVER', 'Người phê duyệt'],
-  ['EXECUTIVE', 'Lãnh đạo'],
-  ['SUPPLIER_USER', 'Nhà cung cấp'],
-  ['INTERNAL_AUDITOR', 'Kiểm toán nội bộ'],
-  ['SYSTEM_ADMIN', 'Quản trị hệ thống'],
-];
-
 const DIVISIONS = [
   ['IT', 'Khối Công nghệ thông tin (dữ liệu giả)'],
   ['KD', 'Khối Kinh doanh (dữ liệu giả)'],
@@ -50,7 +31,8 @@ const USERS = [
   { username: 'approver', fullName: 'Võ Thị F (APPROVER)', roles: ['APPROVER'], divisions: [] },
   { username: 'exec', fullName: 'Đặng Văn G (EXECUTIVE)', roles: ['EXECUTIVE'], divisions: [] },
   { username: 'auditor', fullName: 'Bùi Thị H (INTERNAL_AUDITOR)', roles: ['INTERNAL_AUDITOR'], divisions: [] },
-  { username: 'sysadmin', fullName: 'Ngô Văn I (SYSTEM_ADMIN)', roles: ['SYSTEM_ADMIN'], divisions: [] },
+  { username: 'sysadmin', fullName: 'Ngô Văn I (SUPER_ADMIN)', roles: ['SUPER_ADMIN'], divisions: [] },
+  { username: 'admin', fullName: 'Đỗ Thị N (ADMIN)', roles: ['ADMIN'], divisions: [] },
 ];
 
 async function insertPairs(c, table, rows) {
@@ -68,7 +50,6 @@ async function main() {
   const hash = await bcrypt.hash(password, 10);
 
   await tx(async (c) => {
-    await insertPairs(c, 'roles', ROLES);
     await insertPairs(c, 'divisions', DIVISIONS);
     await insertPairs(c, 'cost_codes', COST_CODES);
     await insertPairs(c, 'cost_centers', COST_CENTERS);

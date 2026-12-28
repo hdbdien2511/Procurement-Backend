@@ -1,7 +1,7 @@
 const { Router } = require('express');
 const { z } = require('zod');
 const { audit } = require('./audit');
-const { authenticate, requireRole } = require('./auth/middleware');
+const { authenticate, requirePermission } = require('./auth/middleware');
 const { pool, tx } = require('./db');
 const { h, HttpError } = require('./http');
 
@@ -46,7 +46,7 @@ catalogRouter.get(
 
 catalogRouter.post(
   '/:kind',
-  requireRole('FAD_BUDGET'),
+  requirePermission('catalog.manage'),
   h(async (req, res) => {
     const table = tableOf(req.params.kind);
     const b = createSchema.parse(req.body);
@@ -61,7 +61,7 @@ catalogRouter.post(
 
 catalogRouter.put(
   '/:kind/:code',
-  requireRole('FAD_BUDGET'),
+  requirePermission('catalog.manage'),
   h(async (req, res) => {
     const table = tableOf(req.params.kind);
     const b = updateSchema.parse(req.body);
@@ -77,7 +77,7 @@ catalogRouter.put(
 
 catalogRouter.delete(
   '/:kind/:code',
-  requireRole('FAD_BUDGET'),
+  requirePermission('catalog.manage'),
   h(async (req, res) => {
     const table = tableOf(req.params.kind);
     try {

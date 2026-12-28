@@ -1,7 +1,7 @@
 const { Router } = require('express');
 const { z } = require('zod');
 const { audit } = require('./audit');
-const { authenticate, requireRole } = require('./auth/middleware');
+const { authenticate, requirePermission } = require('./auth/middleware');
 const { pool, tx } = require('./db');
 const { h, HttpError } = require('./http');
 
@@ -37,7 +37,7 @@ currencyRouter.get(
 
 currencyRouter.post(
   '/',
-  requireRole('FAD_BUDGET'),
+  requirePermission('currency.manage'),
   h(async (req, res) => {
     const b = body.extend({ code: z.string().trim().toUpperCase().regex(/^[A-Z]{3}$/, 'Mã tiền gồm 3 chữ cái.') }).parse(req.body);
     await tx(async (c) => {
@@ -50,7 +50,7 @@ currencyRouter.post(
 
 currencyRouter.put(
   '/:code',
-  requireRole('FAD_BUDGET'),
+  requirePermission('currency.manage'),
   h(async (req, res) => {
     const b = body.parse(req.body);
     const { code } = req.params;
@@ -67,7 +67,7 @@ currencyRouter.put(
 
 currencyRouter.delete(
   '/:code',
-  requireRole('FAD_BUDGET'),
+  requirePermission('currency.manage'),
   h(async (req, res) => {
     const { code } = req.params;
     if (code === 'VND') throw new HttpError(400, 'BASE_CURRENCY', 'Không xóa được VND.');

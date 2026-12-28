@@ -2,18 +2,16 @@ const { Router } = require('express');
 const { z } = require('zod');
 const { audit } = require('../audit');
 const { activeRates, priceLine } = require('../currency');
-const { assertDivision, assertWriteDivision, authenticate, hasGlobalScope, requireRole } = require('../auth/middleware');
+const { assertViewDivision, assertWriteDivision, authenticate, requirePermission, viewDivisions } = require('../auth/middleware');
 const { pool, tx } = require('../db');
 const { h, HttpError } = require('../http');
-const { APPROVER_ROLES, MESSAGES, advance, blockReason } = require('../workflow/engine');
+const { MESSAGES, advance, blockReason } = require('../workflow/engine');
 const { assertCanDecide, startFlow } = require('../workflow/store');
 const { activeCodes, assertLines, codeErrors, lineKey } = require('./validate');
 
 const plansRouter = Router();
 plansRouter.use(authenticate);
 
-const VIEW_ROLES = ['REQUESTER', 'BUDGET_OWNER', 'FAD_BUDGET', 'APPROVER', 'EXECUTIVE', 'INTERNAL_AUDITOR'];
-const WRITE_ROLES = ['REQUESTER', 'FAD_BUDGET'];
 const EDIT_ACTIONS = ['PLAN_CREATE', 'PLAN_CLONE', 'PLAN_IMPORT', 'PLAN_UPDATE', 'PLAN_SUBMIT'];
 
 const lineSchema = z.object({
@@ -94,7 +92,7 @@ function planDto(p) {
 
 plansRouter.get(
   '/',
-  requireRole(...VIEW_ROLES),
+  requirePermission('budget_plan.view'),
   h(async (req, res) => {
     const user = req.user;
     const q = z
@@ -109,8 +107,9 @@ plansRouter.get(
     if (q.year) { params.push(q.year); where.push(`p.year = $${params.length}`); }
     if (q.division) { params.push(q.division); where.push(`p.division = $${params.length}`); }
     if (q.status) { params.push(q.status); where.push(`p.status = $${params.length}`); }
-    if (!hasGlobalScope(user)) {
-      params.push(user.divisions);
+    const scope = viewDivisions(user);
+    if (scope) {
+      params.push(scope);
       where.push(`p.division = ANY($${params.length})`);
     }
     const r = await pool.query(
@@ -122,7 +121,7 @@ plansRouter.get(
     const items = [];
     for (const p of r.rows) {
       const canDecide = p.status === 'PENDING' && !blockReason(p.flow, p.step_index, user, {
-        creatorIds: [p.created_by, ...(await editorIds(pool, p.id))], division: p.division,
+        creatorIds: [p.created_by, ...(await editorIds(pool, p.id))], division: p.division, type: 'budget_plan',
       });
       items.push({ ...planDto(p), total: p.total, canDecide });
     }
@@ -132,7 +131,7 @@ plansRouter.get(
 
 plansRouter.post(
   '/',
-  requireRole(...WRITE_ROLES),
+  requirePermission('budget_plan.edit'),
   h(async (req, res) => {
     const user = req.user;
     const body = planSchema.parse(req.body);
@@ -155,7 +154,7 @@ plansRouter.post(
 
 plansRouter.post(
   '/clone',
-  requireRole(...WRITE_ROLES),
+  requirePermission('budget_plan.edit'),
   h(async (req, res) => {
     const user = req.user;
     const body = z.object({ fromPlanId: z.number().int(), year: z.number().int().min(2000).max(2100) }).parse(req.body);
@@ -180,22 +179,25 @@ plansRouter.post(
 
 plansRouter.get(
   '/:id',
-  requireRole(...VIEW_ROLES),
+  requirePermission('budget_plan.view'),
   h(async (req, res) => {
     const user = req.user;
     const id = z.coerce.number().int().parse(req.params.id);
     const plan = await loadPlan(pool, id);
-    assertDivision(user, plan.division);
+    assertViewDivision(user, plan.division);
     const lines = await loadLines(pool, id);
     const ap = await pool.query(
-      `SELECT a.id, a.step, a.decision, a.comment, a.created_at AS "createdAt", u.full_name AS "actorName"
-       FROM approvals a JOIN users u ON u.id = a.actor_id
+      `SELECT a.id, a.step, a.decision, a.comment, a.created_at AS "createdAt",
+              u.full_name || COALESCE(' (thay ' || b.full_name || ')', '') AS "actorName"
+       FROM approvals a JOIN users u ON u.id = a.actor_id LEFT JOIN users b ON b.id = a.on_behalf_of
        WHERE a.entity_type = 'budget_plan' AND a.entity_id = $1 ORDER BY a.id`,
       [id],
     );
     const editors = await editorIds(pool, id);
     const code = plan.status === 'PENDING'
-      ? blockReason(plan.flow, plan.step_index, user, { creatorIds: [plan.created_by, ...editors], division: plan.division })
+      ? blockReason(plan.flow, plan.step_index, user, {
+        creatorIds: [plan.created_by, ...editors], division: plan.division, type: 'budget_plan',
+      })
       : 'BAD_STATE';
     res.json({
       ...planDto(plan), lines, approvals: ap.rows, editorIds: editors,
@@ -206,7 +208,7 @@ plansRouter.get(
 
 plansRouter.put(
   '/:id',
-  requireRole(...WRITE_ROLES),
+  requirePermission('budget_plan.edit'),
   h(async (req, res) => {
     const user = req.user;
     const id = z.coerce.number().int().parse(req.params.id);
@@ -230,7 +232,7 @@ plansRouter.put(
 
 plansRouter.delete(
   '/:id',
-  requireRole(...WRITE_ROLES),
+  requirePermission('budget_plan.edit'),
   h(async (req, res) => {
     const user = req.user;
     const id = z.coerce.number().int().parse(req.params.id);
@@ -249,7 +251,7 @@ plansRouter.delete(
 
 plansRouter.post(
   '/:id/submit',
-  requireRole(...WRITE_ROLES),
+  requirePermission('budget_plan.edit'),
   h(async (req, res) => {
     const user = req.user;
     const id = z.coerce.number().int().parse(req.params.id);
@@ -280,7 +282,7 @@ const decisionSchema = z.object({
 
 plansRouter.post(
   '/:id/decision',
-  requireRole(...APPROVER_ROLES.budget_plan),
+  requirePermission('budget_plan.approve'),
   h(async (req, res) => {
     const user = req.user;
     const id = z.coerce.number().int().parse(req.params.id);
@@ -292,15 +294,18 @@ plansRouter.post(
       const plan = await loadPlan(c, id, true);
       if (plan.status !== 'PENDING') throw new HttpError(409, 'BAD_STATE', 'Phiếu không ở trạng thái chờ duyệt.');
       const creatorIds = [plan.created_by, ...(await editorIds(c, id))];
-      assertCanDecide(plan.flow, plan.step_index, user, { creatorIds, division: plan.division });
+      const amount = body.decision === 'APPROVE' ? (await loadLines(c, id)).reduce((sum, l) => sum + l.amount, 0) : undefined;
+      const onBehalfOf = assertCanDecide(plan.flow, plan.step_index, user, {
+        creatorIds, division: plan.division, type: 'budget_plan', amount,
+      });
       const step = plan.flow[plan.step_index].role;
-      const moved = advance(plan.flow, plan.step_index, user.id);
+      const moved = advance(plan.flow, plan.step_index, user.id, onBehalfOf);
       let next = 'RETURNED';
       if (body.decision === 'APPROVE') next = moved.done ? 'ACTIVE' : 'PENDING';
 
       await c.query(
-        'INSERT INTO approvals (entity_type, entity_id, step, actor_id, decision, comment) VALUES ($1,$2,$3,$4,$5,$6)',
-        ['budget_plan', id, step, user.id, body.decision, body.comment || null],
+        'INSERT INTO approvals (entity_type, entity_id, step, actor_id, decision, comment, on_behalf_of) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+        ['budget_plan', id, step, user.id, body.decision, body.comment || null, onBehalfOf],
       );
 
       if (next === 'ACTIVE') {
@@ -317,7 +322,7 @@ plansRouter.post(
       } else {
         await c.query('UPDATE budget_plans SET status = $2 WHERE id = $1', [id, next]);
       }
-      await audit(c, user.id, `PLAN_${body.decision}`, 'budget_plan', id, { status: plan.status }, { status: next, step });
+      await audit(c, user.id, `PLAN_${body.decision}`, 'budget_plan', id, { status: plan.status }, { status: next, step, onBehalfOf });
       return next;
     });
     res.json({ status });
@@ -345,7 +350,7 @@ const importSchema = z.object({
 // Một file có thể gồm nhiều Khối/năm: mỗi cặp thành một phiếu nháp, vẫn đi đủ luồng duyệt.
 plansRouter.post(
   '/import',
-  requireRole('FAD_BUDGET'),
+  requirePermission('budget_plan.import'),
   h(async (req, res) => {
     const user = req.user;
     const body = importSchema.parse(req.body);

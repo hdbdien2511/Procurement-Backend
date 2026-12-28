@@ -1,7 +1,7 @@
 const { Router } = require('express');
 const { z } = require('zod');
 const { audit } = require('./audit');
-const { authenticate, requireRole } = require('./auth/middleware');
+const { authenticate, can, requirePermission } = require('./auth/middleware');
 const { pool, tx } = require('./db');
 const { h, HttpError } = require('./http');
 
@@ -19,7 +19,7 @@ const body = z.object({
 announcementRouter.get(
   '/',
   h(async (req, res) => {
-    const all = req.user.roles.includes('SYSTEM_ADMIN');
+    const all = can(req.user, 'announcement.manage');
     const r = await pool.query(
       `SELECT id, title, body, level, active, created_at AS "createdAt" FROM announcements ${all ? '' : 'WHERE active'} ORDER BY id DESC LIMIT 200`,
     );
@@ -29,7 +29,7 @@ announcementRouter.get(
 
 announcementRouter.post(
   '/',
-  requireRole('SYSTEM_ADMIN'),
+  requirePermission('announcement.manage'),
   h(async (req, res) => {
     const b = body.parse(req.body);
     const id = await tx(async (c) => {
@@ -46,7 +46,7 @@ announcementRouter.post(
 
 announcementRouter.put(
   '/:id',
-  requireRole('SYSTEM_ADMIN'),
+  requirePermission('announcement.manage'),
   h(async (req, res) => {
     const id = z.coerce.number().int().parse(req.params.id);
     const b = body.parse(req.body);
@@ -61,7 +61,7 @@ announcementRouter.put(
 
 announcementRouter.delete(
   '/:id',
-  requireRole('SYSTEM_ADMIN'),
+  requirePermission('announcement.manage'),
   h(async (req, res) => {
     const id = z.coerce.number().int().parse(req.params.id);
     await tx(async (c) => {

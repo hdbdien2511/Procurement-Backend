@@ -1,6 +1,6 @@
 const { Router } = require('express');
 const { z } = require('zod');
-const { authenticate, hasGlobalScope, requireRole } = require('../auth/middleware');
+const { authenticate, requirePermission, viewDivisions } = require('../auth/middleware');
 const { pool } = require('../db');
 const { h } = require('../http');
 
@@ -9,7 +9,7 @@ controlRouter.use(authenticate);
 
 controlRouter.get(
   '/',
-  requireRole('BUDGET_OWNER', 'FAD_BUDGET', 'EXECUTIVE', 'APPROVER'),
+  requirePermission('budget_control.view'),
   h(async (req, res) => {
     const user = req.user;
     const q = z.object({ year: z.coerce.number().int().optional(), division: z.string().optional() }).parse(req.query);
@@ -17,8 +17,9 @@ controlRouter.get(
     const where = [];
     if (q.year) { params.push(q.year); where.push(`p.year = $${params.length}`); }
     if (q.division) { params.push(q.division); where.push(`p.division = $${params.length}`); }
-    if (!hasGlobalScope(user)) {
-      params.push(user.divisions);
+    const scope = viewDivisions(user);
+    if (scope) {
+      params.push(scope);
       where.push(`p.division = ANY($${params.length})`);
     }
     const r = await pool.query(

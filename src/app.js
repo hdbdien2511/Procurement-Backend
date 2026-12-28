@@ -2,6 +2,8 @@ const cors = require('cors');
 const express = require('express');
 const helmet = require('helmet');
 const { adminRouter } = require('./admin/routes');
+const { delegationsRouter } = require('./admin/delegations');
+const { rolesRouter } = require('./admin/roles');
 const { announcementRouter } = require('./announcements');
 const { auditRouter } = require('./audit-routes');
 const { currencyRouter } = require('./currency');
@@ -30,7 +32,9 @@ app.get('/health', health);
 app.get('/api/health', health);
 
 app.use('/api/auth', authRouter);
+app.use('/api/admin/roles', rolesRouter);
 app.use('/api/admin', adminRouter);
+app.use('/api/delegations', delegationsRouter);
 app.use('/api/announcements', announcementRouter);
 app.use('/api/audit', auditRouter);
 app.use('/api/currencies', currencyRouter);

@@ -1,0 +1,341 @@
+{
+ "POST /api/auth/logout": [
+  "REQUESTER",
+  "BUDGET_OWNER",
+  "BMS_OFFICER",
+  "BMS_MANAGER",
+  "FAD_BUDGET",
+  "FAD_CHECKER_1",
+  "FAD_CHECKER_2",
+  "FAD_ACCOUNTANT",
+  "FAD_TREASURY",
+  "LEGAL_REVIEWER",
+  "DOMAIN_EXPERT",
+  "APPROVER",
+  "EXECUTIVE",
+  "SUPPLIER_USER",
+  "INTERNAL_AUDITOR",
+  "SYSTEM_ADMIN"
+ ],
+ "GET /api/auth/me": [
+  "REQUESTER",
+  "BUDGET_OWNER",
+  "BMS_OFFICER",
+  "BMS_MANAGER",
+  "FAD_BUDGET",
+  "FAD_CHECKER_1",
+  "FAD_CHECKER_2",
+  "FAD_ACCOUNTANT",
+  "FAD_TREASURY",
+  "LEGAL_REVIEWER",
+  "DOMAIN_EXPERT",
+  "APPROVER",
+  "EXECUTIVE",
+  "SUPPLIER_USER",
+  "INTERNAL_AUDITOR",
+  "SYSTEM_ADMIN"
+ ],
+ "POST /api/auth/password": [
+  "REQUESTER",
+  "BUDGET_OWNER",
+  "BMS_OFFICER",
+  "BMS_MANAGER",
+  "FAD_BUDGET",
+  "FAD_CHECKER_1",
+  "FAD_CHECKER_2",
+  "FAD_ACCOUNTANT",
+  "FAD_TREASURY",
+  "LEGAL_REVIEWER",
+  "DOMAIN_EXPERT",
+  "APPROVER",
+  "EXECUTIVE",
+  "SUPPLIER_USER",
+  "INTERNAL_AUDITOR",
+  "SYSTEM_ADMIN"
+ ],
+ "GET /api/admin/users": [
+  "SYSTEM_ADMIN"
+ ],
+ "POST /api/admin/users": [
+  "SYSTEM_ADMIN"
+ ],
+ "PUT /api/admin/users/:id": [
+  "SYSTEM_ADMIN"
+ ],
+ "POST /api/admin/users/:id/password": [
+  "SYSTEM_ADMIN"
+ ],
+ "DELETE /api/admin/users/:id": [
+  "SYSTEM_ADMIN"
+ ],
+ "GET /api/admin/workflows": [
+  "SYSTEM_ADMIN"
+ ],
+ "PUT /api/admin/workflows/:type": [
+  "SYSTEM_ADMIN"
+ ],
+ "GET /api/announcements": [
+  "REQUESTER",
+  "BUDGET_OWNER",
+  "BMS_OFFICER",
+  "BMS_MANAGER",
+  "FAD_BUDGET",
+  "FAD_CHECKER_1",
+  "FAD_CHECKER_2",
+  "FAD_ACCOUNTANT",
+  "FAD_TREASURY",
+  "LEGAL_REVIEWER",
+  "DOMAIN_EXPERT",
+  "APPROVER",
+  "EXECUTIVE",
+  "SUPPLIER_USER",
+  "INTERNAL_AUDITOR",
+  "SYSTEM_ADMIN"
+ ],
+ "POST /api/announcements": [
+  "SYSTEM_ADMIN"
+ ],
+ "PUT /api/announcements/:id": [
+  "SYSTEM_ADMIN"
+ ],
+ "DELETE /api/announcements/:id": [
+  "SYSTEM_ADMIN"
+ ],
+ "GET /api/audit": [
+  "INTERNAL_AUDITOR",
+  "SYSTEM_ADMIN"
+ ],
+ "GET /api/currencies": [
+  "REQUESTER",
+  "BUDGET_OWNER",
+  "BMS_OFFICER",
+  "BMS_MANAGER",
+  "FAD_BUDGET",
+  "FAD_CHECKER_1",
+  "FAD_CHECKER_2",
+  "FAD_ACCOUNTANT",
+  "FAD_TREASURY",
+  "LEGAL_REVIEWER",
+  "DOMAIN_EXPERT",
+  "APPROVER",
+  "EXECUTIVE",
+  "SUPPLIER_USER",
+  "INTERNAL_AUDITOR",
+  "SYSTEM_ADMIN"
+ ],
+ "POST /api/currencies": [
+  "FAD_BUDGET"
+ ],
+ "PUT /api/currencies/:code": [
+  "FAD_BUDGET"
+ ],
+ "DELETE /api/currencies/:code": [
+  "FAD_BUDGET"
+ ],
+ "GET /api/feedback": [
+  "REQUESTER",
+  "BUDGET_OWNER",
+  "BMS_OFFICER",
+  "BMS_MANAGER",
+  "FAD_BUDGET",
+  "FAD_CHECKER_1",
+  "FAD_CHECKER_2",
+  "FAD_ACCOUNTANT",
+  "FAD_TREASURY",
+  "LEGAL_REVIEWER",
+  "DOMAIN_EXPERT",
+  "APPROVER",
+  "EXECUTIVE",
+  "SUPPLIER_USER",
+  "INTERNAL_AUDITOR",
+  "SYSTEM_ADMIN"
+ ],
+ "GET /api/feedback/:id": [
+  "REQUESTER",
+  "BUDGET_OWNER",
+  "BMS_OFFICER",
+  "BMS_MANAGER",
+  "FAD_BUDGET",
+  "FAD_CHECKER_1",
+  "FAD_CHECKER_2",
+  "FAD_ACCOUNTANT",
+  "FAD_TREASURY",
+  "LEGAL_REVIEWER",
+  "DOMAIN_EXPERT",
+  "APPROVER",
+  "EXECUTIVE",
+  "SUPPLIER_USER",
+  "INTERNAL_AUDITOR",
+  "SYSTEM_ADMIN"
+ ],
+ "POST /api/feedback": [
+  "REQUESTER",
+  "BUDGET_OWNER",
+  "BMS_OFFICER",
+  "BMS_MANAGER",
+  "FAD_BUDGET",
+  "FAD_CHECKER_1",
+  "FAD_CHECKER_2",
+  "FAD_ACCOUNTANT",
+  "FAD_TREASURY",
+  "LEGAL_REVIEWER",
+  "DOMAIN_EXPERT",
+  "APPROVER",
+  "EXECUTIVE",
+  "SUPPLIER_USER",
+  "INTERNAL_AUDITOR",
+  "SYSTEM_ADMIN"
+ ],
+ "PUT /api/feedback/:id": [
+  "SYSTEM_ADMIN"
+ ],
+ "DELETE /api/feedback/:id": [
+  "SYSTEM_ADMIN"
+ ],
+ "GET /api/catalog": [
+  "REQUESTER",
+  "BUDGET_OWNER",
+  "BMS_OFFICER",
+  "BMS_MANAGER",
+  "FAD_BUDGET",
+  "FAD_CHECKER_1",
+  "FAD_CHECKER_2",
+  "FAD_ACCOUNTANT",
+  "FAD_TREASURY",
+  "LEGAL_REVIEWER",
+  "DOMAIN_EXPERT",
+  "APPROVER",
+  "EXECUTIVE",
+  "SUPPLIER_USER",
+  "INTERNAL_AUDITOR",
+  "SYSTEM_ADMIN"
+ ],
+ "POST /api/catalog/:kind": [
+  "FAD_BUDGET"
+ ],
+ "PUT /api/catalog/:kind/:code": [
+  "FAD_BUDGET"
+ ],
+ "DELETE /api/catalog/:kind/:code": [
+  "FAD_BUDGET"
+ ],
+ "GET /api/budget-plans": [
+  "REQUESTER",
+  "BUDGET_OWNER",
+  "FAD_BUDGET",
+  "APPROVER",
+  "EXECUTIVE",
+  "INTERNAL_AUDITOR"
+ ],
+ "POST /api/budget-plans": [
+  "REQUESTER",
+  "FAD_BUDGET"
+ ],
+ "POST /api/budget-plans/clone": [
+  "REQUESTER",
+  "FAD_BUDGET"
+ ],
+ "GET /api/budget-plans/:id": [
+  "REQUESTER",
+  "BUDGET_OWNER",
+  "FAD_BUDGET",
+  "APPROVER",
+  "EXECUTIVE",
+  "INTERNAL_AUDITOR"
+ ],
+ "PUT /api/budget-plans/:id": [
+  "REQUESTER",
+  "FAD_BUDGET"
+ ],
+ "DELETE /api/budget-plans/:id": [
+  "REQUESTER",
+  "FAD_BUDGET"
+ ],
+ "POST /api/budget-plans/:id/submit": [
+  "REQUESTER",
+  "FAD_BUDGET"
+ ],
+ "POST /api/budget-plans/:id/decision": [
+  "BUDGET_OWNER",
+  "FAD_BUDGET",
+  "APPROVER",
+  "EXECUTIVE"
+ ],
+ "POST /api/budget-plans/import": [
+  "FAD_BUDGET"
+ ],
+ "GET /api/budget-control": [
+  "BUDGET_OWNER",
+  "FAD_BUDGET",
+  "APPROVER",
+  "EXECUTIVE"
+ ],
+ "POST /api/budget-adjustments": [
+  "REQUESTER",
+  "BUDGET_OWNER",
+  "FAD_BUDGET"
+ ],
+ "GET /api/budget-adjustments": [
+  "REQUESTER",
+  "BUDGET_OWNER",
+  "FAD_BUDGET",
+  "APPROVER",
+  "EXECUTIVE",
+  "INTERNAL_AUDITOR"
+ ],
+ "POST /api/budget-adjustments/:id/decision": [
+  "BUDGET_OWNER",
+  "FAD_BUDGET",
+  "APPROVER",
+  "EXECUTIVE"
+ ],
+ "POST /api/budget-ledger/reserve": [
+  "FAD_BUDGET"
+ ],
+ "POST /api/budget-ledger/release": [
+  "FAD_BUDGET"
+ ],
+ "GET /api/budget-ledger": [
+  "FAD_BUDGET",
+  "INTERNAL_AUDITOR"
+ ],
+ "GET /api/suppliers/groups": [
+  "REQUESTER",
+  "BMS_OFFICER",
+  "BMS_MANAGER",
+  "FAD_ACCOUNTANT",
+  "APPROVER",
+  "EXECUTIVE",
+  "INTERNAL_AUDITOR"
+ ],
+ "POST /api/suppliers/groups": [
+  "BMS_MANAGER"
+ ],
+ "GET /api/suppliers": [
+  "REQUESTER",
+  "BMS_OFFICER",
+  "BMS_MANAGER",
+  "FAD_ACCOUNTANT",
+  "APPROVER",
+  "EXECUTIVE",
+  "INTERNAL_AUDITOR"
+ ],
+ "GET /api/suppliers/:id": [
+  "REQUESTER",
+  "BMS_OFFICER",
+  "BMS_MANAGER",
+  "FAD_ACCOUNTANT",
+  "APPROVER",
+  "EXECUTIVE",
+  "INTERNAL_AUDITOR"
+ ],
+ "POST /api/suppliers": [
+  "BMS_OFFICER"
+ ],
+ "POST /api/suppliers/:id/decision": [
+  "BMS_MANAGER",
+  "FAD_ACCOUNTANT",
+  "APPROVER",
+  "EXECUTIVE"
+ ]
+}

@@ -1,10 +1,10 @@
 const { Router } = require('express');
 const { z } = require('zod');
 const { audit } = require('../audit');
-const { assertDivision, authenticate, hasGlobalScope, requireRole } = require('../auth/middleware');
+const { assertDivision, authenticate, requirePermission, viewDivisions } = require('../auth/middleware');
 const { pool, tx } = require('../db');
 const { E6_MESSAGE, h, HttpError } = require('../http');
-const { APPROVER_ROLES, advance, blockReason } = require('../workflow/engine');
+const { advance, blockReason } = require('../workflow/engine');
 const { assertCanDecide, startFlow } = require('../workflow/store');
 const { hasEnough, lockActiveLine } = require('./ledger');
 
@@ -31,7 +31,7 @@ const createSchema = z.object({
 
 adjustmentsRouter.post(
   '/',
-  requireRole('REQUESTER', 'BUDGET_OWNER', 'FAD_BUDGET'),
+  requirePermission('budget_adjustment.create'),
   h(async (req, res) => {
     const user = req.user;
     const b = createSchema.parse(req.body);
@@ -68,13 +68,14 @@ adjustmentsRouter.post(
 
 adjustmentsRouter.get(
   '/',
-  requireRole('REQUESTER', 'BUDGET_OWNER', 'FAD_BUDGET', 'APPROVER', 'EXECUTIVE', 'INTERNAL_AUDITOR'),
+  requirePermission('budget_adjustment.view'),
   h(async (req, res) => {
     const user = req.user;
     const params = [];
     let where = '';
-    if (!hasGlobalScope(user)) {
-      params.push(user.divisions);
+    const scope = viewDivisions(user);
+    if (scope) {
+      params.push(scope);
       where = 'WHERE sp.division = ANY($1) OR tp.division = ANY($1)';
     }
     const r = await pool.query(
@@ -97,7 +98,7 @@ adjustmentsRouter.get(
     res.json(r.rows.map((a) => ({
       ...a,
       canDecide: a.status === 'PENDING' && !blockReason(a.flow, a.stepIndex, user, {
-        creatorIds: [a.createdBy], division: a.sourceDivision || a.targetDivision,
+        creatorIds: [a.createdBy], division: a.sourceDivision || a.targetDivision, type: 'budget_adjustment',
       }),
     })));
   }),
@@ -110,7 +111,7 @@ const decisionSchema = z.object({
 
 adjustmentsRouter.post(
   '/:id/decision',
-  requireRole(...APPROVER_ROLES.budget_adjustment),
+  requirePermission('budget_adjustment.approve'),
   h(async (req, res) => {
     const user = req.user;
     const id = z.coerce.number().int().parse(req.params.id);
@@ -124,16 +125,19 @@ adjustmentsRouter.post(
       if (!a) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy đề nghị.');
       if (a.status !== 'PENDING') throw new HttpError(409, 'BAD_STATE', 'Đề nghị đã được xử lý.');
       const division = await lineDivision(c, a.source_line_id ?? a.target_line_id);
-      assertCanDecide(a.flow, a.step_index, user, { creatorIds: [a.created_by], division });
+      const onBehalfOf = assertCanDecide(a.flow, a.step_index, user, {
+        creatorIds: [a.created_by], division, type: 'budget_adjustment',
+        amount: b.decision === 'APPROVE' ? Number(a.amount) : undefined,
+      });
       const step = a.flow[a.step_index].role;
-      const moved = advance(a.flow, a.step_index, user.id);
+      const moved = advance(a.flow, a.step_index, user.id, onBehalfOf);
       if (b.decision === 'APPROVE' && !moved.done) {
         await c.query('UPDATE budget_adjustments SET flow = $2, step_index = $3 WHERE id = $1', [
           id, JSON.stringify(moved.flow), moved.stepIndex,
         ]);
         await c.query(
-          'INSERT INTO approvals (entity_type, entity_id, step, actor_id, decision, comment) VALUES ($1,$2,$3,$4,$5,$6)',
-          ['budget_adjustment', id, step, user.id, b.decision, b.comment || null],
+          'INSERT INTO approvals (entity_type, entity_id, step, actor_id, decision, comment, on_behalf_of) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+          ['budget_adjustment', id, step, user.id, b.decision, b.comment || null, onBehalfOf],
         );
         await audit(c, user.id, 'ADJUSTMENT_APPROVE', 'budget_adjustment', id, { step: a.step_index }, { step: moved.stepIndex });
         return;
@@ -165,8 +169,8 @@ adjustmentsRouter.post(
         [id, status, user.id, b.comment || null],
       );
       await c.query(
-        'INSERT INTO approvals (entity_type, entity_id, step, actor_id, decision, comment) VALUES ($1,$2,$3,$4,$5,$6)',
-        ['budget_adjustment', id, step, user.id, b.decision, b.comment || null],
+        'INSERT INTO approvals (entity_type, entity_id, step, actor_id, decision, comment, on_behalf_of) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+        ['budget_adjustment', id, step, user.id, b.decision, b.comment || null, onBehalfOf],
       );
       await audit(c, user.id, `ADJUSTMENT_${b.decision}`, 'budget_adjustment', id, { status: a.status }, { status });
     });

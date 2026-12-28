@@ -1,18 +1,14 @@
 const { Router } = require('express');
 const { z } = require('zod');
 const { audit } = require('../audit');
-const { authenticate, requireRole } = require('../auth/middleware');
+const { authenticate, requirePermission } = require('../auth/middleware');
 const { pool, tx } = require('../db');
 const { E7_SUPPLIER_MESSAGE, h, HttpError } = require('../http');
-const { APPROVER_ROLES, advance, blockReason } = require('../workflow/engine');
+const { advance, blockReason } = require('../workflow/engine');
 const { assertCanDecide, startFlow } = require('../workflow/store');
 
 const suppliersRouter = Router();
 suppliersRouter.use(authenticate);
-
-const VIEW_ROLES = [
-  'BMS_OFFICER', 'BMS_MANAGER', 'REQUESTER', 'FAD_ACCOUNTANT', 'APPROVER', 'EXECUTIVE', 'INTERNAL_AUDITOR',
-];
 
 const COLS = `s.id, s.legal_name AS "legalName", s.tax_code AS "taxCode", s.address,
   s.bank_name AS "bankName", s.bank_account AS "bankAccount", s.group_id AS "groupId",
@@ -24,7 +20,7 @@ const FROM = `FROM suppliers s JOIN supplier_groups g ON g.id = s.group_id JOIN 
 
 const withDecide = (s, user) => ({
   ...s,
-  canDecide: s.status === 'PENDING' && !blockReason(s.flow, s.stepIndex, user, { creatorIds: [s.createdBy] }),
+  canDecide: s.status === 'PENDING' && !blockReason(s.flow, s.stepIndex, user, { creatorIds: [s.createdBy], type: 'supplier' }),
 });
 
 async function assertSupplierApproved(c, supplierId) {
@@ -36,7 +32,7 @@ async function assertSupplierApproved(c, supplierId) {
 
 suppliersRouter.get(
   '/groups',
-  requireRole(...VIEW_ROLES),
+  requirePermission('supplier.view'),
   h(async (_req, res) => {
     const r = await pool.query('SELECT id, name, parent_id AS "parentId" FROM supplier_groups ORDER BY name');
     res.json(r.rows);
@@ -45,7 +41,7 @@ suppliersRouter.get(
 
 suppliersRouter.post(
   '/groups',
-  requireRole('BMS_MANAGER'),
+  requirePermission('supplier_group.manage'),
   h(async (req, res) => {
     const b = z
       .object({ name: z.string().trim().min(1).max(200), parentId: z.number().int().nullish() })
@@ -64,7 +60,7 @@ suppliersRouter.post(
 
 suppliersRouter.get(
   '/',
-  requireRole(...VIEW_ROLES),
+  requirePermission('supplier.view'),
   h(async (req, res) => {
     const q = z
       .object({
@@ -91,14 +87,15 @@ suppliersRouter.get(
 
 suppliersRouter.get(
   '/:id',
-  requireRole(...VIEW_ROLES),
+  requirePermission('supplier.view'),
   h(async (req, res) => {
     const id = z.coerce.number().int().parse(req.params.id);
     const r = await pool.query(`SELECT ${COLS} ${FROM} WHERE s.id = $1`, [id]);
     if (!r.rows[0]) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy nhà cung cấp.');
     const approvals = await pool.query(
-      `SELECT a.step, a.decision, a.comment, a.created_at AS "createdAt", u.full_name AS "actorName"
-       FROM approvals a JOIN users u ON u.id = a.actor_id
+      `SELECT a.step, a.decision, a.comment, a.created_at AS "createdAt",
+              u.full_name || COALESCE(' (thay ' || b.full_name || ')', '') AS "actorName"
+       FROM approvals a JOIN users u ON u.id = a.actor_id LEFT JOIN users b ON b.id = a.on_behalf_of
        WHERE a.entity_type = 'supplier' AND a.entity_id = $1 ORDER BY a.id`,
       [id],
     );
@@ -124,7 +121,7 @@ const createSchema = z
 
 suppliersRouter.post(
   '/',
-  requireRole('BMS_OFFICER'),
+  requirePermission('supplier.create'),
   h(async (req, res) => {
     const b = createSchema.parse(req.body);
     const id = await tx(async (c) => {
@@ -160,7 +157,7 @@ const decisionSchema = z.object({
 
 suppliersRouter.post(
   '/:id/decision',
-  requireRole(...APPROVER_ROLES.supplier),
+  requirePermission('supplier.approve'),
   h(async (req, res) => {
     const user = req.user;
     const id = z.coerce.number().int().parse(req.params.id);
@@ -174,9 +171,12 @@ suppliersRouter.post(
       if (!s) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy nhà cung cấp.');
 
       if (s.status !== 'PENDING') throw new HttpError(409, 'BAD_STATE', 'Hồ sơ đã được xử lý.');
-      assertCanDecide(s.flow, s.step_index, user, { creatorIds: [s.created_by] });
+      const onBehalfOf = assertCanDecide(s.flow, s.step_index, user, {
+        creatorIds: [s.created_by], type: 'supplier',
+        amount: b.decision === 'APPROVE' ? Number(s.linked_value || 0) : undefined,
+      });
       const step = s.flow[s.step_index].role;
-      const moved = advance(s.flow, s.step_index, user.id);
+      const moved = advance(s.flow, s.step_index, user.id, onBehalfOf);
       let status = 'REJECTED';
       if (b.decision === 'APPROVE') {
         status = moved.done ? 'APPROVED' : 'PENDING';
@@ -193,8 +193,8 @@ suppliersRouter.post(
         [id, status, user.id, b.comment || null, final],
       );
       await c.query(
-        'INSERT INTO approvals (entity_type, entity_id, step, actor_id, decision, comment) VALUES ($1,$2,$3,$4,$5,$6)',
-        ['supplier', id, step, user.id, b.decision, b.comment || null],
+        'INSERT INTO approvals (entity_type, entity_id, step, actor_id, decision, comment, on_behalf_of) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+        ['supplier', id, step, user.id, b.decision, b.comment || null, onBehalfOf],
       );
       await audit(c, user.id, `SUPPLIER_${b.decision}`, 'supplier', id, { status: s.status }, { status });
     });

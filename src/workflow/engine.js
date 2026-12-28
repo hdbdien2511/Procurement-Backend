@@ -1,6 +1,6 @@
 // Logic luồng phê duyệt, không phụ thuộc DB. Mockup dùng chung file này nên không require module khác.
 
-// Chỉ liệt kê vai trò xem được loại hồ sơ tương ứng. SYSTEM_ADMIN không bao giờ được duyệt.
+// Vai trò duyệt mặc định. Server lấy danh sách thực tế từ quyền `<loại>.approve`; SUPER_ADMIN và ADMIN không bao giờ được duyệt.
 const APPROVER_ROLES = {
   budget_plan: ['BUDGET_OWNER', 'FAD_BUDGET', 'APPROVER', 'EXECUTIVE'],
   budget_adjustment: ['BUDGET_OWNER', 'FAD_BUDGET', 'APPROVER', 'EXECUTIVE'],
@@ -19,8 +19,8 @@ function defaultSteps(type, adHocThreshold) {
 }
 
 // Trả về thông báo lỗi, hoặc null nếu cấu hình hợp lệ.
-function validateSteps(type, steps) {
-  const roles = APPROVER_ROLES[type];
+function validateSteps(type, steps, allowedRoles) {
+  const roles = APPROVER_ROLES[type] && (allowedRoles || APPROVER_ROLES[type]);
   if (!roles) return 'Loại hồ sơ không hợp lệ.';
   if (!Array.isArray(steps) || !steps.length) return 'Luồng cần ít nhất một bước.';
   if (steps.length > MAX_STEPS) return `Luồng tối đa ${MAX_STEPS} bước.`;
@@ -44,15 +44,46 @@ function buildFlow(steps, amount) {
     .map((s) => ({ id: s.id, name: s.name, role: s.role }));
 }
 
-// Trả về mã lỗi, hoặc null nếu người dùng được xử lý bước hiện tại.
-function blockReason(flow, index, user, { creatorIds, division }) {
+// Vai trò xem mọi Khối, dùng khi người gọi không truyền user.globalRoles.
+const DEFAULT_GLOBAL_ROLES = ['FAD_BUDGET', 'APPROVER', 'EXECUTIVE'];
+
+/*
+ * Xét người dùng với bước hiện tại, theo vai trò của chính họ rồi đến các ủy quyền họ nhận.
+ * ctx: {creatorIds, division, type, amount}. Chỉ truyền amount khi phê duyệt: trả lại hay từ chối không bị hạn mức chặn.
+ * Trả về {code, onBehalfOf}; code = null nghĩa là được xử lý.
+ */
+function evaluate(flow, index, user, { creatorIds, division, type, amount }) {
   const step = flow && flow[index];
-  if (!step) return 'BAD_STATE';
-  if (!user.roles.includes(step.role)) return 'FORBIDDEN_ROLE';
-  if (step.role === 'BUDGET_OWNER' && division && !user.divisions.includes(division)) return 'FORBIDDEN_SCOPE';
-  if (creatorIds.includes(user.id)) return 'SELF_APPROVAL';
-  if (flow.slice(0, index).some((s) => s.actorId === user.id)) return 'ALREADY_APPROVED';
-  return null;
+  const deny = (code) => ({ code, onBehalfOf: null });
+  if (!step) return deny('BAD_STATE');
+  if (user.isSystem) return deny('FORBIDDEN_ROLE');
+  if (type && user.rolePerms && !(user.rolePerms[step.role] || []).includes(`${type}.approve`)) return deny('FORBIDDEN_ROLE');
+
+  const candidates = [];
+  if (user.roles.includes(step.role)) candidates.push({ from: null, divisions: user.divisions });
+  for (const d of user.delegations || []) {
+    if (d.role === step.role) candidates.push({ from: d.fromUserId, divisions: d.divisions });
+  }
+  const limit = user.limits && user.limits[step.role] && user.limits[step.role][type];
+  const global = (user.globalRoles || DEFAULT_GLOBAL_ROLES).includes(step.role);
+
+  let first = null;
+  for (const { from, divisions } of candidates) {
+    const people = from === null ? [user.id] : [user.id, from];
+    let code = null;
+    if (division && !global && !divisions.includes(division)) code = 'FORBIDDEN_SCOPE';
+    else if (people.some((p) => creatorIds.includes(p))) code = 'SELF_APPROVAL';
+    else if (flow.slice(0, index).some((s) => people.includes(s.actorId) || people.includes(s.onBehalfOf))) code = 'ALREADY_APPROVED';
+    else if (limit !== undefined && limit !== null && amount > limit) code = 'OVER_LIMIT';
+    if (!code) return { code: null, onBehalfOf: from };
+    first = first || code;
+  }
+  return deny(first || 'FORBIDDEN_ROLE');
+}
+
+// Trả về mã lỗi, hoặc null nếu người dùng được xử lý bước hiện tại.
+function blockReason(flow, index, user, ctx) {
+  return evaluate(flow, index, user, ctx).code;
 }
 
 const MESSAGES = {
@@ -61,12 +92,13 @@ const MESSAGES = {
   FORBIDDEN_SCOPE: 'Bạn không có quyền với Khối/Phòng ban này.',
   SELF_APPROVAL: 'Không được tự duyệt hồ sơ do chính mình lập hoặc sửa.',
   ALREADY_APPROVED: 'Bạn đã duyệt một bước trước của hồ sơ này.',
+  OVER_LIMIT: 'Giá trị hồ sơ vượt hạn mức phê duyệt của bạn.',
 };
 
 // Duyệt bước hiện tại: trả về flow mới, vị trí kế tiếp và cờ hoàn tất.
-function advance(flow, index, userId) {
-  const next = flow.map((s, i) => (i === index ? { ...s, actorId: userId } : s));
+function advance(flow, index, userId, onBehalfOf = null) {
+  const next = flow.map((s, i) => (i === index ? { ...s, actorId: userId, ...(onBehalfOf ? { onBehalfOf } : {}) } : s));
   return { flow: next, stepIndex: index + 1, done: index + 1 >= next.length };
 }
 
-module.exports = { APPROVER_ROLES, MESSAGES, advance, blockReason, buildFlow, defaultSteps, validateSteps };
+module.exports = { APPROVER_ROLES, MESSAGES, advance, blockReason, buildFlow, defaultSteps, evaluate, validateSteps };

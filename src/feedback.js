@@ -1,7 +1,7 @@
 const { Router } = require('express');
 const { z } = require('zod');
 const { audit } = require('./audit');
-const { authenticate, requireRole } = require('./auth/middleware');
+const { authenticate, can, requirePermission } = require('./auth/middleware');
 const { pool, tx } = require('./db');
 const { h, HttpError } = require('./http');
 
@@ -27,7 +27,7 @@ function decodeImage(url) {
 const feedbackRouter = Router();
 feedbackRouter.use(authenticate);
 
-const isAdmin = (user) => user.roles.includes('SYSTEM_ADMIN');
+const isAdmin = (user) => can(user, 'feedback.manage');
 
 const SELECT = `SELECT f.id, f.title, f.description, f.page, f.severity, f.status, f.admin_note AS "adminNote",
     f.created_by AS "createdBy", u.full_name AS "createdByName", f.created_at AS "createdAt",
@@ -83,7 +83,7 @@ feedbackRouter.post(
 
 feedbackRouter.put(
   '/:id',
-  requireRole('SYSTEM_ADMIN'),
+  requirePermission('feedback.manage'),
   h(async (req, res) => {
     const id = z.coerce.number().int().parse(req.params.id);
     const b = z
@@ -100,7 +100,7 @@ feedbackRouter.put(
 
 feedbackRouter.delete(
   '/:id',
-  requireRole('SYSTEM_ADMIN'),
+  requirePermission('feedback.manage'),
   h(async (req, res) => {
     const id = z.coerce.number().int().parse(req.params.id);
     await tx(async (c) => {

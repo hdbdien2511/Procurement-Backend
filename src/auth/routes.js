@@ -7,6 +7,7 @@ const { audit } = require('../audit');
 const { config } = require('../config');
 const { pool, tx } = require('../db');
 const { h, HttpError } = require('../http');
+const { loadAccess } = require('./access');
 const { authenticate, passwordVersion } = require('./middleware');
 
 const authRouter = Router();
@@ -26,9 +27,15 @@ async function findUser(username) {
   return r.rows[0];
 }
 
-const session = (row) => ({
+// Phần quyền giao diện cần để ẩn hiện; server vẫn kiểm tra lại mọi request.
+const publicAccess = (a) => ({ permissions: a.permissions, writeAll: a.writeAll });
+
+const session = async (row) => ({
   token: signToken(row.id, row.password_changed_at),
-  user: { id: row.id, username: row.username, fullName: row.full_name, roles: row.roles, divisions: row.divisions },
+  user: {
+    id: row.id, username: row.username, fullName: row.full_name, roles: row.roles, divisions: row.divisions,
+    ...publicAccess(await loadAccess(pool, row.id)),
+  },
 });
 
 async function registerFailure(userId) {
@@ -65,7 +72,7 @@ authRouter.post(
     }
     await pool.query('UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = $1', [row.id]);
     await audit(pool, row.id, 'LOGIN', 'user', row.id, null, null);
-    res.json(session(row));
+    res.json(await session(row));
   }),
 );
 
@@ -82,7 +89,7 @@ authRouter.post(
       throw new HttpError(401, 'BAD_CREDENTIALS', 'Tài khoản không tồn tại hoặc đang bị khóa.');
     }
     await audit(pool, row.id, 'LOGIN_SSO_MOCK', 'user', row.id, null, null);
-    res.json(session(row));
+    res.json(await session(row));
   }),
 );
 
@@ -108,7 +115,9 @@ authRouter.get(
   authenticate,
   h(async (req, res) => {
     const u = req.user;
-    res.json({ id: u.id, username: u.username, fullName: u.fullName, roles: u.roles, divisions: u.divisions });
+    res.json({
+      id: u.id, username: u.username, fullName: u.fullName, roles: u.roles, divisions: u.divisions, ...publicAccess(u),
+    });
   }),
 );
 
