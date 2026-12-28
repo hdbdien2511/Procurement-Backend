@@ -48,7 +48,7 @@ const extra = (code) => allowed(code).filter((k) => !open.includes(k)).sort();
 test('SUPER_ADMIN chỉ có việc CNTT', () => {
   assert.deepEqual(extra(SUPER_ADMIN), [
     'DELETE /api/admin/users/:id', 'DELETE /api/announcements/:id', 'DELETE /api/feedback/:id',
-    'GET /api/admin/users', 'GET /api/audit', 'POST /api/admin/users', 'POST /api/admin/users/:id/password',
+    'GET /api/admin/users', 'GET /api/audit', 'GET /api/monitoring', 'POST /api/admin/users', 'POST /api/admin/users/:id/password',
     'POST /api/announcements', 'PUT /api/admin/users/:id', 'PUT /api/announcements/:id', 'PUT /api/feedback/:id',
   ]);
 });

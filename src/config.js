@@ -13,6 +13,10 @@ module.exports = {
     // Đăng nhập không cần mật khẩu, chỉ dùng thử với dữ liệu giả.
     ssoMock: process.env.SSO_MOCK === 'true',
     corsOrigin: process.env.CORS_ORIGIN || '',
+    // Để trống thì trang giám sát báo chưa bật.
+    prometheusUrl: process.env.PROMETHEUS_URL || '',
+    alertmanagerUrl: process.env.ALERTMANAGER_URL || 'http://alertmanager:9093',
+    lokiUrl: process.env.LOKI_URL || 'http://loki:3100',
     maxLoginAttempts: Number(process.env.MAX_LOGIN_ATTEMPTS || 5),
     lockMinutes: Number(process.env.LOCK_MINUTES || 15),
     adHocThreshold: Number(process.env.ADHOC_SUPPLIER_THRESHOLD || 20000000),
