@@ -7,6 +7,7 @@ const { pool, tx } = require('../db');
 const { h, HttpError } = require('../http');
 const { MESSAGES, advance, blockReason } = require('../workflow/engine');
 const { assertCanDecide, startFlow } = require('../workflow/store');
+const { consolidate } = require('./consolidate');
 const { EXPENSE_TYPES, activeCodes, assertLines, codeErrors, lineKey } = require('./validate');
 
 const plansRouter = Router();
@@ -59,6 +60,15 @@ async function loadLines(c, planId) {
     [planId],
   );
   return r.rows;
+}
+
+async function snapshot(c, planId, userId, reason) {
+  const lines = await loadLines(c, planId);
+  await c.query(
+    `INSERT INTO budget_plan_versions (plan_id, version, reason, lines, total, created_by)
+     VALUES ($1, (SELECT COALESCE(MAX(version), 0) + 1 FROM budget_plan_versions WHERE plan_id = $1), $2, $3, $4, $5)`,
+    [planId, reason, JSON.stringify(lines), lines.reduce((s, l) => s + l.amount, 0), userId],
+  );
 }
 
 async function editorIds(c, planId) {
@@ -179,6 +189,104 @@ plansRouter.post(
   }),
 );
 
+// Đặt trước '/:id' để không bị hiểu nhầm là mã phiếu. Phạm vi theo quyền xem của người gọi (BR-04).
+plansRouter.get(
+  '/consolidated',
+  requirePermission('budget_plan.view'),
+  h(async (req, res) => {
+    const { year } = z.object({ year: z.coerce.number().int() }).parse(req.query);
+    const scope = viewDivisions(req.user);
+    const divisions = (await pool.query(
+      `SELECT code, group_name AS "groupName" FROM divisions
+       WHERE (active OR EXISTS (SELECT 1 FROM budget_plans p WHERE p.division = code AND p.year = $1 AND p.status <> 'CANCELLED'))
+         AND ($2::text[] IS NULL OR code = ANY($2))
+       ORDER BY group_name NULLS LAST, code`,
+      [year, scope],
+    )).rows;
+    const codes = divisions.map((d) => d.code);
+    const plans = (await pool.query(
+      `SELECT p.id, p.division, p.status, COALESCE((SELECT SUM(amount) FROM budget_lines WHERE plan_id = p.id), 0)::float8 AS total
+       FROM budget_plans p WHERE p.year = $1 AND p.status <> 'CANCELLED' AND p.division = ANY($2)`,
+      [year, codes],
+    )).rows;
+    const lines = (await pool.query(
+      `SELECT p.division, l.cost_code AS "costCode", l.amount::float8 AS amount
+       FROM budget_lines l JOIN budget_plans p ON p.id = l.plan_id
+       WHERE p.year = $1 AND p.status <> 'CANCELLED' AND p.division = ANY($2)`,
+      [year, codes],
+    )).rows;
+    const applications = (await pool.query(
+      `SELECT a.id, a.reference, a.plan_count AS "planCount", a.total::float8 AS total, a.applied_at AS "appliedAt", u.full_name AS "appliedBy"
+       FROM budget_applications a JOIN users u ON u.id = a.applied_by WHERE a.year = $1 ORDER BY a.id`,
+      [year],
+    )).rows;
+    res.json({ ...consolidate(divisions, plans, lines), applications: scope ? [] : applications });
+  }),
+);
+
+// TGĐ và AGM phê duyệt ngoài hệ thống; FAD bấm áp dụng thì số liệu mới vào Budget Control.
+plansRouter.post(
+  '/apply',
+  requirePermission('budget_plan.apply'),
+  h(async (req, res) => {
+    const user = req.user;
+    const body = z
+      .object({ year: z.number().int().min(2000).max(2100), reference: z.string().trim().min(1, 'Cần nhập số văn bản phê duyệt.').max(500) })
+      .parse(req.body);
+    if (!user.writeAll) throw new HttpError(403, 'FORBIDDEN_SCOPE', 'Cần quyền ghi mọi Phòng ban để áp dụng ngân sách.');
+    const count = await tx(async (c) => {
+      const plans = (await c.query(
+        "SELECT id FROM budget_plans WHERE year = $1 AND status = 'APPROVED' ORDER BY id FOR UPDATE",
+        [body.year],
+      )).rows.map((r) => r.id);
+      if (!plans.length) throw new HttpError(409, 'BAD_STATE', `Năm ${body.year} không có phiếu nào đã duyệt đang chờ áp dụng.`);
+      const total = (await c.query('SELECT COALESCE(SUM(amount), 0) AS total FROM budget_lines WHERE plan_id = ANY($1)', [plans])).rows[0].total;
+      const application = (await c.query(
+        'INSERT INTO budget_applications (year, reference, plan_count, total, applied_by) VALUES ($1,$2,$3,$4,$5) RETURNING id',
+        [body.year, body.reference, plans.length, total, user.id],
+      )).rows[0].id;
+      for (const id of plans) {
+        await c.query("UPDATE budget_plans SET status = 'ACTIVE' WHERE id = $1", [id]);
+        await c.query(
+          `INSERT INTO budget_ledger (line_id, type, amount, ref_type, ref_id, note, created_by)
+           SELECT id, 'APPROVE', amount, 'budget_plan', $3::text, 'Áp dụng chính thức', $2::int FROM budget_lines WHERE plan_id = $1::int`,
+          [id, user.id, String(id)],
+        );
+        await audit(c, user.id, 'PLAN_APPLY', 'budget_plan', id, { status: 'APPROVED' }, { status: 'ACTIVE', application, reference: body.reference });
+      }
+      await c.query('INSERT INTO announcements (title, body, created_by) VALUES ($1,$2,$3)', [
+        `Ngân sách năm ${body.year} đã áp dụng`, `${plans.length} phiếu đã vào Budget Control. Văn bản: ${body.reference}`, user.id,
+      ]);
+      return plans.length;
+    });
+    res.json({ count });
+  }),
+);
+
+// Mở lại phiếu đã duyệt khi cấp trên (ngoài hệ thống) yêu cầu điều chỉnh.
+plansRouter.post(
+  '/:id/reopen',
+  requirePermission('budget_plan.apply'),
+  h(async (req, res) => {
+    const user = req.user;
+    const id = z.coerce.number().int().parse(req.params.id);
+    const { reason } = z.object({ reason: z.string().trim().min(1, 'Cần nhập lý do điều chỉnh.').max(1000) }).parse(req.body);
+    await tx(async (c) => {
+      const plan = await loadPlan(c, id, true);
+      assertWriteDivision(user, plan.division);
+      if (plan.status !== 'APPROVED') throw new HttpError(409, 'BAD_STATE', 'Chỉ mở điều chỉnh phiếu đã duyệt, chưa áp dụng.');
+      await snapshot(c, id, user.id, reason);
+      await c.query("UPDATE budget_plans SET status = 'RETURNED', approved_at = NULL WHERE id = $1", [id]);
+      await c.query(
+        'INSERT INTO approvals (entity_type, entity_id, step, actor_id, decision, comment) VALUES ($1,$2,$3,$4,$5,$6)',
+        ['budget_plan', id, 'FAD_BUDGET', user.id, 'RETURN', reason],
+      );
+      await audit(c, user.id, 'PLAN_REOPEN', 'budget_plan', id, { status: 'APPROVED' }, { status: 'RETURNED', reason });
+    });
+    res.json({ ok: true });
+  }),
+);
+
 plansRouter.get(
   '/:id',
   requirePermission('budget_plan.view'),
@@ -201,8 +309,13 @@ plansRouter.get(
         creatorIds: [plan.created_by, ...editors], division: plan.division, type: 'budget_plan',
       })
       : 'BAD_STATE';
+    const versions = (await pool.query(
+      `SELECT v.version, v.reason, v.lines, v.total::float8 AS total, v.created_at AS "createdAt", u.full_name AS "createdBy"
+       FROM budget_plan_versions v JOIN users u ON u.id = v.created_by WHERE v.plan_id = $1 ORDER BY v.version DESC`,
+      [id],
+    )).rows;
     res.json({
-      ...planDto(plan), lines, approvals: ap.rows, editorIds: editors,
+      ...planDto(plan), versions, lines, approvals: ap.rows, editorIds: editors,
       canDecide: !code, blockedMessage: plan.status === 'PENDING' && code ? MESSAGES[code] : null,
     });
   }),
@@ -243,6 +356,9 @@ plansRouter.delete(
       assertWriteDivision(user, plan.division);
       if (!['DRAFT', 'RETURNED'].includes(plan.status)) {
         throw new HttpError(409, 'LOCKED', 'Chỉ xóa được phiếu nháp hoặc bị trả lại.');
+      }
+      if ((await c.query('SELECT 1 FROM budget_plan_versions WHERE plan_id = $1 LIMIT 1', [id])).rowCount) {
+        throw new HttpError(409, 'HAS_HISTORY', 'Phiếu đã có lịch sử phiên bản, không xóa được. Nhờ ADMIN hủy hồ sơ.');
       }
       await c.query('DELETE FROM budget_plans WHERE id = $1', [id]);
       await audit(c, user.id, 'PLAN_DELETE', 'budget_plan', id, planDto(plan), null);
@@ -303,25 +419,21 @@ plansRouter.post(
       const step = plan.flow[plan.step_index].role;
       const moved = advance(plan.flow, plan.step_index, user.id, onBehalfOf);
       let next = 'RETURNED';
-      if (body.decision === 'APPROVE') next = moved.done ? 'ACTIVE' : 'PENDING';
+      if (body.decision === 'APPROVE') next = moved.done ? 'APPROVED' : 'PENDING';
 
       await c.query(
         'INSERT INTO approvals (entity_type, entity_id, step, actor_id, decision, comment, on_behalf_of, kind) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
         ['budget_plan', id, step, user.id, body.decision, body.comment || null, onBehalfOf, plan.flow[plan.step_index].kind || null],
       );
 
-      if (next === 'ACTIVE') {
-        await c.query("UPDATE budget_plans SET status = 'ACTIVE', approved_at = now() WHERE id = $1", [id]);
-        await c.query(
-          `INSERT INTO budget_ledger (line_id, type, amount, ref_type, ref_id, note, created_by)
-           SELECT id, 'APPROVE', amount, 'budget_plan', $3::text, 'Duyệt dự toán', $2::int FROM budget_lines WHERE plan_id = $1::int`,
-          [id, user.id, String(id)],
-        );
+      if (next === 'APPROVED') {
+        await c.query("UPDATE budget_plans SET status = 'APPROVED', approved_at = now() WHERE id = $1", [id]);
       } else if (next === 'PENDING') {
         await c.query('UPDATE budget_plans SET flow = $2, step_index = $3 WHERE id = $1', [
           id, JSON.stringify(moved.flow), moved.stepIndex,
         ]);
       } else {
+        await snapshot(c, id, user.id, body.comment.trim());
         await c.query('UPDATE budget_plans SET status = $2 WHERE id = $1', [id, next]);
       }
       await audit(c, user.id, `PLAN_${body.decision}`, 'budget_plan', id, { status: plan.status }, { status: next, step, onBehalfOf });

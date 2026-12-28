@@ -9,6 +9,7 @@ const PERMISSIONS = [
   ['budget_plan.edit', 'Ngân sách', 'Lập, sửa, gửi, xóa phiếu', true],
   ['budget_plan.import', 'Ngân sách', 'Nạp ngân sách từ file', true],
   ['budget_plan.approve', 'Ngân sách', 'Duyệt phiếu dự toán', true],
+  ['budget_plan.apply', 'Ngân sách', 'Áp dụng chính thức, mở điều chỉnh', true],
   ['budget_adjustment.view', 'Điều chỉnh', 'Xem đề nghị điều chỉnh', true],
   ['budget_adjustment.create', 'Điều chỉnh', 'Lập đề nghị điều chỉnh', true],
   ['budget_adjustment.approve', 'Điều chỉnh', 'Duyệt đề nghị điều chỉnh', true],

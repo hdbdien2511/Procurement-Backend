@@ -156,7 +156,8 @@ test('cấu hình cũ chưa có kind: bước cuối và bước không ngưỡn
   assert.deepEqual(kinds([{}, {}, {}]), ['CONTROL', 'CONTROL', 'APPROVE']);
 });
 
-const sql7 = fs.readFileSync(path.join(__dirname, '../migrations/007_budget_type_supplier_eval.sql'), 'utf8');
+const sql7 = ['007_budget_type_supplier_eval.sql', '010_budget_apply_versions.sql']
+  .map((f) => fs.readFileSync(path.join(__dirname, '../migrations', f), 'utf8')).join('\n');
 for (const [, permission, list] of sql7.matchAll(/\('([a-z_]+\.[a-z]+)', ARRAY\[([^\]]+)\]\)/g)) {
   for (const code of list.match(/[A-Z_0-9]+/g)) (GRANTS[code] ||= []).push(permission);
 }
@@ -171,6 +172,13 @@ test('đánh giá NCC: quyền theo vai trò', () => {
   assert.ok(has('REQUESTER', 'PUT /api/supplier-evaluations/:id/my-score'));
   assert.ok(!has('REQUESTER', 'POST /api/supplier-evaluations'));
   for (const code of [SUPER_ADMIN, ADMIN]) assert.ok(!has(code, 'PUT /api/supplier-evaluations/:id/my-score'), code);
+});
+
+test('chỉ FAD ngân sách áp dụng chính thức và mở điều chỉnh', () => {
+  for (const key of ['POST /api/budget-plans/apply', 'POST /api/budget-plans/:id/reopen']) {
+    assert.ok(allowed('FAD_BUDGET').includes(key), key);
+    for (const code of [SUPER_ADMIN, ADMIN, 'BUDGET_OWNER', 'REQUESTER', 'EXECUTIVE']) assert.ok(!allowed(code).includes(key), code);
+  }
 });
 
 test('chỉ ADMIN hủy được hồ sơ lỗi', () => {
