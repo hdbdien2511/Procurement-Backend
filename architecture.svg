@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1010" viewBox="0 0 1200 1010" font-family="Segoe UI, Arial, sans-serif">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0 0L10 5L0 10z" fill="#475569"/></marker></defs>
+<rect width="1200" height="1010" fill="#ffffff"/>
+<text x="600.0" y="34" font-size="22" fill="#0f172a" text-anchor="middle" font-weight="600">Kiến trúc eProcurement HSC: Modular Monolith</text>
+<text x="600.0" y="56" font-size="13" fill="#475569" text-anchor="middle">Một ứng dụng Backend, một PostgreSQL. Nét đứt là phần chưa làm hoặc chưa dùng.</text>
+<rect x="250" y="74" width="330" height="62" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/>
+<text x="415.0" y="97" font-size="14" fill="#0f172a" text-anchor="middle" font-weight="600">Web người dùng (React)</text>
+<text x="415.0" y="117" font-size="12" fill="#334155" text-anchor="middle">Đường dẫn /</text>
+<rect x="620" y="74" width="330" height="62" rx="10" fill="#eff6ff" stroke="#2563eb" stroke-width="1.5"/>
+<text x="785.0" y="97" font-size="14" fill="#0f172a" text-anchor="middle" font-weight="600">Web quản trị (React)</text>
+<text x="785.0" y="117" font-size="12" fill="#334155" text-anchor="middle">Đường dẫn /admin/</text>
+<line x1="415" y1="136" x2="540" y2="166" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/>
+<line x1="785" y1="136" x2="660" y2="166" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="420" y="168" width="360" height="52" rx="10" fill="#f1f5f9" stroke="#475569" stroke-width="1.5"/>
+<text x="600.0" y="191" font-size="14" fill="#0f172a" text-anchor="middle" font-weight="600">Nginx</text>
+<text x="600.0" y="211" font-size="12" fill="#334155" text-anchor="middle">Điều hướng, giới hạn tần suất</text>
+<line x1="600" y1="220" x2="600" y2="262" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="608" y="245.0" font-size="12" fill="#475569" text-anchor="start">/api/</text>
+<rect x="30" y="264" width="1140" height="372" rx="10" fill="#f8fafc" stroke="#0f172a" stroke-width="1.5"/>
+<text x="50" y="288" font-size="15" fill="#0f172a" text-anchor="start" font-weight="600">Backend Node.js (một tiến trình)</text>
+<rect x="50" y="300" width="1100" height="30" rx="10" fill="#e2e8f0" stroke="#64748b" stroke-width="1.5"/>
+<text x="600" y="320" font-size="13" fill="#0f172a" text-anchor="middle">Lớp lắp ráp: app.js (gắn route), records.js (hủy hồ sơ lỗi)</text>
+<line x1="600" y1="330" x2="600" y2="352" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="50" y="356" font-size="13" fill="#166534" text-anchor="start" font-weight="600">Module nghiệp vụ</text>
+<rect x="50" y="366" width="225" height="88" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+<text x="162.5" y="389" font-size="14" fill="#0f172a" text-anchor="middle" font-weight="600">budget (M1)</text>
+<text x="162.5" y="409" font-size="12" fill="#334155" text-anchor="middle">Dự toán, sổ cái,</text>
+<text x="162.5" y="426" font-size="12" fill="#334155" text-anchor="middle">điều chỉnh, kiểm soát</text>
+<rect x="287" y="366" width="225" height="88" rx="10" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+<text x="399.5" y="389" font-size="14" fill="#0f172a" text-anchor="middle" font-weight="600">suppliers (M2)</text>
+<text x="399.5" y="409" font-size="12" fill="#334155" text-anchor="middle">Nhà cung cấp,</text>
+<text x="399.5" y="426" font-size="12" fill="#334155" text-anchor="middle">đánh giá NCC</text>
+<rect x="524" y="366" width="200" height="88" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="624.0" y="389" font-size="14" fill="#0f172a" text-anchor="middle" font-weight="600">M3, M4</text>
+<text x="624.0" y="409" font-size="12" fill="#334155" text-anchor="middle">Yêu cầu mua sắm,</text>
+<text x="624.0" y="426" font-size="12" fill="#334155" text-anchor="middle">tờ trình</text>
+<rect x="733" y="366" width="200" height="88" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="833.0" y="389" font-size="14" fill="#0f172a" text-anchor="middle" font-weight="600">M5, M6</text>
+<text x="833.0" y="409" font-size="12" fill="#334155" text-anchor="middle">Hợp đồng, PO,</text>
+<text x="833.0" y="426" font-size="12" fill="#334155" text-anchor="middle">nghiệm thu</text>
+<rect x="942" y="366" width="200" height="88" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="1042.0" y="389" font-size="14" fill="#0f172a" text-anchor="middle" font-weight="600">M7, M8, MI</text>
+<text x="1042.0" y="409" font-size="12" fill="#334155" text-anchor="middle">Thanh toán, báo cáo,</text>
+<text x="1042.0" y="426" font-size="12" fill="#334155" text-anchor="middle">tích hợp</text>
+<line x1="600" y1="458" x2="600" y2="500" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="608" y="483.0" font-size="12" fill="#475569" text-anchor="start">chỉ gọi qua index.js</text>
+<text x="50" y="512" font-size="13" fill="#9a3412" text-anchor="start" font-weight="600">Module nền tảng (M0)</text>
+<rect x="50" y="522" width="212" height="88" rx="10" fill="#ffedd5" stroke="#ea580c" stroke-width="1.5"/>
+<text x="156.0" y="545" font-size="14" fill="#0f172a" text-anchor="middle" font-weight="600">identity</text>
+<text x="156.0" y="565" font-size="12" fill="#334155" text-anchor="middle">Người dùng,</text>
+<text x="156.0" y="582" font-size="12" fill="#334155" text-anchor="middle">vai trò, quyền</text>
+<rect x="272" y="522" width="212" height="88" rx="10" fill="#ffedd5" stroke="#ea580c" stroke-width="1.5"/>
+<text x="378.0" y="545" font-size="14" fill="#0f172a" text-anchor="middle" font-weight="600">catalog</text>
+<text x="378.0" y="565" font-size="12" fill="#334155" text-anchor="middle">Phòng ban, mã,</text>
+<text x="378.0" y="582" font-size="12" fill="#334155" text-anchor="middle">tỷ giá</text>
+<rect x="494" y="522" width="212" height="88" rx="10" fill="#ffedd5" stroke="#ea580c" stroke-width="1.5"/>
+<text x="600.0" y="545" font-size="14" fill="#0f172a" text-anchor="middle" font-weight="600">workflow</text>
+<text x="600.0" y="565" font-size="12" fill="#334155" text-anchor="middle">Luồng và lịch sử</text>
+<text x="600.0" y="582" font-size="12" fill="#334155" text-anchor="middle">duyệt</text>
+<rect x="716" y="522" width="212" height="88" rx="10" fill="#ffedd5" stroke="#ea580c" stroke-width="1.5"/>
+<text x="822.0" y="545" font-size="14" fill="#0f172a" text-anchor="middle" font-weight="600">audit</text>
+<text x="822.0" y="565" font-size="12" fill="#334155" text-anchor="middle">Nhật ký</text>
+<text x="822.0" y="582" font-size="12" fill="#334155" text-anchor="middle">truy vết</text>
+<rect x="938" y="522" width="212" height="88" rx="10" fill="#ffedd5" stroke="#ea580c" stroke-width="1.5"/>
+<text x="1044.0" y="545" font-size="14" fill="#0f172a" text-anchor="middle" font-weight="600">platform</text>
+<text x="1044.0" y="565" font-size="12" fill="#334155" text-anchor="middle">Thông báo,</text>
+<text x="1044.0" y="582" font-size="12" fill="#334155" text-anchor="middle">báo lỗi, giám sát</text>
+<line x1="600" y1="636" x2="600" y2="678" stroke="#475569" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="608" y="661.0" font-size="12" fill="#475569" text-anchor="start">SQL: mỗi module chỉ đụng bảng của mình</text>
+<rect x="30" y="680" width="900" height="306" rx="10" fill="#faf5ff" stroke="#7c3aed" stroke-width="1.5"/>
+<text x="50" y="705" font-size="15" fill="#0f172a" text-anchor="start" font-weight="600">PostgreSQL (32 bảng)</text>
+<rect x="50" y="718" width="200" height="128" rx="10" fill="#ffffff" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="150.0" y="738" font-size="13" fill="#0f172a" text-anchor="middle" font-weight="600">budget (6)</text>
+<text x="150.0" y="757" font-size="11.5" fill="#334155" text-anchor="middle">budget_plans, lines</text>
+<text x="150.0" y="773" font-size="11.5" fill="#334155" text-anchor="middle">budget_ledger</text>
+<text x="150.0" y="789" font-size="11.5" fill="#334155" text-anchor="middle">budget_adjustments</text>
+<text x="150.0" y="805" font-size="11.5" fill="#334155" text-anchor="middle">budget_applications</text>
+<text x="150.0" y="821" font-size="11.5" fill="#334155" text-anchor="middle">budget_plan_versions</text>
+<rect x="262" y="718" width="200" height="128" rx="10" fill="#ffffff" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="362.0" y="738" font-size="13" fill="#0f172a" text-anchor="middle" font-weight="600">suppliers (6)</text>
+<text x="362.0" y="757" font-size="11.5" fill="#334155" text-anchor="middle">supplier_groups</text>
+<text x="362.0" y="773" font-size="11.5" fill="#334155" text-anchor="middle">suppliers, supplier_divisions</text>
+<text x="362.0" y="789" font-size="11.5" fill="#334155" text-anchor="middle">supplier_evaluations</text>
+<text x="362.0" y="805" font-size="11.5" fill="#334155" text-anchor="middle">evaluation_raters</text>
+<text x="362.0" y="821" font-size="11.5" fill="#334155" text-anchor="middle">evaluation_criteria</text>
+<rect x="474" y="718" width="210" height="128" rx="10" fill="#ffffff" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="579.0" y="738" font-size="13" fill="#0f172a" text-anchor="middle" font-weight="600">identity (8)</text>
+<text x="579.0" y="757" font-size="11.5" fill="#334155" text-anchor="middle">users, roles, user_roles</text>
+<text x="579.0" y="773" font-size="11.5" fill="#334155" text-anchor="middle">user_scopes</text>
+<text x="579.0" y="789" font-size="11.5" fill="#334155" text-anchor="middle">role_permissions</text>
+<text x="579.0" y="805" font-size="11.5" fill="#334155" text-anchor="middle">approval_limits</text>
+<text x="579.0" y="821" font-size="11.5" fill="#334155" text-anchor="middle">delegations, revoked_tokens</text>
+<rect x="696" y="718" width="214" height="128" rx="10" fill="#ffffff" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="803.0" y="738" font-size="13" fill="#0f172a" text-anchor="middle" font-weight="600">catalog (6)</text>
+<text x="803.0" y="757" font-size="11.5" fill="#334155" text-anchor="middle">divisions, projects</text>
+<text x="803.0" y="773" font-size="11.5" fill="#334155" text-anchor="middle">cost_codes</text>
+<text x="803.0" y="789" font-size="11.5" fill="#334155" text-anchor="middle">cost_centers</text>
+<text x="803.0" y="805" font-size="11.5" fill="#334155" text-anchor="middle">division_cost_codes</text>
+<text x="803.0" y="821" font-size="11.5" fill="#334155" text-anchor="middle">currencies</text>
+<rect x="50" y="856" width="270" height="60" rx="10" fill="#ffffff" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="185.0" y="876" font-size="13" fill="#0f172a" text-anchor="middle" font-weight="600">workflow (2)</text>
+<text x="185.0" y="895" font-size="11.5" fill="#334155" text-anchor="middle">workflows, approvals</text>
+<rect x="332" y="856" width="200" height="60" rx="10" fill="#ffffff" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="432.0" y="876" font-size="13" fill="#0f172a" text-anchor="middle" font-weight="600">audit (1)</text>
+<text x="432.0" y="895" font-size="11.5" fill="#334155" text-anchor="middle">audit_log</text>
+<rect x="544" y="856" width="366" height="60" rx="10" fill="#ffffff" stroke="#a78bfa" stroke-width="1.5"/>
+<text x="727.0" y="876" font-size="13" fill="#0f172a" text-anchor="middle" font-weight="600">platform (3)</text>
+<text x="727.0" y="895" font-size="11.5" fill="#334155" text-anchor="middle">announcements, feedback, feedback_images</text>
+<rect x="50" y="928" width="860" height="42" rx="10" fill="#ede9fe" stroke="#7c3aed" stroke-width="1.5"/>
+<text x="480" y="954" font-size="13" fill="#0f172a" text-anchor="middle">View đọc chéo: public_users, public_divisions, public_cost_codes</text>
+<rect x="950" y="696" width="220" height="92" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="1060.0" y="719" font-size="14" fill="#0f172a" text-anchor="middle" font-weight="600">Redis</text>
+<text x="1060.0" y="739" font-size="12" fill="#334155" text-anchor="middle">Đã có trong Compose,</text>
+<text x="1060.0" y="756" font-size="12" fill="#334155" text-anchor="middle">Backend chưa dùng</text>
+<rect x="950" y="800" width="220" height="92" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="1060.0" y="823" font-size="14" fill="#0f172a" text-anchor="middle" font-weight="600">RustFS (kho tệp)</text>
+<text x="1060.0" y="843" font-size="12" fill="#334155" text-anchor="middle">Đã có trong Compose,</text>
+<text x="1060.0" y="860" font-size="12" fill="#334155" text-anchor="middle">Backend chưa dùng</text>
+<rect x="950" y="904" width="220" height="82" rx="10" fill="#ffffff" stroke="#94a3b8" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="1060.0" y="927" font-size="14" fill="#0f172a" text-anchor="middle" font-weight="600">IMS, SUN, HRIS, BGW</text>
+<text x="1060.0" y="947" font-size="12" fill="#334155" text-anchor="middle">Chưa tích hợp</text>
+</svg>

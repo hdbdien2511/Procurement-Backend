@@ -1,5 +1,7 @@
 # Kiến trúc Modular Monolith
 
+![Sơ đồ kiến trúc](architecture.svg)
+
 Một ứng dụng, một PostgreSQL, chia module theo nghiệp vụ. `test/modules.test.js` kiểm các quy tắc dưới đây.
 
 ## 1. Module và bảng sở hữu
