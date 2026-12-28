@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { STANDARD, rankOf, result, snapshot, summarize, validateExtra, validateScores } = require('../src/suppliers/scoring');
+const { STANDARD, rankOf, result, snapshot, summarize, validateExtra, validateScores } = require('../src/modules/suppliers/scoring');
 
 const extra = [{ name: 'Tiến độ', weight: 20 }, { name: 'Hỗ trợ', weight: 10 }];
 const criteria = snapshot(extra);

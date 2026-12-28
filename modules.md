@@ -1,0 +1,92 @@
+# Kiến trúc Modular Monolith
+
+Một ứng dụng, một PostgreSQL, chia module theo nghiệp vụ. `test/modules.test.js` kiểm các quy tắc dưới đây.
+
+## 1. Module và bảng sở hữu
+
+| Module | Phân hệ | Bảng | Cổng cho module khác (`index.js`) |
+| :--- | :--- | :--- | :--- |
+| `audit` | M0 | `audit_log` | `audit`, `actorsOf`, `hasActivity` |
+| `identity` | M0 | `users`, `roles`, `user_roles`, `user_scopes`, `role_permissions`, `approval_limits`, `delegations`, `revoked_tokens` | xác thực, quyền, phạm vi, `businessUsers`, `rolesWithPermission` |
+| `catalog` | M0 | `divisions`, `cost_codes`, `cost_centers`, `projects`, `division_cost_codes`, `currencies` | `activeCodes`, `knownCodes`, `createCodes`, `fillBudgetLevel`, `activeRates`, `priceLine` |
+| `workflow` | M0 | `workflows`, `approvals` | `startFlow`, `advance`, `assertCanDecide`, `record`, `history` |
+| `platform` | M0 | `announcements`, `feedback`, `feedback_images` | `announce` |
+| `budget` | M1 | `budget_plans`, `budget_lines`, `budget_ledger`, `budget_adjustments`, `budget_applications`, `budget_plan_versions` | `cancelRecord` |
+| `suppliers` | M2 (gồm đánh giá NCC) | `supplier_groups`, `suppliers`, `supplier_divisions`, `supplier_evaluations`, `evaluation_raters`, `evaluation_criteria` | `assertSupplierApproved`, `cancelRecord` |
+
+`src/shared/` chứa cấu hình, kết nối DB, lỗi HTTP; không có bảng và không gọi module nào.
+`src/app.js` và `src/records.js` là lớp lắp ráp.
+
+## 2. Quy tắc
+
+1. Module chỉ đọc, ghi bảng của mình.
+2. Đọc dữ liệu của module khác qua view công khai: `public_users`, `public_divisions`, `public_cost_codes` (migration 013).
+3. Ghi, hoặc đọc có logic, thì gọi hàm trong `index.js` của module sở hữu. Truyền kết nối `c` để chung một giao dịch.
+4. Module khác chỉ được `require` file `index.js`. `routes.js` chỉ dành cho `app.js`.
+5. Module nền tảng (M0) không phụ thuộc module nghiệp vụ. Module nghiệp vụ không gọi nhau vòng tròn.
+
+Script vận hành (`seed`, `create-users`, `create-super-admin`, `migrate`) được ghi thẳng.
+
+Test không đọc được tên bảng ghép động (`${table}`) và SQL viết từ khóa chữ thường: khi review cần để ý.
+
+## 3. Thêm module mới (M3 đến M8, MI)
+
+1. Tạo `src/modules/<tên>/` với `index.js` và `routes.js`.
+2. Khai bảng của module vào `OWNS` trong `test/modules.test.js`; module nghiệp vụ thêm vào `BUSINESS`.
+3. Cập nhật bảng ở mục 1.
+
+## 4. Phụ thuộc giữa các module
+
+```mermaid
+flowchart TD
+  budget --> catalog & workflow & identity & audit & platform
+  suppliers --> workflow & identity & audit
+  workflow --> identity & audit
+  identity --> audit & workflow
+  catalog --> identity & audit
+  platform --> identity & audit
+  audit --> identity
+```
+
+Mũi tên hai chiều (`identity` với `audit`, `workflow`) chỉ ở lớp route. Ở mức file không có vòng tròn.
+
+## 5. Quan hệ dữ liệu
+
+Đường nét đứt là tham chiếu sang module khác.
+
+```mermaid
+erDiagram
+  users ||--o{ user_roles : has
+  roles ||--o{ user_roles : has
+  users ||--o{ user_scopes : has
+  roles ||--o{ role_permissions : grants
+  roles ||--o{ approval_limits : limits
+  users ||--o{ delegations : delegates
+
+  cost_codes ||--o{ division_cost_codes : allows
+  divisions ||--o{ division_cost_codes : allows
+
+  budget_plans ||--o{ budget_lines : contains
+  budget_plans ||--o{ budget_plan_versions : snapshots
+  budget_lines ||--o{ budget_ledger : posts
+  budget_lines ||--o{ budget_adjustments : "source, target"
+
+  divisions ||..o{ budget_plans : owns
+  cost_codes ||..o{ budget_lines : codes
+  cost_centers ||..o{ budget_lines : charges
+  projects |o..o{ budget_lines : tags
+  currencies ||..o{ budget_lines : prices
+  users ||..o{ user_scopes : scoped
+  divisions ||..o{ user_scopes : scoped
+
+  supplier_groups ||--o{ supplier_groups : parent
+  supplier_groups ||--o{ suppliers : groups
+  supplier_groups ||--o{ evaluation_criteria : defines
+  suppliers ||--o{ supplier_evaluations : rated
+  suppliers ||--o{ supplier_divisions : listed
+  supplier_evaluations ||--o{ evaluation_raters : invites
+  divisions ||..o{ supplier_divisions : keeps
+  users ||..o{ evaluation_raters : rates
+```
+
+`approvals` và `audit_log` trỏ tới hồ sơ bằng cặp loại, mã nên không có khóa ngoại tới hồ sơ.

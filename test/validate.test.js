@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { codeErrors, missingCodes, sumMonths } = require('../src/budget/validate');
+const { codeErrors, missingCodes, sumMonths } = require('../src/modules/budget/validate');
 
 const codes = {
   divisions: new Set(['ITD', 'ADM']),

@@ -1,8 +1,8 @@
 // Tạo SUPER_ADMIN đầu tiên trên môi trường mới:
 //   ADMIN_USERNAME=... ADMIN_PASSWORD=... node src/create-super-admin.js
 const bcrypt = require('bcryptjs');
-const { audit } = require('./audit');
-const { pool, tx } = require('./db');
+const { audit } = require('./modules/audit/log');
+const { pool, tx } = require('./shared/db');
 
 async function main() {
   const username = (process.env.ADMIN_USERNAME || '').trim();

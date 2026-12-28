@@ -1,7 +1,7 @@
 // Tạo nhiều tài khoản nghiệp vụ, danh sách JSON đọc từ stdin, mật khẩu chung từ biến môi trường:
 //   USERS_PASSWORD=... node src/create-users.js < users.json
 // Tài khoản đã có thì giữ nguyên, không đổi mật khẩu hay vai trò.
-const { isSystemRole } = require('./auth/permissions');
+const { isSystemRole } = require('./modules/identity/permissions');
 
 function validateInput(data, password) {
   if (password.length < 8 || password.length > 72 || !/\p{L}/u.test(password) || !/\d/.test(password)) {
@@ -30,8 +30,8 @@ async function readStdin() {
 
 async function main() {
   const bcrypt = require('bcryptjs');
-  const { audit } = require('./audit');
-  const { tx } = require('./db');
+  const { audit } = require('./modules/audit/log');
+  const { tx } = require('./shared/db');
   const password = process.env.USERS_PASSWORD || '';
   const { divisions, users } = validateInput(await readStdin(), password);
 
@@ -72,7 +72,7 @@ async function main() {
 }
 
 if (require.main === module) {
-  const { pool } = require('./db');
+  const { pool } = require('./shared/db');
   main()
     .then(() => pool.end())
     .catch((e) => {

@@ -1,6 +1,6 @@
 const fs = require('fs');
 const path = require('path');
-const { pool, tx } = require('./db');
+const { pool, tx } = require('./shared/db');
 
 async function main() {
   await pool.query(

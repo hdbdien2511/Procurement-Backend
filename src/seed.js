@@ -1,5 +1,5 @@
 const bcrypt = require('bcryptjs');
-const { pool, tx } = require('./db');
+const { pool, tx } = require('./shared/db');
 
 const DIVISIONS = [
   ['IT', 'Khối Công nghệ thông tin (dữ liệu giả)'],

@@ -122,12 +122,12 @@ Tạm giữ và Thực chi hiện chỉ ghi thử ở trang Sổ biến động;
 
 | Phần | File |
 | :--- | :--- |
-| Quy tắc duyệt, các bước | `src/workflow/engine.js` |
-| Phiếu dự toán, tổng hợp, áp dụng | `src/budget/plans.js`, `src/budget/consolidate.js` |
-| Điều chỉnh | `src/budget/adjustments.js` |
-| Budget Control, sổ biến động | `src/budget/control.js`, `src/budget/ledger.js` |
+| Quy tắc duyệt, các bước | `src/modules/workflow/engine.js` |
+| Phiếu dự toán, tổng hợp, áp dụng | `src/modules/budget/plans.js`, `src/modules/budget/consolidate.js` |
+| Điều chỉnh | `src/modules/budget/adjustments.js` |
+| Budget Control, sổ biến động | `src/modules/budget/control.js`, `src/modules/budget/ledger.js` |
 | Hủy hồ sơ lỗi | `src/records.js` |
-| Quyền | `src/auth/permissions.js` |
+| Quyền | `src/modules/identity/permissions.js` |
 
 ## 8. Chưa làm so với QT-02
 

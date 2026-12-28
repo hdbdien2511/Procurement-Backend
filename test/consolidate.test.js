@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert');
-const { consolidate } = require('../src/budget/consolidate');
+const { consolidate } = require('../src/modules/budget/consolidate');
 
 test('tổng hợp theo Phòng ban, mã chi phí và chỉ ra nơi chưa nộp', () => {
   const r = consolidate(

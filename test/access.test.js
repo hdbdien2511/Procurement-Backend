@@ -4,8 +4,8 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
 const { allows, isProtected, routes } = require('./harness');
-const { ADMIN, PERMISSIONS, SUPER_ADMIN, buildAccess, validateGrant } = require('../src/auth/permissions');
-const { evaluate } = require('../src/workflow/engine');
+const { ADMIN, PERMISSIONS, SUPER_ADMIN, buildAccess, validateGrant } = require('../src/modules/identity/permissions');
+const { evaluate } = require('../src/modules/workflow/engine');
 const baseline = require('./baseline-roles.json');
 
 const sql = fs.readFileSync(path.join(__dirname, '../migrations/006_rbac.sql'), 'utf8');
@@ -123,8 +123,8 @@ test('một người không duyệt hai bước, kể cả qua ủy quyền', ()
   assert.equal(evaluate([{ role: 'BUDGET_OWNER', actorId: 1, onBehalfOf: 7 }, flow[1]], 1, delegator, ctx).code, 'ALREADY_APPROVED');
 });
 
-const { buildFlow, defaultSteps, validateSteps, withKinds } = require('../src/workflow/engine');
-const { APPROVE_TYPES } = require('../src/auth/permissions');
+const { buildFlow, defaultSteps, validateSteps, withKinds } = require('../src/modules/workflow/engine');
+const { APPROVE_TYPES } = require('../src/modules/identity/permissions');
 
 const step = (id, kind, minAmount = null, role = 'FAD_BUDGET') => ({ id, name: id, role, kind, minAmount });
 
