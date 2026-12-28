@@ -37,7 +37,11 @@ async function main() {
 
   await tx(async (c) => {
     for (const d of divisions) {
-      await c.query('INSERT INTO divisions (code, name) VALUES ($1,$2) ON CONFLICT DO NOTHING', [d.code, d.name]);
+      await c.query(
+        `INSERT INTO divisions (code, name, group_name) VALUES ($1,$2,$3)
+         ON CONFLICT (code) DO UPDATE SET group_name = COALESCE(EXCLUDED.group_name, divisions.group_name)`,
+        [d.code, d.name, d.group || null],
+      );
     }
     for (const u of users) {
       const dup = await c.query('SELECT 1 FROM users WHERE lower(username) = lower($1)', [u.username]);
@@ -51,6 +55,8 @@ async function main() {
         u.username, await bcrypt.hash(password, 10), u.fullName || u.username,
       ]);
       const id = r.rows[0].id;
+      const department = u.department || u.divisions?.[0] || null;
+      if (department) await c.query('UPDATE users SET department = $2 WHERE id = $1', [id, department]);
       for (const role of new Set(u.roles)) {
         await c.query('INSERT INTO user_roles (user_id, role_code) VALUES ($1,$2)', [id, role]);
       }

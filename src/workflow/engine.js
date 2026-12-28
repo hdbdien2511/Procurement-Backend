@@ -64,7 +64,7 @@ function buildFlow(steps, amount) {
     .map((s) => ({ id: s.id, name: s.name, role: s.role, kind: s.kind }));
 }
 
-// Vai trò xem mọi Khối, dùng khi người gọi không truyền user.globalRoles.
+// Vai trò xem mọi Phòng ban, dùng khi người gọi không truyền user.globalRoles.
 const DEFAULT_GLOBAL_ROLES = ['FAD_BUDGET', 'APPROVER', 'EXECUTIVE'];
 
 /*
@@ -109,7 +109,7 @@ function blockReason(flow, index, user, ctx) {
 const MESSAGES = {
   BAD_STATE: 'Hồ sơ không ở trạng thái chờ duyệt.',
   FORBIDDEN_ROLE: 'Bạn không có quyền duyệt ở bước hiện tại.',
-  FORBIDDEN_SCOPE: 'Bạn không có quyền với Khối/Phòng ban này.',
+  FORBIDDEN_SCOPE: 'Bạn không có quyền với Phòng ban này.',
   SELF_APPROVAL: 'Không được tự duyệt hồ sơ do chính mình lập hoặc sửa.',
   ALREADY_APPROVED: 'Bạn đã duyệt một bước trước của hồ sơ này.',
   OVER_LIMIT: 'Giá trị hồ sơ vượt hạn mức phê duyệt của bạn.',

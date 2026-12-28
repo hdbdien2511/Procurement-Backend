@@ -24,7 +24,23 @@ function tableOf(kind) {
 }
 
 const nameSchema = z.string().trim().min(1).max(200);
+const orgFields = {
+  groupName: z.string().trim().max(100).nullish(),
+  costCodes: z.array(z.string()).max(500).nullish(),
+};
+
+// Khối và danh sách mã chi phí của Phòng ban.
+async function saveDivision(c, code, b) {
+  if (b.groupName !== undefined) await c.query('UPDATE divisions SET group_name = $2 WHERE code = $1', [code, b.groupName || null]);
+  if (!b.costCodes) return;
+  await c.query('DELETE FROM division_cost_codes WHERE division = $1', [code]);
+  for (const cost of new Set(b.costCodes)) {
+    await c.query('INSERT INTO division_cost_codes (division, cost_code) VALUES ($1,$2)', [code, cost]);
+  }
+}
+
 const createSchema = z.object({
+  ...orgFields,
   code: z
     .string()
     .trim()
@@ -33,13 +49,17 @@ const createSchema = z.object({
   name: nameSchema,
   expenseType: z.enum(EXPENSE_TYPES).nullish(),
 });
-const updateSchema = z.object({ name: nameSchema, active: z.boolean(), expenseType: z.enum(EXPENSE_TYPES).nullish() });
+const updateSchema = z.object({ ...orgFields, name: nameSchema, active: z.boolean(), expenseType: z.enum(EXPENSE_TYPES).nullish() });
 
 catalogRouter.get(
   '/',
   h(async (_req, res) => {
     const list = (table) => {
-      const extra = table === 'cost_codes' ? ', expense_type AS "expenseType"' : '';
+      let extra = table === 'cost_codes' ? ', expense_type AS "expenseType"' : '';
+      if (table === 'divisions') {
+        extra = `, group_name AS "groupName",
+          COALESCE((SELECT array_agg(cost_code ORDER BY cost_code) FROM division_cost_codes WHERE division = code), '{}') AS "costCodes"`;
+      }
       return pool.query(`SELECT code, name, active${extra} FROM ${table} ORDER BY code`).then((r) => r.rows);
     };
     const [divisions, costCodes, costCenters, projects] = await Promise.all(
@@ -61,6 +81,7 @@ catalogRouter.post(
       if (table === 'cost_codes' && b.expenseType) {
         await c.query('UPDATE cost_codes SET expense_type = $2 WHERE code = $1', [b.code, b.expenseType]);
       }
+      if (table === 'divisions') await saveDivision(c, b.code, b);
       await audit(c, req.user.id, 'CATALOG_CREATE', table, b.code, null, b);
     });
     res.status(201).json({ code: b.code });
@@ -81,6 +102,7 @@ catalogRouter.put(
       if (table === 'cost_codes' && b.expenseType) {
         await c.query('UPDATE cost_codes SET expense_type = $2 WHERE code = $1', [req.params.code, b.expenseType]);
       }
+      if (table === 'divisions') await saveDivision(c, req.params.code, b);
       await audit(c, req.user.id, 'CATALOG_UPDATE', table, req.params.code, old.rows[0], b);
     });
     res.json({ ok: true });

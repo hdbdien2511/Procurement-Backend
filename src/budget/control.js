@@ -24,6 +24,7 @@ controlRouter.get(
     }
     const r = await pool.query(
       `SELECT l.id AS "lineId", p.id AS "planId", p.year, p.division,
+              (SELECT group_name FROM divisions WHERE code = p.division) AS "groupName",
               l.cost_code AS "costCode", l.cost_center AS "costCenter", l.project_code AS "projectCode",
               l.expense_type AS "expenseType",
               COALESCE(SUM(CASE WHEN g.type IN ('APPROVE','ADJUST_IN') THEN g.amount

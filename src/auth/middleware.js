@@ -6,7 +6,7 @@ const { loadAccess } = require('./access');
 
 const passwordVersion = (changedAt) => (changedAt ? changedAt.getTime() : 0);
 
-// Phạm vi đọc, gồm cả phần được ủy quyền. null nghĩa là mọi Khối.
+// Phạm vi đọc, gồm cả phần được ủy quyền. null nghĩa là mọi Phòng ban.
 function viewDivisions(user) {
   if (user.readAll || user.delegatedReadAll) return null;
   return [...new Set([...user.divisions, ...(user.delegatedDivisions || [])])];
@@ -15,21 +15,21 @@ function viewDivisions(user) {
 function assertViewDivision(user, division) {
   const list = viewDivisions(user);
   if (list && !list.includes(division)) {
-    throw new HttpError(403, 'FORBIDDEN_SCOPE', 'Bạn không có quyền với Khối/Phòng ban này.');
+    throw new HttpError(403, 'FORBIDDEN_SCOPE', 'Bạn không có quyền với Phòng ban này.');
   }
 }
 
 // Phạm vi thao tác theo vai trò của chính mình, không mở rộng theo ủy quyền.
 function assertDivision(user, division) {
   if (!user.readAll && !user.divisions.includes(division)) {
-    throw new HttpError(403, 'FORBIDDEN_SCOPE', 'Bạn không có quyền với Khối/Phòng ban này.');
+    throw new HttpError(403, 'FORBIDDEN_SCOPE', 'Bạn không có quyền với Phòng ban này.');
   }
 }
 
-// Quyền ghi: vai trò có write_all (mặc định FAD_BUDGET) ghi mọi Khối, còn lại chỉ Khối được gán.
+// Quyền ghi: vai trò có write_all (mặc định FAD_BUDGET) ghi mọi Phòng ban, còn lại chỉ Phòng ban được gán.
 function assertWriteDivision(user, division) {
   if (!user.writeAll && !user.divisions.includes(division)) {
-    throw new HttpError(403, 'FORBIDDEN_SCOPE', 'Bạn không có quyền với Khối/Phòng ban này.');
+    throw new HttpError(403, 'FORBIDDEN_SCOPE', 'Bạn không có quyền với Phòng ban này.');
   }
 }
 

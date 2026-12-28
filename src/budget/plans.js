@@ -72,7 +72,7 @@ async function editorIds(c, planId) {
 async function assertNoPlan(c, year, division) {
   const r = await c.query('SELECT id FROM budget_plans WHERE year = $1 AND division = $2 AND status <> \'CANCELLED\'', [year, division]);
   if (r.rows[0]) {
-    throw new HttpError(409, 'DUPLICATE', `Khối ${division} đã có phiếu năm ${year} (phiếu #${r.rows[0].id}).`);
+    throw new HttpError(409, 'DUPLICATE', `Phòng ban ${division} đã có phiếu năm ${year} (phiếu #${r.rows[0].id}).`);
   }
 }
 
@@ -350,7 +350,7 @@ const importSchema = z.object({
     .max(2000),
 });
 
-// Một file có thể gồm nhiều Khối/năm: mỗi cặp thành một phiếu nháp, vẫn đi đủ luồng duyệt.
+// Một file có thể gồm nhiều Phòng ban/năm: mỗi cặp thành một phiếu nháp, vẫn đi đủ luồng duyệt.
 plansRouter.post(
   '/import',
   requirePermission('budget_plan.import'),
@@ -379,7 +379,7 @@ plansRouter.post(
       for (const g of groups.values()) {
         const r = await c.query('SELECT id FROM budget_plans WHERE year = $1 AND division = $2 AND status <> \'CANCELLED\'', [g.year, g.division]);
         if (r.rows[0]) {
-          errors.push({ row: null, message: `Khối ${g.division} đã có phiếu năm ${g.year} (phiếu #${r.rows[0].id})` });
+          errors.push({ row: null, message: `Phòng ban ${g.division} đã có phiếu năm ${g.year} (phiếu #${r.rows[0].id})` });
         }
       }
       const plans = [...groups.values()].map((g) => ({

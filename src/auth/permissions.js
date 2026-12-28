@@ -29,7 +29,7 @@ const PERMISSIONS = [
   ['feedback.manage', 'Hệ thống', 'Xử lý báo lỗi', false],
   ['system.monitor', 'Hệ thống', 'Giám sát hạ tầng', false],
   ['user.manage', 'Hệ thống', 'Quản lý tài khoản, mật khẩu', false],
-  ['access.assign', 'Cấu hình', 'Gán vai trò và phạm vi Khối', false],
+  ['access.assign', 'Cấu hình', 'Gán vai trò và phạm vi Phòng ban', false],
   ['role.manage', 'Cấu hình', 'Quản lý vai trò, hạn mức', false],
   ['workflow.configure', 'Cấu hình', 'Cấu hình luồng phê duyệt', false],
   ['delegation.revoke', 'Cấu hình', 'Xem và thu hồi mọi ủy quyền', false],

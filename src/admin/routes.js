@@ -20,6 +20,8 @@ const password = z
   .refine((v) => /\p{L}/u.test(v) && /\d/.test(v), 'Mật khẩu cần có cả chữ và số.');
 
 const account = z.object({
+  department: z.string().max(30).nullish(),
+  employeeCode: z.string().trim().max(30).nullish(),
   fullName: z.string().trim().min(1).max(200),
   active: z.boolean(),
   systemRole: z.enum([SUPER_ADMIN, ADMIN]).nullable(),
@@ -28,10 +30,21 @@ const account = z.object({
 const access = z.object({ roles: z.array(z.string()), divisions: z.array(z.string()) });
 
 const SELECT_USERS = `SELECT u.id, u.username, u.full_name AS "fullName", u.active,
+    u.department, u.employee_code AS "employeeCode",
+    (SELECT group_name FROM divisions WHERE code = u.department) AS "groupName",
     COALESCE(u.locked_until > now(), false) AS locked,
     COALESCE((SELECT array_agg(role_code) FROM user_roles WHERE user_id = u.id), '{}') AS roles,
     COALESCE((SELECT array_agg(division) FROM user_scopes WHERE user_id = u.id), '{}') AS divisions
   FROM users u`;
+
+// Nhập tay; sau này API nhân sự ghi vào cùng hai cột này, khớp theo mã nhân viên.
+async function saveOrg(c, id, b) {
+  const code = b.employeeCode || null;
+  if (code && (await c.query('SELECT 1 FROM users WHERE lower(employee_code) = lower($1) AND id <> $2', [code, id])).rowCount) {
+    throw new HttpError(409, 'DUPLICATE', 'Mã nhân viên đã thuộc tài khoản khác.');
+  }
+  await c.query('UPDATE users SET department = $2, employee_code = $3 WHERE id = $1', [id, b.department || null, code]);
+}
 
 async function findUser(c, id) {
   const user = (await c.query(`${SELECT_USERS} WHERE u.id = $1`, [id])).rows[0];
@@ -82,7 +95,7 @@ adminRouter.get(
     const [users, roles, divisions] = await Promise.all([
       pool.query(`${SELECT_USERS} ORDER BY u.username`),
       pool.query('SELECT code, name, is_system AS "isSystem", active FROM roles ORDER BY code'),
-      pool.query('SELECT code, name FROM divisions WHERE active ORDER BY code'),
+      pool.query('SELECT code, name, group_name AS "groupName" FROM divisions WHERE active ORDER BY code'),
     ]);
     res.json({ users: users.rows, roles: roles.rows, divisions: divisions.rows, duties: await roleDuties(pool) });
   }),
@@ -105,6 +118,7 @@ adminRouter.post(
         [b.username, hash, b.fullName, b.active],
       );
       await setSystemRole(c, { id: r.rows[0].id, roles: [] }, b.systemRole);
+      await saveOrg(c, r.rows[0].id, b);
       const { password: _omit, ...safe } = b;
       await audit(c, req.user.id, 'USER_CREATE', 'user', r.rows[0].id, null, safe);
       return r.rows[0].id;
@@ -124,6 +138,7 @@ adminRouter.put(
       const before = await findUser(c, id);
       await c.query('UPDATE users SET full_name = $2, active = $3 WHERE id = $1', [id, b.fullName, b.active]);
       await setSystemRole(c, before, b.systemRole);
+      await saveOrg(c, id, b);
       await assertSuperAdminLeft(c);
       await audit(c, req.user.id, 'USER_UPDATE', 'user', id, before, b);
     });
