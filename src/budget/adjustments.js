@@ -136,8 +136,8 @@ adjustmentsRouter.post(
           id, JSON.stringify(moved.flow), moved.stepIndex,
         ]);
         await c.query(
-          'INSERT INTO approvals (entity_type, entity_id, step, actor_id, decision, comment, on_behalf_of) VALUES ($1,$2,$3,$4,$5,$6,$7)',
-          ['budget_adjustment', id, step, user.id, b.decision, b.comment || null, onBehalfOf],
+          'INSERT INTO approvals (entity_type, entity_id, step, actor_id, decision, comment, on_behalf_of, kind) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+          ['budget_adjustment', id, step, user.id, b.decision, b.comment || null, onBehalfOf, a.flow[a.step_index].kind || null],
         );
         await audit(c, user.id, 'ADJUSTMENT_APPROVE', 'budget_adjustment', id, { step: a.step_index }, { step: moved.stepIndex });
         return;
@@ -169,8 +169,8 @@ adjustmentsRouter.post(
         [id, status, user.id, b.comment || null],
       );
       await c.query(
-        'INSERT INTO approvals (entity_type, entity_id, step, actor_id, decision, comment, on_behalf_of) VALUES ($1,$2,$3,$4,$5,$6,$7)',
-        ['budget_adjustment', id, step, user.id, b.decision, b.comment || null, onBehalfOf],
+        'INSERT INTO approvals (entity_type, entity_id, step, actor_id, decision, comment, on_behalf_of, kind) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+        ['budget_adjustment', id, step, user.id, b.decision, b.comment || null, onBehalfOf, a.flow[a.step_index].kind || null],
       );
       await audit(c, user.id, `ADJUSTMENT_${b.decision}`, 'budget_adjustment', id, { status: a.status }, { status });
     });

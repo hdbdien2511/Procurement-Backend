@@ -19,6 +19,9 @@ const PERMISSIONS = [
   ['supplier.create', 'Nhà cung cấp', 'Thêm hồ sơ nhà cung cấp', true],
   ['supplier.approve', 'Nhà cung cấp', 'Duyệt hồ sơ nhà cung cấp', true],
   ['supplier_group.manage', 'Nhà cung cấp', 'Quản lý nhóm nhà cung cấp', true],
+  ['supplier_evaluation.view', 'Đánh giá NCC', 'Xem đợt đánh giá và điểm', true],
+  ['supplier_eval.manage', 'Đánh giá NCC', 'Mở đợt, mời người chấm, cấu hình tiêu chí mở rộng', true],
+  ['supplier_evaluation.approve', 'Đánh giá NCC', 'Duyệt kết quả đánh giá', true],
   ['catalog.manage', 'Danh mục', 'Quản lý danh mục', true],
   ['currency.manage', 'Danh mục', 'Quản lý loại tiền, tỷ giá', true],
   ['audit.view', 'Giám sát', 'Xem nhật ký truy vết', true],
@@ -46,11 +49,12 @@ const SYSTEM_ROLES = {
       'access.assign', 'role.manage', 'workflow.configure', 'delegation.revoke',
       'catalog.manage', 'currency.manage', 'announcement.manage', 'audit.view',
       'budget_plan.view', 'budget_adjustment.view', 'budget_control.view', 'budget_ledger.view', 'supplier.view',
+      'supplier_evaluation.view',
     ],
   },
 };
 
-const APPROVE_TYPES = ['budget_plan', 'budget_adjustment', 'supplier'];
+const APPROVE_TYPES = ['budget_plan', 'budget_adjustment', 'supplier', 'supplier_evaluation'];
 
 const isSystemRole = (code) => Object.prototype.hasOwnProperty.call(SYSTEM_ROLES, code);
 

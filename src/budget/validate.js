@@ -1,6 +1,9 @@
 const { HttpError } = require('../http');
 
-const lineKey = (l) => `${l.costCode}|${l.costCenter}|${l.projectCode || ''}`;
+const EXPENSE_TYPES = ['BAU', 'NEW'];
+// Dòng không chọn BAU/NEW thì lấy theo mã chi phí L8.
+const expenseTypeOf = (codes, l) => l.expenseType || codes.expenseTypes.get(l.costCode) || 'BAU';
+const lineKey = (codes, l) => `${l.costCode}|${l.costCenter}|${l.projectCode || ''}|${expenseTypeOf(codes, l)}`;
 
 async function activeCodes(c) {
   const get = async (table) =>
@@ -10,6 +13,7 @@ async function activeCodes(c) {
     costCodes: await get('cost_codes'),
     costCenters: await get('cost_centers'),
     projects: await get('projects'),
+    expenseTypes: new Map((await c.query('SELECT code, expense_type FROM cost_codes')).rows.map((r) => [r.code, r.expense_type])),
   };
 }
 
@@ -30,12 +34,12 @@ async function assertLines(c, division, lines) {
   lines.forEach((line, i) => {
     const errors = codeErrors(codes, division, line);
     if (errors.length) throw new HttpError(400, 'INVALID_CODE', `Dòng ${i + 1}: ${errors.join('; ')}.`);
-    const key = lineKey(line);
+    const key = lineKey(codes, line);
     if (seen.has(key)) {
-      throw new HttpError(409, 'DUPLICATE_LINE', `Dòng ${i + 1} trùng mã chi phí, Cost Center, dự án với dòng ${seen.get(key) + 1}.`);
+      throw new HttpError(409, 'DUPLICATE_LINE', `Dòng ${i + 1} trùng mã chi phí, Cost Center, dự án, BAU/NEW với dòng ${seen.get(key) + 1}.`);
     }
     seen.set(key, i);
   });
 }
 
-module.exports = { activeCodes, assertLines, codeErrors, lineKey };
+module.exports = { EXPENSE_TYPES, activeCodes, assertLines, codeErrors, expenseTypeOf, lineKey };

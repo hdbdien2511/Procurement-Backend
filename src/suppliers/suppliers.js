@@ -15,8 +15,14 @@ const COLS = `s.id, s.legal_name AS "legalName", s.tax_code AS "taxCode", s.addr
   g.name AS "groupName", s.approval_type AS "approvalType", s.linked_value::float8 AS "linkedValue",
   s.adhoc_reason AS "adhocReason", s.status, s.created_at AS "createdAt",
   s.decision_comment AS "decisionComment", cu.full_name AS "createdByName",
-  s.flow, s.step_index AS "stepIndex", s.created_by AS "createdBy"`;
-const FROM = `FROM suppliers s JOIN supplier_groups g ON g.id = s.group_id JOIN users cu ON cu.id = s.created_by`;
+  s.flow, s.step_index AS "stepIndex", s.created_by AS "createdBy",
+  ev.score::float8 AS score, ev.rank, ev.year AS "evaluationYear"`;
+// Điểm và hạng lấy từ đợt đánh giá đã duyệt gần nhất.
+const FROM = `FROM suppliers s JOIN supplier_groups g ON g.id = s.group_id JOIN users cu ON cu.id = s.created_by
+  LEFT JOIN LATERAL (
+    SELECT e.score, e.rank, e.year FROM supplier_evaluations e
+    WHERE e.supplier_id = s.id AND e.status = 'APPROVED' ORDER BY e.year DESC, e.id DESC LIMIT 1
+  ) ev ON true`;
 
 const withDecide = (s, user) => ({
   ...s,
@@ -93,7 +99,7 @@ suppliersRouter.get(
     const r = await pool.query(`SELECT ${COLS} ${FROM} WHERE s.id = $1`, [id]);
     if (!r.rows[0]) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy nhà cung cấp.');
     const approvals = await pool.query(
-      `SELECT a.step, a.decision, a.comment, a.created_at AS "createdAt",
+      `SELECT a.step, a.kind, a.decision, a.comment, a.created_at AS "createdAt",
               u.full_name || COALESCE(' (thay ' || b.full_name || ')', '') AS "actorName"
        FROM approvals a JOIN users u ON u.id = a.actor_id LEFT JOIN users b ON b.id = a.on_behalf_of
        WHERE a.entity_type = 'supplier' AND a.entity_id = $1 ORDER BY a.id`,
@@ -193,8 +199,8 @@ suppliersRouter.post(
         [id, status, user.id, b.comment || null, final],
       );
       await c.query(
-        'INSERT INTO approvals (entity_type, entity_id, step, actor_id, decision, comment, on_behalf_of) VALUES ($1,$2,$3,$4,$5,$6,$7)',
-        ['supplier', id, step, user.id, b.decision, b.comment || null, onBehalfOf],
+        'INSERT INTO approvals (entity_type, entity_id, step, actor_id, decision, comment, on_behalf_of, kind) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+        ['supplier', id, step, user.id, b.decision, b.comment || null, onBehalfOf, s.flow[s.step_index].kind || null],
       );
       await audit(c, user.id, `SUPPLIER_${b.decision}`, 'supplier', id, { status: s.status }, { status });
     });

@@ -5,16 +5,32 @@ const APPROVER_ROLES = {
   budget_plan: ['BUDGET_OWNER', 'FAD_BUDGET', 'APPROVER', 'EXECUTIVE'],
   budget_adjustment: ['BUDGET_OWNER', 'FAD_BUDGET', 'APPROVER', 'EXECUTIVE'],
   supplier: ['BMS_MANAGER', 'FAD_ACCOUNTANT', 'APPROVER', 'EXECUTIVE'],
+  supplier_evaluation: ['BMS_MANAGER', 'APPROVER', 'EXECUTIVE'],
 };
 
 const MAX_STEPS = 10;
+// Bước Lập là người tạo hồ sơ, không nằm trong cấu hình.
+const STEP_KINDS = ['CONTROL', 'APPROVE'];
+
+// Cấu hình và hồ sơ cũ chưa có kind: bước cuối, và bước không ngưỡng sau cùng, là Phê duyệt; còn lại là Kiểm soát.
+function withKinds(steps) {
+  const always = steps.map((s) => s.minAmount).lastIndexOf(null);
+  return steps.map((s, i) => (s.kind ? s : { ...s, kind: i === steps.length - 1 || i === always ? 'APPROVE' : 'CONTROL' }));
+}
 
 function defaultSteps(type, adHocThreshold) {
-  const step = (id, name, role, minAmount = null) => ({ id, name, role, minAmount });
+  const step = (id, name, role, kind, minAmount = null) => ({ id, name, role, kind, minAmount });
   return {
-    budget_plan: [step('s1', 'Trưởng đơn vị duyệt', 'BUDGET_OWNER'), step('s2', 'FAD ngân sách duyệt', 'FAD_BUDGET')],
-    budget_adjustment: [step('s1', 'FAD ngân sách duyệt', 'FAD_BUDGET')],
-    supplier: [step('s1', 'BMS thẩm định', 'BMS_MANAGER'), step('s2', 'Người phê duyệt', 'APPROVER', adHocThreshold)],
+    budget_plan: [
+      step('s1', 'Trưởng đơn vị kiểm soát', 'BUDGET_OWNER', 'CONTROL'),
+      step('s2', 'FAD ngân sách duyệt', 'FAD_BUDGET', 'APPROVE'),
+    ],
+    budget_adjustment: [step('s1', 'FAD ngân sách duyệt', 'FAD_BUDGET', 'APPROVE')],
+    supplier: [
+      step('s1', 'BMS thẩm định', 'BMS_MANAGER', 'APPROVE'),
+      step('s2', 'Người phê duyệt', 'APPROVER', 'APPROVE', adHocThreshold),
+    ],
+    supplier_evaluation: [step('s1', 'Ban Mua sắm phê duyệt', 'BMS_MANAGER', 'APPROVE')],
   }[type];
 }
 
@@ -31,17 +47,21 @@ function validateSteps(type, steps, allowedRoles) {
     ids.add(s.id);
     if (typeof s.name !== 'string' || !s.name.trim() || s.name.length > 100) return `${at}: tên bước từ 1 đến 100 ký tự.`;
     if (!roles.includes(s.role)) return `${at}: vai trò ${s.role} không được duyệt loại hồ sơ này.`;
+    if (!STEP_KINDS.includes(s.kind)) return `${at}: chọn Kiểm soát hoặc Phê duyệt.`;
     if (s.minAmount !== null && !(Number.isFinite(s.minAmount) && s.minAmount >= 0)) return `${at}: ngưỡng giá trị không hợp lệ.`;
+    if (type === 'supplier_evaluation' && s.minAmount !== null) return `${at}: đánh giá NCC không có giá trị tiền, không đặt ngưỡng.`;
   }
-  if (!steps.some((s) => s.minAmount === null)) return 'Cần ít nhất một bước không đặt ngưỡng để mọi hồ sơ đều có người duyệt.';
+  if (!steps.some((s) => s.kind === 'APPROVE' && s.minAmount === null)) {
+    return 'Cần ít nhất một bước Phê duyệt không đặt ngưỡng để mọi hồ sơ đều có người phê duyệt.';
+  }
   return null;
 }
 
 // Chụp lại các bước áp dụng cho một hồ sơ, đổi cấu hình sau đó không ảnh hưởng hồ sơ đang chạy.
 function buildFlow(steps, amount) {
-  return steps
+  return withKinds(steps)
     .filter((s) => s.minAmount === null || amount > s.minAmount)
-    .map((s) => ({ id: s.id, name: s.name, role: s.role }));
+    .map((s) => ({ id: s.id, name: s.name, role: s.role, kind: s.kind }));
 }
 
 // Vai trò xem mọi Khối, dùng khi người gọi không truyền user.globalRoles.
@@ -101,4 +121,6 @@ function advance(flow, index, userId, onBehalfOf = null) {
   return { flow: next, stepIndex: index + 1, done: index + 1 >= next.length };
 }
 
-module.exports = { APPROVER_ROLES, MESSAGES, advance, blockReason, buildFlow, defaultSteps, evaluate, validateSteps };
+module.exports = {
+  APPROVER_ROLES, MESSAGES, STEP_KINDS, advance, blockReason, buildFlow, defaultSteps, evaluate, validateSteps, withKinds,
+};

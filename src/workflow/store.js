@@ -1,10 +1,10 @@
 const { config } = require('../config');
 const { HttpError } = require('../http');
-const { MESSAGES, buildFlow, defaultSteps, evaluate } = require('./engine');
+const { MESSAGES, buildFlow, defaultSteps, evaluate, withKinds } = require('./engine');
 
 async function getSteps(c, type) {
   const r = await c.query('SELECT steps FROM workflows WHERE entity_type = $1', [type]);
-  return r.rows[0] ? r.rows[0].steps : defaultSteps(type, config.adHocThreshold);
+  return r.rows[0] ? withKinds(r.rows[0].steps) : defaultSteps(type, config.adHocThreshold);
 }
 
 async function startFlow(c, type, amount) {

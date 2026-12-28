@@ -25,6 +25,7 @@ controlRouter.get(
     const r = await pool.query(
       `SELECT l.id AS "lineId", p.id AS "planId", p.year, p.division,
               l.cost_code AS "costCode", l.cost_center AS "costCenter", l.project_code AS "projectCode",
+              l.expense_type AS "expenseType",
               COALESCE(SUM(CASE WHEN g.type IN ('APPROVE','ADJUST_IN') THEN g.amount
                                 WHEN g.type = 'ADJUST_OUT' THEN -g.amount END), 0)::float8 AS budget,
               COALESCE(SUM(CASE WHEN g.type = 'RESERVE' THEN g.amount

@@ -7,7 +7,7 @@ const { pool, tx } = require('../db');
 const { h, HttpError } = require('../http');
 const { MESSAGES, advance, blockReason } = require('../workflow/engine');
 const { assertCanDecide, startFlow } = require('../workflow/store');
-const { activeCodes, assertLines, codeErrors, lineKey } = require('./validate');
+const { EXPENSE_TYPES, activeCodes, assertLines, codeErrors, lineKey } = require('./validate');
 
 const plansRouter = Router();
 plansRouter.use(authenticate);
@@ -20,6 +20,7 @@ const lineSchema = z.object({
   projectCode: z.string().min(1).nullish(),
   amount: z.number().positive().max(1e15),
   currency: z.string().regex(/^[A-Z]{3}$/).nullish(),
+  expenseType: z.enum(EXPENSE_TYPES).nullish(),
 });
 
 const planSchema = z.object({
@@ -36,9 +37,9 @@ async function insertLines(c, planId, lines) {
     const l = priceLine(rates, line);
     if (!l) throw new HttpError(400, 'INVALID_CURRENCY', `Dòng ${i + 1}: loại tiền ${line.currency} không có hoặc đã ngừng dùng.`);
     await c.query(
-      `INSERT INTO budget_lines (plan_id, cost_code, cost_center, project_code, amount, currency, fx_rate, original_amount)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
-      [planId, l.costCode, l.costCenter, l.projectCode || null, l.amount, l.currency, l.fxRate, l.originalAmount],
+      `INSERT INTO budget_lines (plan_id, cost_code, cost_center, project_code, amount, currency, fx_rate, original_amount, expense_type)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8, COALESCE($9::text, (SELECT expense_type FROM cost_codes WHERE code = $2)))`,
+      [planId, l.costCode, l.costCenter, l.projectCode || null, l.amount, l.currency, l.fxRate, l.originalAmount, l.expenseType || null],
     );
   }
 }
@@ -52,7 +53,8 @@ async function loadPlan(c, id, forUpdate = false) {
 async function loadLines(c, planId) {
   const r = await c.query(
     `SELECT id, cost_code AS "costCode", cost_center AS "costCenter", project_code AS "projectCode",
-            amount::float8 AS amount, currency, fx_rate::float8 AS "fxRate", original_amount::float8 AS "originalAmount"
+            amount::float8 AS amount, currency, fx_rate::float8 AS "fxRate", original_amount::float8 AS "originalAmount",
+            expense_type AS "expenseType"
      FROM budget_lines WHERE plan_id = $1 ORDER BY id`,
     [planId],
   );
@@ -187,7 +189,7 @@ plansRouter.get(
     assertViewDivision(user, plan.division);
     const lines = await loadLines(pool, id);
     const ap = await pool.query(
-      `SELECT a.id, a.step, a.decision, a.comment, a.created_at AS "createdAt",
+      `SELECT a.id, a.step, a.kind, a.decision, a.comment, a.created_at AS "createdAt",
               u.full_name || COALESCE(' (thay ' || b.full_name || ')', '') AS "actorName"
        FROM approvals a JOIN users u ON u.id = a.actor_id LEFT JOIN users b ON b.id = a.on_behalf_of
        WHERE a.entity_type = 'budget_plan' AND a.entity_id = $1 ORDER BY a.id`,
@@ -304,8 +306,8 @@ plansRouter.post(
       if (body.decision === 'APPROVE') next = moved.done ? 'ACTIVE' : 'PENDING';
 
       await c.query(
-        'INSERT INTO approvals (entity_type, entity_id, step, actor_id, decision, comment, on_behalf_of) VALUES ($1,$2,$3,$4,$5,$6,$7)',
-        ['budget_plan', id, step, user.id, body.decision, body.comment || null, onBehalfOf],
+        'INSERT INTO approvals (entity_type, entity_id, step, actor_id, decision, comment, on_behalf_of, kind) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+        ['budget_plan', id, step, user.id, body.decision, body.comment || null, onBehalfOf, plan.flow[plan.step_index].kind || null],
       );
 
       if (next === 'ACTIVE') {
@@ -341,6 +343,7 @@ const importSchema = z.object({
         projectCode: z.string().min(1).nullish(),
         amount: z.number().positive().max(1e15),
         currency: z.string().regex(/^[A-Z]{3}$/).nullish(),
+        expenseType: z.enum(EXPENSE_TYPES).nullish(),
       }),
     )
     .min(1)
@@ -364,7 +367,7 @@ plansRouter.post(
         const messages = codeErrors(codes, row.division, row);
         const priced = priceLine(rates, row);
         if (!priced) messages.push(`Loại tiền ${row.currency} không có hoặc đã ngừng dùng`);
-        const key = `${row.year}|${row.division}|${lineKey(row)}`;
+        const key = `${row.year}|${row.division}|${lineKey(codes, row)}`;
         if (seen.has(key)) messages.push(`Trùng với dòng ${seen.get(key)}`);
         seen.set(key, i + 1);
         if (messages.length) errors.push({ row: i + 1, message: messages.join('; ') });

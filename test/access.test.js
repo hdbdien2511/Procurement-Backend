@@ -122,3 +122,53 @@ test('một người không duyệt hai bước, kể cả qua ủy quyền', ()
   const delegator = user(7, ['FAD_BUDGET']);
   assert.equal(evaluate([{ role: 'BUDGET_OWNER', actorId: 1, onBehalfOf: 7 }, flow[1]], 1, delegator, ctx).code, 'ALREADY_APPROVED');
 });
+
+const { buildFlow, defaultSteps, validateSteps, withKinds } = require('../src/workflow/engine');
+const { APPROVE_TYPES } = require('../src/auth/permissions');
+
+const step = (id, kind, minAmount = null, role = 'FAD_BUDGET') => ({ id, name: id, role, kind, minAmount });
+
+test('luồng phải có bước Phê duyệt áp dụng cho mọi số tiền', () => {
+  assert.equal(validateSteps('budget_plan', [step('a', 'CONTROL'), step('b', 'APPROVE')]), null);
+  assert.ok(validateSteps('budget_plan', [step('a', 'CONTROL'), step('b', 'APPROVE', 100)]));
+  assert.ok(validateSteps('budget_plan', [step('a', 'CONTROL')]));
+  assert.ok(validateSteps('budget_plan', [step('a', undefined)]));
+});
+
+test('đánh giá NCC không đặt ngưỡng số tiền', () => {
+  const s = (minAmount) => step('a', 'APPROVE', minAmount, 'BMS_MANAGER');
+  assert.equal(validateSteps('supplier_evaluation', [s(null)]), null);
+  assert.ok(validateSteps('supplier_evaluation', [s(null), { ...s(5), id: 'b' }]));
+});
+
+test('luồng mặc định hợp lệ, số tiền khác nhau đi các bước khác nhau', () => {
+  for (const type of APPROVE_TYPES) assert.equal(validateSteps(type, defaultSteps(type, 100)), null, type);
+  const steps = defaultSteps('supplier', 100);
+  assert.deepEqual(buildFlow(steps, 100).map((s) => s.id), ['s1']);
+  assert.deepEqual(buildFlow(steps, 101).map((s) => s.id), ['s1', 's2']);
+  assert.equal(buildFlow(steps, 101)[0].kind, 'APPROVE');
+});
+
+test('cấu hình cũ chưa có kind: bước cuối và bước không ngưỡng sau cùng là Phê duyệt', () => {
+  const kinds = (list) => withKinds(list).map((s) => s.kind);
+  assert.deepEqual(kinds([{ minAmount: null }, { minAmount: null }]), ['CONTROL', 'APPROVE']);
+  assert.deepEqual(kinds([{ minAmount: null }, { minAmount: 5 }]), ['APPROVE', 'APPROVE']);
+  assert.deepEqual(kinds([{}, {}, {}]), ['CONTROL', 'CONTROL', 'APPROVE']);
+});
+
+const sql7 = fs.readFileSync(path.join(__dirname, '../migrations/007_budget_type_supplier_eval.sql'), 'utf8');
+for (const [, permission, list] of sql7.matchAll(/\('([a-z_]+\.[a-z]+)', ARRAY\[([^\]]+)\]\)/g)) {
+  for (const code of list.match(/[A-Z_0-9]+/g)) (GRANTS[code] ||= []).push(permission);
+}
+
+test('đánh giá NCC: quyền theo vai trò', () => {
+  for (const [code, list] of Object.entries(GRANTS)) assert.equal(validateGrant(list), null, code);
+  const has = (code, key) => allowed(code).includes(key);
+  assert.ok(has('BMS_OFFICER', 'POST /api/supplier-evaluations'));
+  assert.ok(!has('BMS_OFFICER', 'POST /api/supplier-evaluations/:id/decision'));
+  assert.ok(has('APPROVER', 'POST /api/supplier-evaluations/:id/decision'));
+  assert.ok(!has('APPROVER', 'PUT /api/supplier-criteria'));
+  assert.ok(has('REQUESTER', 'PUT /api/supplier-evaluations/:id/my-score'));
+  assert.ok(!has('REQUESTER', 'POST /api/supplier-evaluations'));
+  for (const code of [SUPER_ADMIN, ADMIN]) assert.ok(!has(code, 'PUT /api/supplier-evaluations/:id/my-score'), code);
+});

@@ -7,7 +7,7 @@ const { authenticate, requirePermission } = require('../auth/middleware');
 const { ADMIN, APPROVE_TYPES, SUPER_ADMIN, isSystemRole } = require('../auth/permissions');
 const { pool, tx } = require('../db');
 const { h, HttpError } = require('../http');
-const { validateSteps } = require('../workflow/engine');
+const { STEP_KINDS, validateSteps } = require('../workflow/engine');
 const { approverRoles, getSteps } = require('../workflow/store');
 
 const adminRouter = Router();
@@ -60,6 +60,21 @@ async function assertSuperAdminLeft(c) {
   if (!r.rowCount) throw new HttpError(409, 'LAST_SUPER_ADMIN', 'Phải còn ít nhất một SUPER_ADMIN đang hoạt động.');
 }
 
+// Vai trò nào lập (L), kiểm soát (KS), phê duyệt (PD), theo quyền và luồng đang cấu hình.
+async function roleDuties(c) {
+  const duties = {};
+  const add = (role, duty) => (duties[role] ||= new Set()).add(duty);
+  const makers = await c.query(
+    "SELECT DISTINCT role_code FROM role_permissions WHERE permission_code = ANY($1)",
+    [['budget_plan.edit', 'budget_adjustment.create', 'supplier.create', 'supplier_eval.manage']],
+  );
+  for (const r of makers.rows) add(r.role_code, 'L');
+  for (const type of APPROVE_TYPES) {
+    for (const s of await getSteps(c, type)) add(s.role, s.kind === 'APPROVE' ? 'PD' : 'KS');
+  }
+  return Object.fromEntries(Object.entries(duties).map(([role, set]) => [role, [...set]]));
+}
+
 adminRouter.get(
   '/users',
   requirePermission('user.manage', 'access.assign'),
@@ -69,7 +84,7 @@ adminRouter.get(
       pool.query('SELECT code, name, is_system AS "isSystem", active FROM roles ORDER BY code'),
       pool.query('SELECT code, name FROM divisions WHERE active ORDER BY code'),
     ]);
-    res.json({ users: users.rows, roles: roles.rows, divisions: divisions.rows });
+    res.json({ users: users.rows, roles: roles.rows, divisions: divisions.rows, duties: await roleDuties(pool) });
   }),
 );
 
@@ -210,7 +225,9 @@ adminRouter.put(
     const b = z
       .object({
         steps: z.array(
-          z.object({ id: z.string(), name: z.string().trim(), role: z.string(), minAmount: z.number().nullable() }),
+          z.object({
+            id: z.string(), name: z.string().trim(), role: z.string(), kind: z.enum(STEP_KINDS), minAmount: z.number().nullable(),
+          }),
         ),
       })
       .parse(req.body);
