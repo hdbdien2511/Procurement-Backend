@@ -172,3 +172,10 @@ test('đánh giá NCC: quyền theo vai trò', () => {
   assert.ok(!has('REQUESTER', 'POST /api/supplier-evaluations'));
   for (const code of [SUPER_ADMIN, ADMIN]) assert.ok(!has(code, 'PUT /api/supplier-evaluations/:id/my-score'), code);
 });
+
+test('chỉ ADMIN hủy được hồ sơ lỗi', () => {
+  const key = 'POST /api/records/:type/:id/cancel';
+  assert.ok(allowed(ADMIN).includes(key));
+  for (const code of [SUPER_ADMIN, ...BUSINESS]) assert.ok(!allowed(code).includes(key), code);
+  assert.ok(validateGrant(['record.cancel']), 'không cấp được cho vai trò nghiệp vụ');
+});

@@ -89,7 +89,7 @@ evaluationsRouter.get(
   h(async (_req, res) => {
     const suppliers = await pool.query(
       `SELECT id, legal_name AS "legalName", group_id AS "groupId", approval_type AS "approvalType"
-       FROM suppliers WHERE status <> 'REJECTED' ORDER BY legal_name`,
+       FROM suppliers WHERE status NOT IN ('REJECTED','CANCELLED') ORDER BY legal_name`,
     );
     const users = await pool.query(`${RATERS} ORDER BY u.full_name`);
     res.json({ suppliers: suppliers.rows, users: users.rows });
@@ -148,7 +148,9 @@ evaluationsRouter.post(
       .parse(req.body);
     const id = await tx(async (c) => {
       const s = (await c.query('SELECT group_id, status FROM suppliers WHERE id = $1 FOR UPDATE', [b.supplierId])).rows[0];
-      if (!s || s.status === 'REJECTED') throw new HttpError(422, 'BAD_SUPPLIER', 'Nhà cung cấp không tồn tại hoặc đã bị từ chối.');
+      if (!s || ['REJECTED', 'CANCELLED'].includes(s.status)) {
+        throw new HttpError(422, 'BAD_SUPPLIER', 'Nhà cung cấp không tồn tại, đã bị từ chối hoặc đã hủy.');
+      }
       const extra = await listExtra(c, s.group_id, b.year);
       if (validateExtra(extra)) {
         throw new HttpError(422, 'NO_CRITERIA', `Nhóm của NCC chưa có tiêu chí mở rộng năm ${b.year}.`);

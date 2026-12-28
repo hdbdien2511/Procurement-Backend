@@ -33,6 +33,7 @@ const PERMISSIONS = [
   ['role.manage', 'Cấu hình', 'Quản lý vai trò, hạn mức', false],
   ['workflow.configure', 'Cấu hình', 'Cấu hình luồng phê duyệt', false],
   ['delegation.revoke', 'Cấu hình', 'Xem và thu hồi mọi ủy quyền', false],
+  ['record.cancel', 'Cấu hình', 'Hủy hồ sơ lỗi chưa duyệt xong', false],
 ].map(([code, module, label, grantable]) => ({ code, module, label, grantable }));
 
 const GRANTABLE = new Set(PERMISSIONS.filter((p) => p.grantable).map((p) => p.code));
@@ -46,7 +47,7 @@ const SYSTEM_ROLES = {
   [ADMIN]: {
     readAll: true,
     permissions: [
-      'access.assign', 'role.manage', 'workflow.configure', 'delegation.revoke',
+      'access.assign', 'role.manage', 'workflow.configure', 'delegation.revoke', 'record.cancel',
       'catalog.manage', 'currency.manage', 'announcement.manage', 'audit.view',
       'budget_plan.view', 'budget_adjustment.view', 'budget_control.view', 'budget_ledger.view', 'supplier.view',
       'supplier_evaluation.view',

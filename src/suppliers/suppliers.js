@@ -131,7 +131,7 @@ suppliersRouter.post(
   h(async (req, res) => {
     const b = createSchema.parse(req.body);
     const id = await tx(async (c) => {
-      const dup = await c.query('SELECT id FROM suppliers WHERE tax_code = $1', [b.taxCode]);
+      const dup = await c.query("SELECT id FROM suppliers WHERE tax_code = $1 AND status <> 'CANCELLED'", [b.taxCode]);
       if (dup.rows[0]) {
         throw new HttpError(
           409,

@@ -14,6 +14,7 @@ const { adjustmentsRouter } = require('./budget/adjustments');
 const { controlRouter } = require('./budget/control');
 const { ledgerRouter } = require('./budget/ledger');
 const { plansRouter } = require('./budget/plans');
+const { recordsRouter } = require('./records');
 const { criteriaRouter } = require('./suppliers/criteria');
 const { evaluationsRouter } = require('./suppliers/evaluations');
 const { suppliersRouter } = require('./suppliers/suppliers');
@@ -49,6 +50,7 @@ app.use('/api/budget-control', controlRouter);
 app.use('/api/budget-adjustments', adjustmentsRouter);
 app.use('/api/budget-ledger', ledgerRouter);
 app.use('/api/suppliers', suppliersRouter);
+app.use('/api/records', recordsRouter);
 app.use('/api/supplier-criteria', criteriaRouter);
 app.use('/api/supplier-evaluations', evaluationsRouter);
 

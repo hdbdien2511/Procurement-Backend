@@ -70,7 +70,7 @@ async function editorIds(c, planId) {
 }
 
 async function assertNoPlan(c, year, division) {
-  const r = await c.query('SELECT id FROM budget_plans WHERE year = $1 AND division = $2', [year, division]);
+  const r = await c.query('SELECT id FROM budget_plans WHERE year = $1 AND division = $2 AND status <> \'CANCELLED\'', [year, division]);
   if (r.rows[0]) {
     throw new HttpError(409, 'DUPLICATE', `Khối ${division} đã có phiếu năm ${year} (phiếu #${r.rows[0].id}).`);
   }
@@ -377,7 +377,7 @@ plansRouter.post(
         groups.get(group).total += priced ? priced.amount : 0;
       });
       for (const g of groups.values()) {
-        const r = await c.query('SELECT id FROM budget_plans WHERE year = $1 AND division = $2', [g.year, g.division]);
+        const r = await c.query('SELECT id FROM budget_plans WHERE year = $1 AND division = $2 AND status <> \'CANCELLED\'', [g.year, g.division]);
         if (r.rows[0]) {
           errors.push({ row: null, message: `Khối ${g.division} đã có phiếu năm ${g.year} (phiếu #${r.rows[0].id})` });
         }
