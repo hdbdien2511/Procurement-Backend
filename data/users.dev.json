@@ -1,0 +1,123 @@
+{
+  "divisions": [
+    {
+      "code": "ITD",
+      "name": "ITD",
+      "group": "CNTT"
+    },
+    {
+      "code": "DTI",
+      "name": "DTI",
+      "group": "CNTT"
+    },
+    {
+      "code": "DATA",
+      "name": "DATA",
+      "group": "CNTT"
+    },
+    {
+      "code": "ADM",
+      "name": "ADM",
+      "group": "Vận hành"
+    },
+    {
+      "code": "COM",
+      "name": "COM",
+      "group": "Vận hành"
+    },
+    {
+      "code": "HRM",
+      "name": "HRM",
+      "group": "Vận hành"
+    },
+    {
+      "code": "OVH",
+      "name": "OVH",
+      "group": "Vận hành"
+    },
+    {
+      "code": "RMD",
+      "name": "RMD",
+      "group": "Vận hành"
+    },
+    {
+      "code": "TE",
+      "name": "TE",
+      "group": "Vận hành"
+    }
+  ],
+  "users": [
+    {
+      "username": "anh.nt",
+      "roles": [
+        "REQUESTER"
+      ],
+      "divisions": [
+        "ITD"
+      ]
+    },
+    {
+      "username": "truong.px",
+      "roles": [
+        "REQUESTER"
+      ],
+      "divisions": [
+        "ITD"
+      ]
+    },
+    {
+      "username": "diep.lt",
+      "roles": [
+        "REQUESTER"
+      ],
+      "divisions": [
+        "ITD"
+      ]
+    },
+    {
+      "username": "viet.va",
+      "roles": [
+        "BUDGET_OWNER"
+      ],
+      "divisions": [
+        "ITD"
+      ]
+    },
+    {
+      "username": "trung.dc",
+      "roles": [
+        "BUDGET_OWNER"
+      ],
+      "divisions": [
+        "ITD"
+      ]
+    },
+    {
+      "username": "binh.le",
+      "roles": [
+        "BUDGET_OWNER"
+      ],
+      "divisions": [
+        "ITD"
+      ]
+    },
+    {
+      "username": "dien.hdb",
+      "roles": [
+        "FAD_BUDGET"
+      ]
+    },
+    {
+      "username": "thy.pta",
+      "roles": [
+        "FAD_BUDGET"
+      ]
+    },
+    {
+      "username": "thao.htt",
+      "roles": [
+        "FAD_BUDGET"
+      ]
+    }
+  ]
+}
