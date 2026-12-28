@@ -31,7 +31,8 @@ if (config.corsOrigin) app.use(cors({ origin: config.corsOrigin.split(',') }));
 app.use('/api/feedback', express.json({ limit: '12mb' }));
 app.use(express.json({ limit: '1mb' }));
 
-const health = (_req, res) => res.json({ status: 'ok' });
+const { version } = require('./version');
+const health = (_req, res) => res.json({ status: 'ok', version });
 app.get('/health', health);
 app.get('/api/health', health);
 
