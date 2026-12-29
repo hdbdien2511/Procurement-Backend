@@ -30,6 +30,19 @@ async function hasEnough(c, lineId, amount) {
   return { ok: Boolean(r.rows[0].ok), remaining: Number(r.rows[0].remaining) };
 }
 
+// Ghi tạm giữ trên dòng đang hiệu lực. Nơi gọi chịu trách nhiệm kiểm tra quyền và mở giao dịch.
+async function reserve(c, userId, b) {
+  await lockActiveLine(c, b.lineId);
+  const bal = await hasEnough(c, b.lineId, b.amount);
+  if (!bal.ok) throw new HttpError(422, 'BUDGET_INSUFFICIENT', E6_MESSAGE);
+  await c.query(
+    `INSERT INTO budget_ledger (line_id, type, amount, ref_type, ref_id, note, created_by)
+     VALUES ($1,'RESERVE',$2,$3,$4,$5,$6)`,
+    [b.lineId, b.amount, b.refType, b.refId, b.note || null, userId],
+  );
+  await audit(c, userId, 'RESERVE', 'budget_line', b.lineId, { remaining: bal.remaining }, b);
+}
+
 const moveSchema = z.object({
   lineId: z.number().int(),
   amount: z.number().positive().max(1e15),
@@ -48,16 +61,7 @@ ledgerRouter.post(
       await lockActiveLine(c, b.lineId);
       const d = await c.query('SELECT p.division FROM budget_lines l JOIN budget_plans p ON p.id = l.plan_id WHERE l.id = $1', [b.lineId]);
       assertWriteDivision(user, d.rows[0].division);
-      const bal = await hasEnough(c, b.lineId, b.amount);
-      if (!bal.ok) {
-        throw new HttpError(422, 'BUDGET_INSUFFICIENT', E6_MESSAGE);
-      }
-      await c.query(
-        `INSERT INTO budget_ledger (line_id, type, amount, ref_type, ref_id, note, created_by)
-         VALUES ($1,'RESERVE',$2,$3,$4,$5,$6)`,
-        [b.lineId, b.amount, b.refType, b.refId, b.note || null, user.id],
-      );
-      await audit(c, user.id, 'RESERVE', 'budget_line', b.lineId, { remaining: bal.remaining }, b);
+      await reserve(c, user.id, b);
     });
     res.status(201).json({ ok: true });
   }),
@@ -128,4 +132,4 @@ ledgerRouter.get(
   }),
 );
 
-module.exports = { ledgerRouter, lockActiveLine, hasEnough };
+module.exports = { ledgerRouter, lockActiveLine, hasEnough, reserve };

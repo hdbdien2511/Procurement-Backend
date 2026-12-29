@@ -8,8 +8,8 @@ const DOC_CODES = DOC_TYPES.map((d) => d.code);
 const REQUIRED_PARTS = { TO_TRINH: ['FINANCE'], HOP_DONG: ['FINANCE', 'LEGAL'], PHU_LUC: ['FINANCE', 'LEGAL'] };
 const PART_LABELS = { FINANCE: 'Tài chính', LEGAL: 'Pháp chế' };
 const STATUS_LABELS = {
-  MOI_NHAN: 'Mới nhận', DANG_REVIEW: 'Đang rà soát', CHO_BO_SUNG: 'Chờ bổ sung', DAT_YEU_CAU: 'Đạt yêu cầu',
-  TU_CHOI: 'Từ chối', DA_HUY: 'Đã hủy', DA_GOP: 'Đã gộp',
+  MOI_NHAN: 'Mới nhận', DANG_REVIEW: 'Đang rà soát', CHO_BO_SUNG: 'Chờ bổ sung', DAT_YEU_CAU: 'Đạt, chờ ký',
+  TU_CHOI: 'Từ chối', DA_HUY: 'Đã hủy', DA_GOP: 'Đã gộp', DA_KY_DUYET: 'Đã ký duyệt', KHONG_DUYET: 'Không được duyệt',
 };
 const OPEN_STATUSES = ['MOI_NHAN', 'DANG_REVIEW', 'CHO_BO_SUNG'];
 const OPEN_PARTS = ['CHO_NHAN', 'DANG_XEM'];
@@ -25,8 +25,10 @@ function aggregate(statuses) {
   return statuses.every((s) => s === 'DAT') ? 'DAT_YEU_CAU' : 'DANG_REVIEW';
 }
 
-// Hợp đồng, phụ lục soát song song được, nhưng chưa được Đạt khi tờ trình liên quan chưa đạt.
-const blocksPass = (result, source) => result === 'DAT' && Boolean(source) && source.status !== 'DAT_YEU_CAU';
+// Tờ trình nguồn đã hỏng thì hợp đồng không được lấy nó làm căn cứ.
+const DEAD_SOURCE = ['TU_CHOI', 'DA_HUY', 'DA_GOP', 'KHONG_DUYET'];
+// Hợp đồng, phụ lục rà soát song song được, nhưng chưa xác nhận đã ký khi tờ trình liên quan chưa ký duyệt.
+const blocksSigning = (source) => Boolean(source) && source.status !== 'DA_KY_DUYET';
 
 const financeRole = (docType) => (docType === 'TO_TRINH' ? 'FAD_CHECKER_1' : 'FAD_ACCOUNTANT');
 
@@ -38,13 +40,15 @@ function eligible(user, part, docType) {
 }
 
 // Quan hệ của người xem với một hồ sơ. Người đề xuất luôn chỉ là người đề xuất (QT03-BR-08).
-function relation(user, requesterId, docType, parts) {
+function relation(user, requesterId, docType, parts, status) {
   const isRequester = user.id === requesterId;
   const has = (p) => !isRequester && user.permissions.includes(p);
   const coordinator = has('review.coordinate');
   const auditor = has('review.audit');
+  // Người xác nhận bản ký chỉ cần thấy hồ sơ đã qua rà soát.
+  const confirmer = has('review.confirm') && ['DAT_YEU_CAU', 'DA_KY_DUYET', 'KHONG_DUYET'].includes(status);
   const reviewer = !isRequester && parts.some((p) => eligible(user, p.part, docType));
-  return { isRequester, coordinator, auditor, reviewer, canView: isRequester || coordinator || auditor || reviewer };
+  return { isRequester, coordinator, auditor, reviewer, confirmer, canView: isRequester || coordinator || auditor || reviewer || confirmer };
 }
 
 // Bộ tệp của một vòng: bản mới nhất của người đề xuất theo từng tên tệp, mang sang vòng sau.
@@ -58,6 +62,6 @@ function fileSet(files, round) {
 const versionLabel = (f) => `v${f.round}.${f.seq}`;
 
 module.exports = {
-  DOC_CODES, DOC_TYPES, OPEN_PARTS, OPEN_STATUSES, PART_LABELS, REQUIRED_PARTS, RESULT_STATUS, SLA_HOURS,
-  STATUS_LABELS, aggregate, blocksPass, eligible, fileSet, financeRole, relation, versionLabel,
+  DEAD_SOURCE, DOC_CODES, DOC_TYPES, OPEN_PARTS, OPEN_STATUSES, PART_LABELS, REQUIRED_PARTS, RESULT_STATUS, SLA_HOURS,
+  STATUS_LABELS, aggregate, blocksSigning, eligible, fileSet, financeRole, relation, versionLabel,
 };

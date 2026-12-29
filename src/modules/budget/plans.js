@@ -11,6 +11,7 @@ const { announce } = require('../platform/index');
 const { flowContext } = require('./context');
 const { assertLines } = require('./lines');
 const { codeErrors, lineKey, missingCodes, sumMonths } = require('./validate');
+const { registerSigning, signingInfo } = require('./signing');
 
 const plansRouter = Router();
 plansRouter.use(authenticate);
@@ -136,9 +137,13 @@ plansRouter.get(
     );
     const items = [];
     for (const p of r.rows) {
-      const canDecide = p.status === 'PENDING' && !blockReason(p.flow, p.step_index, user, {
+      // Chờ bạn xử lý: đến lượt rà soát, hoặc đã có bản ký chờ bạn xác nhận.
+      const confirming = p.status === 'CHO_KY' && can(user, 'budget_plan.apply')
+        && (await signingInfo(p, user, await editorIds(pool, p.id))).signedFiles.length > 0
+        && ![p.created_by, ...(await editorIds(pool, p.id))].includes(user.id);
+      const canDecide = confirming || (p.status === 'PENDING' && !blockReason(p.flow, p.step_index, user, {
         creatorIds: [p.created_by, ...(await editorIds(pool, p.id))], division: p.division, type: 'budget_plan',
-      });
+      }));
       items.push({ ...planDto(p), total: p.total, canDecide });
     }
     res.json(items);
@@ -310,6 +315,10 @@ plansRouter.get(
     res.json({
       ...planDto(plan), versions, lines, approvals, editorIds: editors,
       canDecide: !code, blockedMessage: plan.status === 'PENDING' && code ? MESSAGES[code] : null,
+      ...(await signingInfo({
+        ...plan,
+        signed_date_text: plan.signed_date && plan.signed_date.toLocaleDateString('en-CA'),
+      }, user, editors)),
     });
   }),
 );
@@ -414,7 +423,8 @@ plansRouter.post(
         creatorIds: [plan.created_by, user.id, ...(await editorIds(c, id))],
       }));
       await c.query(
-        "UPDATE budget_plans SET status = 'PENDING', flow = $2, step_index = 0, submitted_at = now() WHERE id = $1",
+        `UPDATE budget_plans SET status = 'PENDING', flow = $2, step_index = 0, submitted_at = now(), signed_round = signed_round + 1,
+           signed_by = NULL, signed_date = NULL, document_no = NULL, confirmed_by = NULL WHERE id = $1`,
         [id, JSON.stringify(flow)],
       );
       await audit(c, user.id, 'PLAN_SUBMIT', 'budget_plan', id, { status: plan.status }, { status: 'PENDING', flow });
@@ -449,15 +459,17 @@ plansRouter.post(
       const step = plan.flow[plan.step_index].role;
       const moved = advance(plan.flow, plan.step_index, user.id, onBehalfOf);
       let next = 'RETURNED';
-      if (body.decision === 'APPROVE') next = moved.done ? 'APPROVED' : 'PENDING';
+      if (body.decision === 'APPROVE') next = moved.done ? 'CHO_KY' : 'PENDING';
 
       await record(c, {
         type: 'budget_plan', id, step, actorId: user.id, decision: body.decision,
         comment: body.comment || null, onBehalfOf, kind: plan.flow[plan.step_index].kind || null,
       });
 
-      if (next === 'APPROVED') {
-        await c.query("UPDATE budget_plans SET status = 'APPROVED', approved_at = now() WHERE id = $1", [id]);
+      if (next === 'CHO_KY') {
+        await c.query("UPDATE budget_plans SET status = 'CHO_KY', flow = $2, step_index = $3 WHERE id = $1", [
+          id, JSON.stringify(moved.flow), moved.stepIndex,
+        ]);
       } else if (next === 'PENDING') {
         await c.query('UPDATE budget_plans SET flow = $2, step_index = $3 WHERE id = $1', [
           id, JSON.stringify(moved.flow), moved.stepIndex,
@@ -561,5 +573,7 @@ plansRouter.post(
     res.json(result);
   }),
 );
+
+registerSigning(plansRouter, { loadPlan, editorIds, snapshot });
 
 module.exports = { plansRouter };

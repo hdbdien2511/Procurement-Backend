@@ -13,11 +13,13 @@ Một ứng dụng, một PostgreSQL, chia module theo nghiệp vụ. `test/modu
 | `catalog` | M0 | `divisions`, `cost_codes`, `cost_centers`, `projects`, `division_cost_codes`, `division_groups`, `currencies` | `activeCodes`, `knownCodes`, `createCodes`, `fillBudgetLevel`, `activeRates`, `priceLine` |
 | `workflow` | M0 | `workflows`, `approvals` | `startFlow`, `advance`, `assertCanDecide`, `record`, `history` |
 | `platform` | M0 | `announcements`, `feedback`, `feedback_events`, `feedback_images` | `announce` |
-| `budget` | M1 | `budget_plans`, `budget_lines`, `budget_ledger`, `budget_adjustments`, `budget_applications`, `budget_plan_versions` | `cancelRecord` |
+| `budget` | M1 | `budget_plans`, `budget_lines`, `budget_ledger`, `budget_adjustments`, `budget_applications`, `budget_plan_versions`, `budget_signed_files` | `cancelRecord`, `reserve` |
 | `suppliers` | M2 (gồm đánh giá NCC) | `supplier_groups`, `suppliers`, `supplier_divisions`, `supplier_evaluations`, `evaluation_raters`, `evaluation_criteria` | `assertSupplierApproved`, `cancelRecord` |
 | `review` | QT-03 tiếp nhận và rà soát hồ sơ | `review_counters`, `review_cases`, `review_parts`, `review_files`, `review_templates`, `review_decisions`, `review_messages`, `review_mail_outbox`, `review_mail_inbound`, `review_mail_settings` | `runJobs`, `pollMailIfDue` |
 
-`src/shared/` chứa cấu hình, kết nối DB, lỗi HTTP, kho tệp (`storage.js`), quét mã độc (`scan.js`); không có bảng và không gọi module nào.
+`review` gọi `budget.reserve` để giữ chỗ ngân sách khi tờ trình được ký duyệt; `budget` không gọi `review`.
+
+`src/shared/` chứa cấu hình, kết nối DB, lỗi HTTP, kho tệp (`storage.js`), quét mã độc (`scan.js`), kiểm tra tệp tải lên (`file-policy.js`, `upload.js`); không có bảng và không gọi module nào.
 `src/app.js` và `src/records.js` là lớp lắp ráp.
 
 ## 2. Quy tắc
@@ -72,6 +74,7 @@ erDiagram
 
   budget_plans ||--o{ budget_lines : contains
   budget_plans ||--o{ budget_plan_versions : snapshots
+  budget_plans ||--o{ budget_signed_files : "signed copy"
   budget_lines ||--o{ budget_ledger : posts
   budget_lines ||--o{ budget_adjustments : "source, target"
 

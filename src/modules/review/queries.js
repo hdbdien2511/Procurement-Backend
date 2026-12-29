@@ -2,7 +2,7 @@
 const { pool } = require('../../shared/db');
 const { HttpError } = require('../../shared/http');
 const repo = require('./repo');
-const { OPEN_PARTS, OPEN_STATUSES, REQUIRED_PARTS, eligible, relation, versionLabel, SLA_HOURS } = require('./rules');
+const { OPEN_PARTS, OPEN_STATUSES, REQUIRED_PARTS, eligible, relation, versionLabel, SLA_HOURS, blocksSigning } = require('./rules');
 const { businessHoursBetween } = require('./sla');
 
 const PART_COUNT = new Set(Object.values(REQUIRED_PARTS).flat()).size;
@@ -26,6 +26,7 @@ function summary(user, kase, parts, rel, now) {
   const flags = parts.map((p) => partFlags(user, kase, p, rel));
   const needsMyAction = (rel.isRequester && kase.status === 'CHO_BO_SUNG')
     || (rel.coordinator && kase.status === 'MOI_NHAN' && !kase.docType)
+    || (kase.status === 'DAT_YEU_CAU' && ((rel.isRequester && !kase.signedFiles) || (rel.confirmer && kase.signedFiles > 0)))
     || flags.some((f) => f.canClaim || f.canDecide);
   return {
     id: kase.id, code: kase.code, docType: kase.docType, title: kase.title, status: kase.status, round: kase.round,
@@ -34,6 +35,7 @@ function summary(user, kase, parts, rel, now) {
     dueAt: open.length ? new Date(Math.min(...open.map((p) => p.dueAt.getTime()))) : null,
     overdue: open.some((p) => p.dueAt < now),
     needsMyAction,
+    signedFiles: kase.signedFiles,
     parts: parts.map((p) => ({ part: p.part, status: shownStatus(kase, p, rel), assigneeName: p.assigneeName })),
   };
 }
@@ -41,6 +43,7 @@ function summary(user, kase, parts, rel, now) {
 // Hàng chờ: điều phối thấy mọi hồ sơ đang mở; người rà soát thấy phiếu mình nhận được.
 function inQueue(user, kase, parts, rel) {
   if (rel.isRequester) return false;
+  if (kase.status === 'DAT_YEU_CAU') return rel.confirmer;
   if (rel.coordinator) return true;
   return parts.some((p) => eligible(user, p.part, kase.docType)
     && (p.assigneeId === user.id || (!p.assigneeId && p.status === 'CHO_NHAN')));
@@ -54,7 +57,8 @@ async function listCases(user, { scope, status, docType }) {
   const params = [];
   const add = (sql, value) => { params.push(value); where.push(sql.replace('?', `$${params.length}`)); };
   if (scope === 'mine') add('k.requester_id = ?', user.id);
-  if (scope === 'queue') add('k.status = ANY(?)', OPEN_STATUSES);
+  const waiting = user.permissions.includes('review.confirm') ? ['DAT_YEU_CAU'] : [];
+  if (scope === 'queue') add('k.status = ANY(?)', [...OPEN_STATUSES, ...waiting]);
   if (status) add('k.status = ?', status);
   if (docType) add('k.doc_type = ?', docType);
   const cases = (await pool.query(
@@ -66,7 +70,7 @@ async function listCases(user, { scope, status, docType }) {
   const now = new Date();
   return cases.flatMap((k) => {
     const own = byCase.get(k.id) || [];
-    const rel = relation(user, k.requesterId, k.docType, own);
+    const rel = relation(user, k.requesterId, k.docType, own, k.status);
     if (scope === 'queue' && !inQueue(user, k, own, rel)) return [];
     return [summary(user, k, own, rel, now)];
   });
@@ -77,7 +81,7 @@ const canSee = (rel, f) => !rel.isRequester || f.kind === 'REQUESTER' || f.visib
 async function access(user, caseId) {
   const kase = await repo.getCase(pool, caseId);
   const parts = await repo.partsOf(pool, [caseId]);
-  const rel = relation(user, kase.requesterId, kase.docType, parts);
+  const rel = relation(user, kase.requesterId, kase.docType, parts, kase.status);
   if (!rel.canView) throw repo.forbidden();
   return { kase, parts, rel };
 }
@@ -105,6 +109,11 @@ async function caseDetail(user, caseId) {
     slaHours: SLA_HOURS[kase.docType] || null, urgentReason: kase.urgentReason, neededBy: kase.neededBy, prCode: kase.prCode, budgetCode: kase.budgetCode,
     amount: kase.amount, currency: kase.currency, supplierName: kase.supplierName, mergedInto: kase.mergedInto,
     source: source && { id: source.id, code: source.code, title: source.title, status: source.status },
+    sourceBlocksSigning: kase.docType !== 'TO_TRINH' && blocksSigning(source),
+    signing: kase.confirmedAt && {
+      signer: kase.signedBy, signedDate: kase.signedDate, documentNo: kase.documentNo, amount: kase.signedAmount,
+      confirmedByName: kase.confirmedByName, confirmedAt: kase.confirmedAt,
+    },
     can: {
       supplement: rel.isRequester && submit && open,
       withdraw: rel.isRequester && submit && open,
@@ -113,13 +122,15 @@ async function caseDetail(user, caseId) {
       addPart: rel.coordinator && open && Boolean(kase.docType) && parts.length < PART_COUNT,
       merge: rel.coordinator && activeCase(kase) && !hasDecision,
       uploadReview: rel.reviewer && open,
+      uploadSigned: rel.isRequester && submit && kase.status === 'DAT_YEU_CAU',
+      confirmSigning: rel.confirmer && kase.status === 'DAT_YEU_CAU',
     },
     parts: parts.map((p) => ({
       id: p.id, part: p.part, status: shownStatus(kase, p, rel), assigneeId: p.assigneeId, assigneeName: p.assigneeName,
       dueAt: p.dueAt, overdue: overdue(kase, p, now), ...partFlags(user, kase, p, rel),
     })),
     files: files.filter((f) => canSee(rel, f)).map((f) => ({
-      id: f.id, name: f.name, versionLabel: versionLabel(f), round: f.round, seq: f.seq, sha256: f.sha256, size: f.size,
+      id: f.id, name: f.name, kind: f.kind, versionLabel: versionLabel(f), round: f.round, seq: f.seq, sha256: f.sha256, size: f.size,
       uploadedByName: f.uploadedByName, channel: f.channel, createdAt: f.createdAt, visibility: f.visibility,
       stale: f.stale, scanStatus: f.scanStatus,
     })),

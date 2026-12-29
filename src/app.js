@@ -23,6 +23,7 @@ if (config.corsOrigin) app.use(cors({ origin: config.corsOrigin.split(',') }));
 app.use('/api/feedback', express.json({ limit: '12mb' }));
 // Hồ sơ rà soát gửi tệp base64: phải đăng nhập trước khi đọc body lớn.
 app.use('/api/review', authenticate, express.json({ limit: '70mb' }));
+app.use(/^\/api\/budget-plans\/\d+\/signed-files$/, authenticate, express.json({ limit: '70mb' }));
 app.use(express.json({ limit: '1mb' }));
 
 const { version } = require('./shared/version');

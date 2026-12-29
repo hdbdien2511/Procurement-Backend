@@ -1,5 +1,5 @@
 // Tổng hợp toàn công ty theo Phòng ban và mã chi phí. Không phụ thuộc DB.
-const STATUSES = ['DRAFT', 'PENDING', 'RETURNED', 'APPROVED', 'ACTIVE'];
+const STATUSES = ['DRAFT', 'PENDING', 'RETURNED', 'CHO_KY', 'APPROVED', 'ACTIVE'];
 
 // divisions: [{code, groupName}], plans: [{id, division, status, total}], lines: [{division, costCode, amount}]
 function consolidate(divisions, plans, lines) {

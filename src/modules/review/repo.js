@@ -12,6 +12,10 @@ const CASE = `SELECT k.id, k.code, k.doc_type AS "docType", k.title, k.status, k
     k.amount::float8 AS amount, k.currency, k.supplier_name AS "supplierName", k.requester_id AS "requesterId",
     k.division, k.channel, k.merged_into AS "mergedInto", k.source_case_id AS "sourceCaseId", k.waiting_since AS "waitingSince", k.reminded_at AS "remindedAt",
     k.cancel_warned_at AS "cancelWarnedAt", k.created_at AS "createdAt", k.updated_at AS "updatedAt",
+    k.signed_by AS "signedBy", to_char(k.signed_date, 'YYYY-MM-DD') AS "signedDate", k.document_no AS "documentNo",
+    k.signed_amount::float8 AS "signedAmount", k.confirmed_at AS "confirmedAt",
+    (SELECT v.full_name FROM public_users v WHERE v.id = k.confirmed_by) AS "confirmedByName",
+    (SELECT count(*)::int FROM review_files s WHERE s.case_id = k.id AND s.kind = 'SIGNED' AND s.round = k.round) AS "signedFiles",
     u.full_name AS "requesterName"
   FROM review_cases k JOIN public_users u ON u.id = k.requester_id`;
 

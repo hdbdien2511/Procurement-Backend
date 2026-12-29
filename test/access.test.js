@@ -132,8 +132,8 @@ const step = (id, kind, minAmount = null, role = 'FAD_BUDGET') => ({ id, name: i
 
 test('luồng phải có bước Phê duyệt áp dụng cho mọi số tiền', () => {
   assert.equal(validateSteps('budget_plan', [step('a', 'CONTROL'), step('b', 'APPROVE')]), null);
-  assert.ok(validateSteps('budget_plan', [step('a', 'CONTROL'), step('b', 'APPROVE', 100)]));
-  assert.ok(validateSteps('budget_plan', [step('a', 'CONTROL')]));
+  assert.ok(validateSteps('budget_adjustment', [step('a', 'CONTROL'), step('b', 'APPROVE', 100)]));
+  assert.ok(validateSteps('budget_adjustment', [step('a', 'CONTROL')]));
   assert.ok(validateSteps('budget_plan', [step('a', undefined)]));
 });
 
@@ -151,10 +151,10 @@ test('luồng mặc định hợp lệ, số tiền khác nhau đi các bước 
   assert.equal(buildFlow(steps, 101)[0].kind, 'APPROVE');
 });
 
-test('phiếu dự toán: GĐNV, FAD, rồi GĐĐH nếu Khối có', () => {
+test('phiếu dự toán: GĐNV và FAD rà soát, phê duyệt bằng bản ký', () => {
   const flow = buildFlow(defaultSteps('budget_plan'), 1);
   assert.deepEqual(flow.map((s) => [s.role, s.kind, !!s.optional]), [
-    ['BUDGET_OWNER', 'APPROVE', false], ['FAD_BUDGET', 'CONTROL', false], ['GROUP_DIRECTOR', 'APPROVE', true],
+    ['BUDGET_OWNER', 'CONTROL', false], ['FAD_BUDGET', 'CONTROL', false],
   ]);
 });
 

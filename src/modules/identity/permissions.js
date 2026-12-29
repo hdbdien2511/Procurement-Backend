@@ -31,6 +31,7 @@ const PERMISSIONS = [
   ['review.legal', 'Rà soát hồ sơ', 'Rà soát phần pháp lý', true],
   ['review.coordinate', 'Rà soát hồ sơ', 'Điều phối: phân công, gộp, mở lại, mẫu thư', true],
   ['review.audit', 'Rà soát hồ sơ', 'Xem mọi hồ sơ rà soát (chỉ đọc)', true],
+  ['review.confirm', 'Rà soát hồ sơ', 'Xác nhận bản đã ký, giữ chỗ ngân sách', true],
   ['catalog.manage', 'Danh mục', 'Quản lý danh mục', true],
   ['currency.manage', 'Danh mục', 'Quản lý loại tiền, tỷ giá', true],
   ['org.manage', 'Cấu hình', 'Thiết lập Khối, Phòng ban', false],

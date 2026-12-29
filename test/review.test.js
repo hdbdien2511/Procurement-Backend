@@ -12,12 +12,19 @@ const { createMailer } = require('../src/modules/review/mail-adapter');
 const { signV4 } = require('../src/shared/storage');
 const { validateGrant } = require('../src/modules/identity/permissions');
 
-test('hợp đồng chỉ Đạt khi tờ trình liên quan đã đạt', () => {
-  const { blocksPass } = require('../src/modules/review/rules');
-  assert.equal(blocksPass('DAT', null), false);
-  assert.equal(blocksPass('DAT', { status: 'DANG_REVIEW' }), true);
-  assert.equal(blocksPass('DAT', { status: 'DAT_YEU_CAU' }), false);
-  assert.equal(blocksPass('BO_SUNG', { status: 'DANG_REVIEW' }), false);
+test('hợp đồng chỉ xác nhận ký khi tờ trình liên quan đã ký duyệt', () => {
+  const { blocksSigning } = require('../src/modules/review/rules');
+  assert.equal(blocksSigning(null), false);
+  assert.equal(blocksSigning({ status: 'DAT_YEU_CAU' }), true);
+  assert.equal(blocksSigning({ status: 'DA_KY_DUYET' }), false);
+});
+
+test('người xác nhận bản ký chỉ thấy hồ sơ đã qua rà soát, không xác nhận hồ sơ của mình', () => {
+  const { relation } = require('../src/modules/review/rules');
+  const fad = { id: 2, roles: ['FAD_BUDGET'], permissions: ['review.confirm'] };
+  assert.equal(relation(fad, 1, 'TO_TRINH', [], 'DANG_REVIEW').canView, false);
+  assert.equal(relation(fad, 1, 'TO_TRINH', [], 'DAT_YEU_CAU').confirmer, true);
+  assert.equal(relation(fad, 2, 'TO_TRINH', [], 'DAT_YEU_CAU').confirmer, false);
 });
 
 test('tổng hợp kết luận (mục 4.1, AC-07, AC-08)', () => {
@@ -42,7 +49,7 @@ test('phiếu tài chính theo loại hồ sơ, không tự rà soát (BR-08, AC
   assert.ok(!eligible(accountant, 'LEGAL', 'HOP_DONG'));
   assert.ok(!eligible({ ...checker, isSystem: true }, 'FINANCE', 'TO_TRINH'));
   const own = relation(person(1, ['FAD_CHECKER_1'], ['review.finance', 'review.coordinate', 'review.audit']), 1, 'TO_TRINH', [{ part: 'FINANCE' }]);
-  assert.deepEqual(own, { isRequester: true, coordinator: false, auditor: false, reviewer: false, canView: true });
+  assert.deepEqual(own, { isRequester: true, coordinator: false, auditor: false, reviewer: false, confirmer: false, canView: true });
   assert.ok(!relation(person(3, ['REQUESTER'], ['review.submit']), 1, 'TO_TRINH', [{ part: 'FINANCE' }]).canView);
 });
 

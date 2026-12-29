@@ -9,6 +9,7 @@ const { ANY, REVIEWERS, idOf, wrap } = require('./http');
 const { load } = require('./mail-store');
 const queries = require('./queries');
 const repo = require('./repo');
+const signing = require('./signing');
 const { DOC_CODES, DOC_TYPES } = require('./rules');
 const uploads = require('./uploads');
 
@@ -79,6 +80,32 @@ function registerCaseRoutes(router) {
     const prepared = await uploads.prepare(b.files);
     await tx((c) => cases.addReviewFiles(c, req.user, id, prepared, b.basedOnRound));
     res.status(201).json({ ok: true });
+  }));
+
+  router.post('/cases/:id/signed-files', requirePermission('review.submit'), wrap(async (req, res) => {
+    const id = idOf(req.params.id);
+    const b = z.object({ files }).parse(req.body);
+    const prepared = await uploads.prepare(b.files);
+    await tx((c) => signing.addSignedFiles(c, req.user, id, prepared));
+    res.status(201).json({ ok: true });
+  }));
+
+  router.post('/cases/:id/signing', requirePermission('review.confirm'), wrap(async (req, res) => {
+    const id = idOf(req.params.id);
+    const b = z.object({
+      decision: z.enum(['APPROVE', 'RETURN', 'REJECT']),
+      signer: optional(200),
+      signedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày dạng YYYY-MM-DD.').nullish(),
+      documentNo: optional(100),
+      amount: z.number().min(0).max(1e15).nullish(),
+      reason: optional(2000),
+      lineId: z.number().int().positive().nullish(),
+      reserveAmount: z.number().positive().max(1e15).nullish(),
+      noReserveReason: optional(500),
+      noSourceReason: optional(500),
+    }).parse(req.body);
+    const status = await tx((c) => signing.confirmSigning(c, req.user, id, b));
+    res.json({ status });
   }));
 
   router.post('/cases/:id/comments', requirePermission('review.submit', ...REVIEWERS, 'review.coordinate'), wrap(async (req, res) => {

@@ -3,7 +3,7 @@ const { HttpError } = require('../../shared/http');
 const { userProfile } = require('../identity/index');
 const notify = require('./notify');
 const repo = require('./repo');
-const { OPEN_STATUSES, PART_LABELS, REQUIRED_PARTS, fileSet, relation } = require('./rules');
+const { DEAD_SOURCE, OPEN_STATUSES, PART_LABELS, REQUIRED_PARTS, fileSet, relation } = require('./rules');
 const { localYear } = require('./sla');
 const uploads = require('./uploads');
 
@@ -26,7 +26,7 @@ async function nextCode(c, now) {
 async function assertSource(c, actor, b) {
   const source = await repo.getCase(c, b.sourceCaseId);
   if (b.docType === 'TO_TRINH' || source.docType !== 'TO_TRINH' || source.requesterId !== actor.id
-    || ['TU_CHOI', 'DA_HUY', 'DA_GOP'].includes(source.status)) {
+    || DEAD_SOURCE.includes(source.status)) {
     throw new HttpError(400, 'BAD_SOURCE', 'Tờ trình liên quan không hợp lệ.');
   }
 }

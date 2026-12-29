@@ -26,12 +26,14 @@ test('điều kiện NEW, nhóm thẩm định và ngưỡng cộng dồn', () =
 });
 
 test('phải còn một bước Phê duyệt không điều kiện', () => {
-  const check = (list, type = 'budget_plan') => validateSteps(type, list, ['FAD_BUDGET'], ['IT']);
+  const check = (list, type = 'budget_adjustment') => validateSteps(type, list, ['FAD_BUDGET'], ['IT']);
   assert.equal(check([step('a', { consultGroup: 'IT', kind: 'CONTROL' }), step('b')]), null);
   for (const extra of [{ onlyNew: true }, { consultGroup: 'IT' }, { optional: true }]) assert.ok(check([step('a', extra)]));
   assert.ok(check([step('a'), step('b', { consultGroup: 'XX' })]));
   assert.ok(check([step('a', { slaDays: 0 })]));
   assert.ok(validateSteps('supplier', [step('a'), step('b', { onlyNew: true })], ['FAD_BUDGET']));
+  // Phiếu dự toán phê duyệt bằng bản ký, luồng chỉ có bước rà soát vẫn hợp lệ.
+  assert.equal(validateSteps('budget_plan', [step('a', { kind: 'CONTROL' })], ['FAD_BUDGET']), null);
 });
 
 test('hạn xử lý tính theo ngày làm việc giờ Việt Nam', () => {

@@ -29,10 +29,9 @@ function defaultSteps(type, adHocThreshold) {
   const step = (id, name, role, kind, minAmount = null) => ({ id, name, role, kind, minAmount });
   return {
     budget_plan: [
-      step('s1', 'GĐNV review, phê duyệt', 'BUDGET_OWNER', 'APPROVE'),
+      // Chỉ rà soát trên hệ thống; phê duyệt bằng bản ký đính kèm.
+      step('s1', 'GĐNV review', 'BUDGET_OWNER', 'CONTROL'),
       step('s2', 'FAD review', 'FAD_BUDGET', 'CONTROL'),
-      // Khối không có GĐĐH thì bước này được bỏ qua.
-      { ...step('s3', 'GĐĐH Khối phê duyệt', 'GROUP_DIRECTOR', 'APPROVE'), optional: true },
     ],
     budget_adjustment: [step('s1', 'FAD ngân sách duyệt', 'FAD_BUDGET', 'APPROVE')],
     supplier: [
@@ -65,7 +64,8 @@ function validateSteps(type, steps, allowedRoles, consultGroups = []) {
     if (s.consultGroup && !consultGroups.includes(s.consultGroup)) return `${at}: nhóm thẩm định không hợp lệ.`;
     if (type === 'supplier_evaluation' && s.minAmount !== null) return `${at}: đánh giá NCC không có giá trị tiền, không đặt ngưỡng.`;
   }
-  if (!steps.some((s) => s.kind === 'APPROVE' && s.minAmount === null && !s.onlyNew && !s.consultGroup && !s.optional)) {
+  // Phiếu dự toán được phê duyệt bằng bản ký nên luồng chỉ cần các bước rà soát.
+  if (type !== 'budget_plan' && !steps.some((s) => s.kind === 'APPROVE' && s.minAmount === null && !s.onlyNew && !s.consultGroup && !s.optional)) {
     return 'Cần ít nhất một bước Phê duyệt không đặt điều kiện để mọi hồ sơ đều có người phê duyệt.';
   }
   return null;
