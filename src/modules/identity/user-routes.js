@@ -4,7 +4,7 @@ const bcrypt = require('bcryptjs');
 const { z } = require('zod');
 const { audit, hasActivity } = require('../audit/index');
 const { authenticate, requirePermission } = require('./middleware');
-const { ADMIN, APPROVE_TYPES, SUPER_ADMIN, isSystemRole } = require('./permissions');
+const { ADMIN, APPROVE_TYPES, PERMISSIONS, SUPER_ADMIN, isSystemRole } = require('./permissions');
 const { roleCodesWith } = require('./directory');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
@@ -101,10 +101,17 @@ adminRouter.get(
   h(async (_req, res) => {
     const [users, roles, divisions] = await Promise.all([
       pool.query(`${SELECT_USERS} ORDER BY u.username`),
-      pool.query('SELECT code, name, is_system AS "isSystem", active FROM roles ORDER BY code'),
+      pool.query(
+        `SELECT code, name, is_system AS "isSystem", active, read_all AS "readAll", write_all AS "writeAll",
+                COALESCE((SELECT array_agg(permission_code) FROM role_permissions WHERE role_code = roles.code), '{}') AS permissions
+         FROM roles ORDER BY code`,
+      ),
       pool.query('SELECT code, name, group_name AS "groupName" FROM public_divisions WHERE active ORDER BY code'),
     ]);
-    res.json({ users: users.rows, roles: roles.rows, divisions: divisions.rows, duties: await roleDuties(pool) });
+    res.json({
+      users: users.rows, roles: roles.rows, divisions: divisions.rows, duties: await roleDuties(pool),
+      permissions: PERMISSIONS.map(({ code, module, label }) => ({ code, module, label })),
+    });
   }),
 );
 
