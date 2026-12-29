@@ -3,6 +3,7 @@ const { Router } = require('express');
 const { authenticate } = require('../identity/index');
 const { registerAdminRoutes } = require('./admin-routes');
 const { registerCaseRoutes } = require('./case-routes');
+const { registerMailRoutes } = require('./mail-routes');
 const { registerPartRoutes } = require('./part-routes');
 
 const reviewRouter = Router();
@@ -10,5 +11,6 @@ reviewRouter.use(authenticate);
 registerCaseRoutes(reviewRouter);
 registerPartRoutes(reviewRouter);
 registerAdminRoutes(reviewRouter);
+registerMailRoutes(reviewRouter);
 
 module.exports = { reviewRouter };

@@ -15,7 +15,7 @@ Một ứng dụng, một PostgreSQL, chia module theo nghiệp vụ. `test/modu
 | `platform` | M0 | `announcements`, `feedback`, `feedback_images` | `announce` |
 | `budget` | M1 | `budget_plans`, `budget_lines`, `budget_ledger`, `budget_adjustments`, `budget_applications`, `budget_plan_versions` | `cancelRecord` |
 | `suppliers` | M2 (gồm đánh giá NCC) | `supplier_groups`, `suppliers`, `supplier_divisions`, `supplier_evaluations`, `evaluation_raters`, `evaluation_criteria` | `assertSupplierApproved`, `cancelRecord` |
-| `review` | QT-03 tiếp nhận và rà soát hồ sơ | `review_counters`, `review_cases`, `review_parts`, `review_files`, `review_templates`, `review_decisions`, `review_messages`, `review_mail_outbox`, `review_mail_inbound` | `runJobs`, `assertMailMode` |
+| `review` | QT-03 tiếp nhận và rà soát hồ sơ | `review_counters`, `review_cases`, `review_parts`, `review_files`, `review_templates`, `review_decisions`, `review_messages`, `review_mail_outbox`, `review_mail_inbound`, `review_mail_settings` | `runJobs`, `pollMailIfDue` |
 
 `src/shared/` chứa cấu hình, kết nối DB, lỗi HTTP, kho tệp (`storage.js`), quét mã độc (`scan.js`); không có bảng và không gọi module nào.
 `src/app.js` và `src/records.js` là lớp lắp ráp.
@@ -99,6 +99,7 @@ erDiagram
   review_templates |o--o{ review_decisions : uses
   review_cases |o--o{ review_mail_outbox : sends
   review_cases |o--o{ review_mail_inbound : receives
+  users |o..o{ review_mail_settings : configures
   users ||..o{ review_cases : requests
   users |o..o{ review_parts : assigned
   divisions |o..o{ review_cases : from

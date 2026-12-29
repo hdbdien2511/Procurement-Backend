@@ -1,12 +1,12 @@
-// Xử lý một thư đến. Dùng chung cho /mail/simulate và bộ đọc EWS sau này.
+// Xử lý một thư đến. Dùng chung cho /mail/simulate và bộ đọc hộp thư (EWS, IMAP).
 const { randomUUID } = require('crypto');
-const { config } = require('../../shared/config');
 const { tx } = require('../../shared/db');
 const { HttpError } = require('../../shared/http');
 const { findUserByEmail, userAccess } = require('../identity/index');
 const cases = require('./cases');
 const { cleanName } = require('./file-policy');
 const { attachments, codeInSubject, decideInbound, isAutomatic } = require('./inbound-rules');
+const { load } = require('./mail-store');
 const notify = require('./notify');
 const repo = require('./repo');
 const { OPEN_STATUSES } = require('./rules');
@@ -66,7 +66,7 @@ async function handle(c, mail) {
   const parts = kase ? await repo.partsOf(c, [kase.id]) : [];
   const isRequester = Boolean(kase && user && kase.requesterId === user.id);
   const facts = {
-    auto: isAutomatic(mail, config.mailAddress),
+    auto: isAutomatic(mail, (await load(c)).mailAddress),
     authenticated: mail.authenticated === true,
     activeUser: Boolean(user?.active),
     thread,
@@ -85,6 +85,8 @@ async function handle(c, mail) {
       prepared = await uploads.inspect(files);
     } catch (e) {
       if (!(e instanceof HttpError)) throw e;
+      // Máy quét hỏng không phải lỗi của thư: giữ lại, lượt sau xử lý tiếp.
+      if (e.code === 'SCAN_ERROR') throw Object.assign(e, { network: true });
       outcome = decideInbound({ ...facts, filesError: e.code });
       note = e.message;
     }
@@ -133,4 +135,13 @@ async function handle(c, mail) {
 
 const processInbound = (mail) => tx((c) => handle(c, mail));
 
-module.exports = { processInbound };
+// Thư bị bỏ qua (quá lớn, lỗi nhiều lần) chỉ ghi nhật ký thư đến.
+const logSkipped = (mail, note) => tx(async (c) => {
+  await c.query(
+    `INSERT INTO review_mail_inbound (message_id, from_email, subject, outcome, note) VALUES (NULL,$1,$2,'SKIPPED',$3)`,
+    [mail.from || '', mail.subject || '', note],
+  );
+  await repo.log(c, null, 'MAIL_IN', null, { outcome: 'SKIPPED', from: mail.from || '' });
+});
+
+module.exports = { logSkipped, processInbound };

@@ -55,8 +55,7 @@ function assertKey(key) {
   if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(key)) throw new Error('Bad object key');
 }
 
-async function putObject(key, data, mime) {
-  assertKey(key);
+async function write(key, data, mime) {
   if (!process.env.S3_ENDPOINT) {
     await fs.mkdir(path.dirname(localPath(key)), { recursive: true });
     await fs.writeFile(localPath(key), data, { flag: 'wx' });
@@ -65,6 +64,12 @@ async function putObject(key, data, mime) {
   await ensureBucket();
   const r = await request('PUT', `${bucket()}/${key}`, data, { 'content-type': mime });
   if (!r.ok) throw new Error(`S3 put: ${r.status} ${await r.text()}`);
+}
+
+// Lỗi kho tệp là lỗi hạ tầng (network): nơi nhận thư phải thử lại, không được bỏ qua thư.
+async function putObject(key, data, mime) {
+  assertKey(key);
+  await write(key, data, mime).catch((e) => { throw Object.assign(e, { network: true }); });
 }
 
 async function getObject(key) {

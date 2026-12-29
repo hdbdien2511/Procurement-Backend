@@ -1,12 +1,12 @@
 const { z } = require('zod');
 const { requirePermission } = require('../identity/index');
-const { config } = require('../../shared/config');
 const { pool, tx } = require('../../shared/db');
 const { HttpError } = require('../../shared/http');
 const { getObject } = require('../../shared/storage');
 const cases = require('./cases');
 const { EXTENSIONS, MAX_FILE_BYTES, MAX_TOTAL_BYTES } = require('./file-policy');
 const { ANY, REVIEWERS, idOf, wrap } = require('./http');
+const { load } = require('./mail-store');
 const queries = require('./queries');
 const repo = require('./repo');
 const { DOC_CODES, DOC_TYPES } = require('./rules');
@@ -35,7 +35,7 @@ function registerCaseRoutes(router) {
     res.json({
       docTypes: DOC_TYPES,
       limits: { maxFileBytes: MAX_FILE_BYTES, maxTotalBytes: MAX_TOTAL_BYTES, extensions: EXTENSIONS },
-      mailMode: config.mailMode,
+      mailMode: (await load()).mode,
     });
   }));
 

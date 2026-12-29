@@ -1,8 +1,9 @@
 // Việc nền: gửi lại thư, nhắc bổ sung, tự hủy, cảnh báo SLA.
-const { config } = require('../../shared/config');
 const { pool, tx } = require('../../shared/db');
 const cases = require('./cases');
 const { createMailer } = require('./mail-adapter');
+const { shortError } = require('./mail-config');
+const { loadForUse } = require('./mail-store');
 const notify = require('./notify');
 const { flushOutbox } = require('./outbox');
 const repo = require('./repo');
@@ -54,6 +55,16 @@ async function each(ids, fn) {
   for (const id of ids) await fn(id).catch((e) => console.error('Review job failed for case', id, e));
 }
 
+// Cấu hình thư sai không làm hỏng việc nền; thư vẫn nằm trong hàng đợi.
+async function sendQueued() {
+  try {
+    const { settings } = await loadForUse();
+    await flushOutbox(createMailer(settings.mode, settings));
+  } catch (e) {
+    console.error('Mail send failed:', shortError(e));
+  }
+}
+
 let running = false;
 
 async function runJobs(now = new Date()) {
@@ -70,7 +81,7 @@ async function runJobs(now = new Date()) {
       [new Date(now.getTime() + 14 * DAY)],
     );
     await each(due.rows.map((r) => r.case_id), (id) => slaCheck(id, now));
-    await flushOutbox(createMailer(config.mailMode));
+    await sendQueued();
   } finally {
     running = false;
   }

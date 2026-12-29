@@ -2,11 +2,11 @@
 const { z } = require('zod');
 const { requirePermission } = require('../identity/index');
 const { audit } = require('../audit/index');
-const { config } = require('../../shared/config');
 const { pool, tx } = require('../../shared/db');
 const { HttpError } = require('../../shared/http');
 const { REVIEWERS, idOf, wrap } = require('./http');
 const { processInbound } = require('./inbound');
+const { load } = require('./mail-store');
 const queries = require('./queries');
 
 const coordinate = requirePermission('review.coordinate');
@@ -58,7 +58,7 @@ function registerAdminRoutes(router) {
   }));
 
   router.post('/mail/simulate', coordinate, wrap(async (req, res) => {
-    if (config.mailMode !== 'mock') throw new HttpError(409, 'MAIL_NOT_MOCK', 'Chỉ giả lập thư khi MAIL_MODE=mock.');
+    if ((await load()).mode !== 'mock') throw new HttpError(409, 'MAIL_NOT_MOCK', 'Chỉ giả lập thư khi đang ở chế độ mô phỏng.');
     const b = z.object({
       from: z.string().trim().min(3).max(200),
       subject: z.string().max(500).default(''),

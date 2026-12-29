@@ -22,6 +22,8 @@ module.exports = {
     // Cổng rà soát hồ sơ (QT-03).
     mailMode: process.env.MAIL_MODE || 'off',
     mailAddress: process.env.MAIL_ADDRESS || '',
+    // Khóa mã hóa mật khẩu hộp thư lưu trong DB, từ 32 ký tự.
+    mailSecretKey: process.env.MAIL_SECRET_KEY || '',
     reviewHolidays: process.env.REVIEW_HOLIDAYS || '',
     reviewAppUrl: process.env.REVIEW_APP_URL || '',
     adHocThreshold: Number(process.env.ADHOC_SUPPLIER_THRESHOLD || 20000000),

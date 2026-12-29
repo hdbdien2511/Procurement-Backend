@@ -2,6 +2,7 @@
 const { randomUUID } = require('crypto');
 const { config } = require('../../shared/config');
 const { userProfile, usersWithPermission } = require('../identity/index');
+const { load } = require('./mail-store');
 const { PART_LABELS, eligible } = require('./rules');
 const { mailSubject } = require('./templates');
 
@@ -10,8 +11,8 @@ const AUTO_LIMIT_PER_HOUR = 10;
 
 async function enqueue(c, { to, subject, body, kase = null, auto = false, inReplyTo = null }) {
   if (!to?.email) return;
-  // MAIL_MODE=off: ghi vết nhưng không xếp hàng, tránh gửi dồn thư cũ khi bật thư.
-  let status = config.mailMode === 'off' ? 'SUPPRESSED' : 'QUEUED';
+  // Đang tắt thư: ghi vết nhưng không xếp hàng, tránh gửi dồn thư cũ khi bật thư.
+  let status = (await load(c)).mode === 'off' ? 'SUPPRESSED' : 'QUEUED';
   if (auto && status === 'QUEUED') {
     const r = await c.query(
       `SELECT count(*)::int AS n FROM review_mail_outbox
