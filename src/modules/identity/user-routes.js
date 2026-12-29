@@ -25,12 +25,14 @@ const account = z.object({
   fullName: z.string().trim().min(1).max(200),
   active: z.boolean(),
   systemRole: z.enum([SUPER_ADMIN, ADMIN]).nullable(),
+  // Không gửi thì giữ nguyên; chuỗi rỗng hoặc null thì xóa.
+  email: z.union([z.string().trim().max(200).email('Email không hợp lệ.'), z.literal('')]).nullish(),
 });
 
 const access = z.object({ roles: z.array(z.string()), divisions: z.array(z.string()) });
 
 const SELECT_USERS = `SELECT u.id, u.username, u.full_name AS "fullName", u.active,
-    u.department, u.employee_code AS "employeeCode",
+    u.department, u.employee_code AS "employeeCode", u.email,
     (SELECT group_name FROM public_divisions WHERE code = u.department) AS "groupName",
     COALESCE(u.locked_until > now(), false) AS locked,
     COALESCE((SELECT array_agg(role_code) FROM user_roles WHERE user_id = u.id), '{}') AS roles,
@@ -44,6 +46,14 @@ async function saveOrg(c, id, b) {
     throw new HttpError(409, 'DUPLICATE', 'Mã nhân viên đã thuộc tài khoản khác.');
   }
   await c.query('UPDATE users SET department = $2, employee_code = $3 WHERE id = $1', [id, b.department || null, code]);
+}
+
+async function saveEmail(c, id, email) {
+  if (email === undefined) return;
+  if (email && (await c.query('SELECT 1 FROM users WHERE lower(email) = lower($1) AND id <> $2', [email, id])).rowCount) {
+    throw new HttpError(409, 'DUPLICATE', 'Email đã thuộc tài khoản khác.');
+  }
+  await c.query('UPDATE users SET email = $2 WHERE id = $1', [id, email || null]);
 }
 
 async function findUser(c, id) {
@@ -116,6 +126,7 @@ adminRouter.post(
       );
       await setSystemRole(c, { id: r.rows[0].id, roles: [] }, b.systemRole);
       await saveOrg(c, r.rows[0].id, b);
+      await saveEmail(c, r.rows[0].id, b.email);
       const { password: _omit, ...safe } = b;
       await audit(c, req.user.id, 'USER_CREATE', 'user', r.rows[0].id, null, safe);
       return r.rows[0].id;
@@ -136,6 +147,7 @@ adminRouter.put(
       await c.query('UPDATE users SET full_name = $2, active = $3 WHERE id = $1', [id, b.fullName, b.active]);
       await setSystemRole(c, before, b.systemRole);
       await saveOrg(c, id, b);
+      await saveEmail(c, id, b.email);
       await assertSuperAdminLeft(c);
       await audit(c, req.user.id, 'USER_UPDATE', 'user', id, before, b);
     });

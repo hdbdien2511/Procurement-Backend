@@ -3,4 +3,5 @@ module.exports = {
   ...require('./middleware'),
   ...require('./permissions'),
   ...require('./directory'),
+  ...require('./lookup'),
 };

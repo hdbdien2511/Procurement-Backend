@@ -1,0 +1,38 @@
+// Tra cứu hồ sơ người dùng cho module khác (email, quyền hiệu lực).
+const { loadAccess } = require('./access');
+
+const PROFILE = `SELECT u.id, u.full_name AS "fullName", u.email, u.active, u.department,
+    COALESCE((SELECT array_agg(role_code) FROM user_roles WHERE user_id = u.id), '{}') AS roles,
+    COALESCE((SELECT array_agg(division) FROM user_scopes WHERE user_id = u.id), '{}') AS divisions
+  FROM users u`;
+
+async function userProfile(c, id) {
+  return (await c.query(`${PROFILE} WHERE u.id = $1`, [id])).rows[0] || null;
+}
+
+async function findUserByEmail(c, email) {
+  return (await c.query(`${PROFILE} WHERE lower(u.email) = lower($1)`, [email])).rows[0] || null;
+}
+
+// Hồ sơ kèm quyền hiệu lực, cùng dạng với req.user.
+async function userAccess(c, id) {
+  const profile = await userProfile(c, id);
+  return profile && { ...profile, ...(await loadAccess(c, id)) };
+}
+
+// Người dùng đang hoạt động có quyền này qua vai trò của chính mình.
+async function usersWithPermission(c, permission) {
+  const r = await c.query(
+    `SELECT u.id, u.full_name AS "fullName", u.email,
+            COALESCE((SELECT array_agg(role_code) FROM user_roles WHERE user_id = u.id), '{}') AS roles
+     FROM users u
+     WHERE u.active AND EXISTS (
+       SELECT 1 FROM user_roles ur JOIN roles r ON r.code = ur.role_code JOIN role_permissions p ON p.role_code = r.code
+       WHERE ur.user_id = u.id AND r.active AND NOT r.is_system AND p.permission_code = $1)
+     ORDER BY u.full_name`,
+    [permission],
+  );
+  return r.rows;
+}
+
+module.exports = { findUserByEmail, userAccess, userProfile, usersWithPermission };

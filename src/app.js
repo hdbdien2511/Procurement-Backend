@@ -4,8 +4,10 @@ const helmet = require('helmet');
 const audit = require('./modules/audit/routes');
 const budget = require('./modules/budget/routes');
 const catalog = require('./modules/catalog/routes');
+const { authenticate } = require('./modules/identity/index');
 const identity = require('./modules/identity/routes');
 const platform = require('./modules/platform/routes');
+const review = require('./modules/review/routes');
 const suppliers = require('./modules/suppliers/routes');
 const workflow = require('./modules/workflow/routes');
 const { recordsRouter } = require('./records');
@@ -19,6 +21,8 @@ app.use(helmet());
 if (config.corsOrigin) app.use(cors({ origin: config.corsOrigin.split(',') }));
 // Báo lỗi kèm ảnh cần giới hạn lớn hơn; đặt trước parser chung.
 app.use('/api/feedback', express.json({ limit: '12mb' }));
+// Hồ sơ rà soát gửi tệp base64: phải đăng nhập trước khi đọc body lớn.
+app.use('/api/review', authenticate, express.json({ limit: '70mb' }));
 app.use(express.json({ limit: '1mb' }));
 
 const { version } = require('./shared/version');
@@ -43,6 +47,7 @@ app.use('/api/budget-adjustments', budget.adjustmentsRouter);
 app.use('/api/budget-ledger', budget.ledgerRouter);
 app.use('/api/suppliers', suppliers.suppliersRouter);
 app.use('/api/records', recordsRouter);
+app.use('/api/review', review.reviewRouter);
 app.use('/api/supplier-criteria', suppliers.criteriaRouter);
 app.use('/api/supplier-evaluations', suppliers.evaluationsRouter);
 app.use('/api/supplier-divisions', suppliers.supplierDivisionsRouter);

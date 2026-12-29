@@ -33,7 +33,14 @@ const USERS = [
   { username: 'auditor', fullName: 'Bùi Thị H (INTERNAL_AUDITOR)', roles: ['INTERNAL_AUDITOR'], divisions: [] },
   { username: 'sysadmin', fullName: 'Ngô Văn I (SUPER_ADMIN)', roles: ['SUPER_ADMIN'], divisions: [] },
   { username: 'admin', fullName: 'Đỗ Thị N (ADMIN)', roles: ['ADMIN'], divisions: [] },
+  { username: 'fad_checker1', fullName: 'Phan Văn P (FAD_CHECKER_1)', roles: ['FAD_CHECKER_1'], divisions: [] },
+  { username: 'fad_accountant', fullName: 'Dương Thị Q (FAD_ACCOUNTANT)', roles: ['FAD_ACCOUNTANT'], divisions: [] },
+  { username: 'legal', fullName: 'Vũ Văn S (LEGAL_REVIEWER)', roles: ['LEGAL_REVIEWER'], divisions: [] },
+  { username: 'review_lead', fullName: 'Hồ Thị T (REVIEW_LEAD)', roles: ['REVIEW_LEAD'], divisions: [] },
 ];
+
+// Email giả cho cổng rà soát (miền .test không gửi được ra ngoài).
+const WITH_EMAIL = ['req_it', 'req_kd', 'owner_it', 'owner_kd', 'fad_checker1', 'fad_accountant', 'legal', 'review_lead'];
 
 async function insertPairs(c, table, rows) {
   for (const [code, name] of rows) {
@@ -61,6 +68,11 @@ async function main() {
         [u.username, hash, u.fullName],
       );
       const id = r.rows[0].id;
+      if (WITH_EMAIL.includes(u.username)) {
+        await c.query('UPDATE users SET email = $2, department = COALESCE(department, $3) WHERE id = $1', [
+          id, `${u.username}@example.test`, u.divisions[0] || null,
+        ]);
+      }
       for (const role of u.roles) {
         await c.query('INSERT INTO user_roles (user_id, role_code) VALUES ($1,$2) ON CONFLICT DO NOTHING', [id, role]);
       }

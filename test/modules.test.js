@@ -25,8 +25,10 @@ const OWNS = {
   platform: ['announcements', 'feedback', 'feedback_images'],
   budget: ['budget_plans', 'budget_lines', 'budget_ledger', 'budget_adjustments', 'budget_applications', 'budget_plan_versions'],
   suppliers: ['supplier_groups', 'suppliers', 'supplier_divisions', 'supplier_evaluations', 'evaluation_raters', 'evaluation_criteria'],
+  review: ['review_counters', 'review_cases', 'review_parts', 'review_files', 'review_templates', 'review_decisions',
+    'review_messages', 'review_mail_outbox', 'review_mail_inbound'],
 };
-const BUSINESS = ['budget', 'suppliers'];
+const BUSINESS = ['budget', 'suppliers', 'review'];
 // Script vận hành chạy ngoài ứng dụng, được ghi thẳng để nạp dữ liệu ban đầu.
 const SCRIPTS = ['src/create-super-admin.js', 'src/create-users.js', 'src/seed.js', 'src/migrate.js'];
 

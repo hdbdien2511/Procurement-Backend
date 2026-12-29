@@ -27,6 +27,9 @@ function errorHandler(err, _req, res, _next) {
       error: { code: 'VALIDATION', message: err.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') },
     });
   }
+  if (err && err.type === 'entity.too.large') {
+    return res.status(413).json({ error: { code: 'PAYLOAD_TOO_LARGE', message: 'Dữ liệu gửi lên vượt giới hạn.' } });
+  }
   if (err && err.code === '23505') {
     return res.status(409).json({ error: { code: 'DUPLICATE', message: 'Dữ liệu đã tồn tại.' } });
   }

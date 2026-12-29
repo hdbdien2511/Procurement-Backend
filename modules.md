@@ -15,8 +15,9 @@ Một ứng dụng, một PostgreSQL, chia module theo nghiệp vụ. `test/modu
 | `platform` | M0 | `announcements`, `feedback`, `feedback_images` | `announce` |
 | `budget` | M1 | `budget_plans`, `budget_lines`, `budget_ledger`, `budget_adjustments`, `budget_applications`, `budget_plan_versions` | `cancelRecord` |
 | `suppliers` | M2 (gồm đánh giá NCC) | `supplier_groups`, `suppliers`, `supplier_divisions`, `supplier_evaluations`, `evaluation_raters`, `evaluation_criteria` | `assertSupplierApproved`, `cancelRecord` |
+| `review` | QT-03 tiếp nhận và rà soát hồ sơ | `review_counters`, `review_cases`, `review_parts`, `review_files`, `review_templates`, `review_decisions`, `review_messages`, `review_mail_outbox`, `review_mail_inbound` | `runJobs`, `assertMailMode` |
 
-`src/shared/` chứa cấu hình, kết nối DB, lỗi HTTP; không có bảng và không gọi module nào.
+`src/shared/` chứa cấu hình, kết nối DB, lỗi HTTP, kho tệp (`storage.js`), quét mã độc (`scan.js`); không có bảng và không gọi module nào.
 `src/app.js` và `src/records.js` là lớp lắp ráp.
 
 ## 2. Quy tắc
@@ -48,6 +49,7 @@ flowchart TD
   catalog --> identity & audit
   platform --> identity & audit
   audit --> identity
+  review --> identity & audit
 ```
 
 Mũi tên hai chiều (`identity` với `audit`, `workflow`) chỉ ở lớp route. Ở mức file không có vòng tròn.
@@ -89,6 +91,17 @@ erDiagram
   supplier_evaluations ||--o{ evaluation_raters : invites
   divisions ||..o{ supplier_divisions : keeps
   users ||..o{ evaluation_raters : rates
+
+  review_cases ||--o{ review_parts : has
+  review_cases ||--o{ review_files : versions
+  review_cases ||--o{ review_messages : thread
+  review_parts ||--o{ review_decisions : decides
+  review_templates |o--o{ review_decisions : uses
+  review_cases |o--o{ review_mail_outbox : sends
+  review_cases |o--o{ review_mail_inbound : receives
+  users ||..o{ review_cases : requests
+  users |o..o{ review_parts : assigned
+  divisions |o..o{ review_cases : from
 ```
 
 `approvals` và `audit_log` trỏ tới hồ sơ bằng cặp loại, mã nên không có khóa ngoại tới hồ sơ.

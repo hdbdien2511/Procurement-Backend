@@ -1,0 +1,135 @@
+const { z } = require('zod');
+const { requirePermission } = require('../identity/index');
+const { config } = require('../../shared/config');
+const { pool, tx } = require('../../shared/db');
+const { HttpError } = require('../../shared/http');
+const { getObject } = require('../../shared/storage');
+const cases = require('./cases');
+const { EXTENSIONS, MAX_FILE_BYTES, MAX_TOTAL_BYTES } = require('./file-policy');
+const { ANY, REVIEWERS, idOf, wrap } = require('./http');
+const queries = require('./queries');
+const repo = require('./repo');
+const { DOC_CODES, DOC_TYPES } = require('./rules');
+const uploads = require('./uploads');
+
+const files = z.array(z.object({ name: z.string().min(1).max(255), contentBase64: z.string().min(1) })).min(1).max(20);
+const optional = (max) => z.string().trim().max(max).nullish();
+const reasonBody = z.object({ reason: z.string().trim().min(1, 'Cần ghi lý do.').max(2000) });
+
+const newCase = z.object({
+  docType: z.enum(['TO_TRINH', 'HOP_DONG', 'PHU_LUC']),
+  title: z.string().trim().min(5, 'Tiêu đề từ 5 ký tự.').max(250),
+  urgent: z.boolean().nullish(),
+  urgentReason: optional(500),
+  neededBy: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày dạng YYYY-MM-DD.').nullish(),
+  prCode: optional(50),
+  budgetCode: optional(50),
+  amount: z.number().min(0).max(1e15).nullish(),
+  currency: z.enum(['VND', 'USD', 'HKD']).nullish(),
+  supplierName: optional(200),
+  files,
+});
+
+function registerCaseRoutes(router) {
+  router.get('/meta', requirePermission(...ANY), wrap(async (_req, res) => {
+    res.json({
+      docTypes: DOC_TYPES,
+      limits: { maxFileBytes: MAX_FILE_BYTES, maxTotalBytes: MAX_TOTAL_BYTES, extensions: EXTENSIONS },
+      mailMode: config.mailMode,
+    });
+  }));
+
+  router.get('/cases', requirePermission(...ANY), wrap(async (req, res) => {
+    const q = z.object({
+      scope: z.enum(['mine', 'queue', 'all']).default('mine'),
+      status: z.string().max(20).optional(),
+      docType: z.string().max(20).optional(),
+    }).parse(req.query);
+    res.json(await queries.listCases(req.user, q));
+  }));
+
+  router.post('/cases', requirePermission('review.submit'), wrap(async (req, res) => {
+    const b = newCase.parse(req.body);
+    if (b.urgent && !b.urgentReason) throw new HttpError(400, 'VALIDATION', 'Hồ sơ khẩn phải có lý do.');
+    const prepared = await uploads.prepare(b.files);
+    const kase = await tx((c) => cases.createCase(c, req.user, b, prepared));
+    res.status(201).json({ id: kase.id, code: kase.code });
+  }));
+
+  router.get('/cases/:id', requirePermission(...ANY), wrap(async (req, res) => {
+    const id = idOf(req.params.id);
+    const detail = await queries.caseDetail(req.user, id);
+    await repo.log(pool, req.user.id, 'VIEW', id);
+    res.json(detail);
+  }));
+
+  router.post('/cases/:id/versions', requirePermission('review.submit'), wrap(async (req, res) => {
+    const id = idOf(req.params.id);
+    const b = z.object({ files, note: optional(5000) }).parse(req.body);
+    const prepared = await uploads.prepare(b.files);
+    const round = await tx((c) => cases.addVersion(c, req.user, id, prepared, b.note));
+    res.status(201).json({ round });
+  }));
+
+  router.post('/cases/:id/review-files', requirePermission(...REVIEWERS), wrap(async (req, res) => {
+    const id = idOf(req.params.id);
+    const b = z.object({ files, basedOnRound: z.number().int().min(1) }).parse(req.body);
+    const prepared = await uploads.prepare(b.files);
+    await tx((c) => cases.addReviewFiles(c, req.user, id, prepared, b.basedOnRound));
+    res.status(201).json({ ok: true });
+  }));
+
+  router.post('/cases/:id/comments', requirePermission('review.submit', ...REVIEWERS, 'review.coordinate'), wrap(async (req, res) => {
+    const id = idOf(req.params.id);
+    const b = z.object({
+      body: z.string().trim().min(1).max(5000),
+      visibility: z.enum(['INTERNAL', 'SHARED']).default('INTERNAL'),
+    }).parse(req.body);
+    await tx((c) => cases.comment(c, req.user, id, b.body, b.visibility));
+    res.status(201).json({ ok: true });
+  }));
+
+  router.get('/files/:fileId', requirePermission(...ANY), wrap(async (req, res) => {
+    const file = await queries.fileForDownload(req.user, idOf(req.params.fileId));
+    const data = await getObject(file.objectKey);
+    await repo.log(pool, req.user.id, 'DOWNLOAD', file.caseId, { fileId: file.id, sha256: file.sha256 });
+    res.json({ name: file.name, mime: file.mime, contentBase64: data.toString('base64') });
+  }));
+
+  router.post('/cases/:id/parts', requirePermission('review.coordinate'), wrap(async (req, res) => {
+    const id = idOf(req.params.id);
+    const b = reasonBody.extend({ part: z.enum(['FINANCE', 'LEGAL']) }).parse(req.body);
+    await tx((c) => cases.addPart(c, req.user, id, b.part, b.reason));
+    res.status(201).json({ ok: true });
+  }));
+
+  router.post('/cases/:id/withdraw', requirePermission('review.submit'), wrap(async (req, res) => {
+    const id = idOf(req.params.id);
+    const b = reasonBody.parse(req.body);
+    await tx((c) => cases.withdraw(c, req.user, id, b.reason));
+    res.json({ ok: true });
+  }));
+
+  router.post('/cases/:id/reopen', requirePermission('review.coordinate'), wrap(async (req, res) => {
+    const id = idOf(req.params.id);
+    const b = reasonBody.parse(req.body);
+    await tx((c) => cases.reopen(c, req.user, id, b.reason));
+    res.json({ ok: true });
+  }));
+
+  router.post('/cases/:id/merge', requirePermission('review.coordinate'), wrap(async (req, res) => {
+    const id = idOf(req.params.id);
+    const b = z.object({ intoId: z.number().int().positive() }).parse(req.body);
+    await tx((c) => cases.merge(c, req.user, id, b.intoId));
+    res.json({ ok: true });
+  }));
+
+  router.post('/cases/:id/classify', requirePermission('review.coordinate'), wrap(async (req, res) => {
+    const id = idOf(req.params.id);
+    const b = z.object({ docType: z.enum(DOC_CODES) }).parse(req.body);
+    await tx((c) => cases.classify(c, req.user, id, b.docType));
+    res.json({ ok: true });
+  }));
+}
+
+module.exports = { registerCaseRoutes };

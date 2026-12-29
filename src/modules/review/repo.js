@@ -1,0 +1,99 @@
+// Đọc, ghi các bảng review_* dùng chung trong module.
+const { config } = require('../../shared/config');
+const { HttpError } = require('../../shared/http');
+const { audit } = require('../audit/index');
+const { OPEN_PARTS, SLA_HOURS } = require('./rules');
+const { addBusinessHours, parseHolidays } = require('./sla');
+
+const holidays = () => parseHolidays(config.reviewHolidays);
+
+const CASE = `SELECT k.id, k.code, k.doc_type AS "docType", k.title, k.status, k.round, k.urgent, k.urgent_reason AS "urgentReason",
+    to_char(k.needed_by, 'YYYY-MM-DD') AS "neededBy", k.pr_code AS "prCode", k.budget_code AS "budgetCode",
+    k.amount::float8 AS amount, k.currency, k.supplier_name AS "supplierName", k.requester_id AS "requesterId",
+    k.division, k.channel, k.merged_into AS "mergedInto", k.waiting_since AS "waitingSince", k.reminded_at AS "remindedAt",
+    k.cancel_warned_at AS "cancelWarnedAt", k.created_at AS "createdAt", k.updated_at AS "updatedAt",
+    u.full_name AS "requesterName"
+  FROM review_cases k JOIN public_users u ON u.id = k.requester_id`;
+
+const notFound = () => new HttpError(404, 'NOT_FOUND', 'Không tìm thấy hồ sơ.');
+
+async function getCase(c, id) {
+  const row = (await c.query(`${CASE} WHERE k.id = $1`, [id])).rows[0];
+  if (!row) throw notFound();
+  return row;
+}
+
+// Mọi thao tác ghi khóa dòng hồ sơ trước để tuần tự hóa kết luận, phiên bản và gộp.
+async function lockCase(c, id) {
+  const r = await c.query('SELECT id FROM review_cases WHERE id = $1 FOR UPDATE', [id]);
+  if (!r.rowCount) throw notFound();
+  return getCase(c, id);
+}
+
+const PART = `SELECT p.id, p.case_id AS "caseId", p.part, p.status, p.assignee_id AS "assigneeId", p.started_at AS "startedAt",
+    p.due_at AS "dueAt", p.warned_at AS "warnedAt", p.overdue_at AS "overdueAt", u.full_name AS "assigneeName"
+  FROM review_parts p LEFT JOIN public_users u ON u.id = p.assignee_id`;
+
+async function partsOf(c, caseIds) {
+  return (await c.query(`${PART} WHERE p.case_id = ANY($1) ORDER BY p.case_id, p.part`, [caseIds])).rows;
+}
+
+async function filesOf(c, caseId) {
+  const r = await c.query(
+    `SELECT f.id, f.case_id AS "caseId", f.name, f.round, f.seq, f.kind, f.sha256, f.size, f.mime, f.object_key AS "objectKey",
+            f.scan_status AS "scanStatus", f.uploaded_by AS "uploadedBy", u.full_name AS "uploadedByName", f.channel,
+            f.visibility, f.stale, f.created_at AS "createdAt"
+     FROM review_files f LEFT JOIN public_users u ON u.id = f.uploaded_by WHERE f.case_id = $1 ORDER BY f.id`,
+    [caseId],
+  );
+  return r.rows;
+}
+
+const dueFor = (docType, now) => addBusinessHours(now, SLA_HOURS[docType], holidays());
+
+async function insertPart(c, caseId, part, docType, now) {
+  await c.query('INSERT INTO review_parts (case_id, part, started_at, due_at) VALUES ($1,$2,$3,$4)', [
+    caseId, part, now, dueFor(docType, now),
+  ]);
+}
+
+// Vòng mới hoặc mở lại: kết luận cũ hết hiệu lực, phiếu quay về chờ, hạn tính lại.
+async function resetParts(c, kase, now) {
+  await c.query('UPDATE review_decisions SET valid = false WHERE case_id = $1 AND valid', [kase.id]);
+  if (!kase.docType) return;
+  await c.query(
+    `UPDATE review_parts SET status = CASE WHEN assignee_id IS NULL THEN 'CHO_NHAN' ELSE 'DANG_XEM' END,
+       started_at = $2, due_at = $3, warned_at = NULL, overdue_at = NULL WHERE case_id = $1`,
+    [kase.id, now, dueFor(kase.docType, now)],
+  );
+}
+
+async function closeParts(c, caseId) {
+  await c.query('UPDATE review_parts SET status = $2 WHERE case_id = $1 AND status = ANY($3)', [caseId, 'DA_DONG', OPEN_PARTS]);
+}
+
+async function setStatus(c, caseId, status) {
+  await c.query(
+    `UPDATE review_cases SET status = $2::text, updated_at = now(), reminded_at = NULL, cancel_warned_at = NULL,
+       waiting_since = CASE WHEN $2::text = 'CHO_BO_SUNG' THEN now() ELSE NULL END WHERE id = $1`,
+    [caseId, status],
+  );
+}
+
+async function addMessage(c, caseId, { channel = 'PORTAL', authorId = null, body, visibility, messageId = null, inReplyTo = null }) {
+  await c.query(
+    'INSERT INTO review_messages (case_id, channel, author_id, body, visibility, message_id, in_reply_to) VALUES ($1,$2,$3,$4,$5,$6,$7)',
+    [caseId, channel, authorId, body, visibility, messageId, inReplyTo],
+  );
+}
+
+// QT03-BR-12. Không ghi nội dung trao đổi vào nhật ký chung.
+const log = (c, actorId, action, caseId, after = null) => audit(c, actorId, `REVIEW_${action}`, 'review_case', caseId, null, after);
+
+const forbidden = (message = 'Bạn không có quyền với hồ sơ này.') => new HttpError(403, 'FORBIDDEN_CASE', message);
+const badState = (message = 'Trạng thái hồ sơ không cho phép thao tác này.') => new HttpError(409, 'BAD_STATE', message);
+
+module.exports = {
+  CASE, addMessage, badState, closeParts, filesOf, forbidden, getCase, holidays, insertPart, lockCase, log, partsOf,
+  resetParts, setStatus,
+};

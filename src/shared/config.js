@@ -19,6 +19,11 @@ module.exports = {
     lokiUrl: process.env.LOKI_URL || 'http://loki:3100',
     maxLoginAttempts: Number(process.env.MAX_LOGIN_ATTEMPTS || 5),
     lockMinutes: Number(process.env.LOCK_MINUTES || 15),
+    // Cổng rà soát hồ sơ (QT-03).
+    mailMode: process.env.MAIL_MODE || 'off',
+    mailAddress: process.env.MAIL_ADDRESS || '',
+    reviewHolidays: process.env.REVIEW_HOLIDAYS || '',
+    reviewAppUrl: process.env.REVIEW_APP_URL || '',
     adHocThreshold: Number(process.env.ADHOC_SUPPLIER_THRESHOLD || 20000000),
   },
 };

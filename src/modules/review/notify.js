@@ -1,0 +1,60 @@
+// Mọi thư đi đều qua hàng đợi review_mail_outbox.
+const { randomUUID } = require('crypto');
+const { config } = require('../../shared/config');
+const { userProfile, usersWithPermission } = require('../identity/index');
+const { PART_LABELS, eligible } = require('./rules');
+const { mailSubject } = require('./templates');
+
+// Số thư tự động (trả lời thư đến) tối đa tới một người trong một giờ, chống vòng lặp.
+const AUTO_LIMIT_PER_HOUR = 10;
+
+async function enqueue(c, { to, subject, body, kase = null, auto = false, inReplyTo = null }) {
+  if (!to?.email) return;
+  // MAIL_MODE=off: ghi vết nhưng không xếp hàng, tránh gửi dồn thư cũ khi bật thư.
+  let status = config.mailMode === 'off' ? 'SUPPRESSED' : 'QUEUED';
+  if (auto && status === 'QUEUED') {
+    const r = await c.query(
+      `SELECT count(*)::int AS n FROM review_mail_outbox
+       WHERE lower(to_email) = lower($1) AND auto AND status <> 'SUPPRESSED' AND created_at > now() - interval '1 hour'`,
+      [to.email],
+    );
+    if (r.rows[0].n >= AUTO_LIMIT_PER_HOUR) status = 'SUPPRESSED';
+  }
+  const link = config.reviewAppUrl ? `\n\nĐăng nhập cổng để xem: ${config.reviewAppUrl}` : '\n\nĐăng nhập cổng eProcurement để xem.';
+  await c.query(
+    `INSERT INTO review_mail_outbox (case_id, to_user, to_email, subject, body, auto, status, message_id, in_reply_to)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+    [kase?.id ?? null, to.id ?? null, to.email, mailSubject(subject, kase?.code), body + link, auto, status,
+      `<rev-${randomUUID()}@procurement.local>`, inReplyTo],
+  );
+}
+
+async function toRequester(c, kase, subject, body, extra = {}) {
+  await enqueue(c, { to: await userProfile(c, kase.requesterId), subject, body, kase, ...extra });
+}
+
+async function coordinators(c, kase) {
+  return (await usersWithPermission(c, 'review.coordinate')).filter((u) => u.id !== kase.requesterId);
+}
+
+// Người rà soát đủ điều kiện cho một loại phiếu, không gồm người đề xuất.
+async function eligibleUsers(c, kase, part) {
+  const users = await usersWithPermission(c, part === 'LEGAL' ? 'review.legal' : 'review.finance');
+  return users.filter((u) => u.id !== kase.requesterId
+    && eligible({ roles: u.roles, permissions: ['review.legal', 'review.finance'] }, part, kase.docType));
+}
+
+// Người phụ trách; phiếu chưa phân công thì cả nhóm.
+async function toReviewers(c, kase, parts, subject, body) {
+  const seen = new Set();
+  for (const p of parts) {
+    const list = p.assigneeId ? [await userProfile(c, p.assigneeId)] : await eligibleUsers(c, kase, p.part);
+    for (const u of list) {
+      if (!u || seen.has(u.id)) continue;
+      seen.add(u.id);
+      await enqueue(c, { to: u, subject, body: `${body}\nPhiếu: ${PART_LABELS[p.part]}. Hồ sơ: ${kase.title}`, kase });
+    }
+  }
+}
+
+module.exports = { coordinators, eligibleUsers, enqueue, toRequester, toReviewers };

@@ -1,0 +1,199 @@
+// Vòng đời hồ sơ. Mọi hàm chạy trong giao dịch của nơi gọi.
+const { HttpError } = require('../../shared/http');
+const { userProfile } = require('../identity/index');
+const notify = require('./notify');
+const repo = require('./repo');
+const { OPEN_STATUSES, PART_LABELS, REQUIRED_PARTS, fileSet, relation } = require('./rules');
+const { localYear } = require('./sla');
+const uploads = require('./uploads');
+
+const { badState, forbidden, log } = repo;
+
+const formatTime = (date) => new Date(date).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', hour12: false });
+const fileMeta = (files) => files.map((f) => ({ name: f.name, sha256: f.sha256 }));
+
+async function nextCode(c, now) {
+  const year = localYear(now);
+  const r = await c.query(
+    `INSERT INTO review_counters (year, last_no) VALUES ($1, 1)
+     ON CONFLICT (year) DO UPDATE SET last_no = review_counters.last_no + 1 RETURNING last_no`,
+    [year],
+  );
+  return `REV-${year}-${String(r.rows[0].last_no).padStart(4, '0')}`;
+}
+
+async function createCase(c, actor, b, files, channel = 'PORTAL') {
+  const now = new Date();
+  const profile = await userProfile(c, actor.id);
+  const code = await nextCode(c, now);
+  const r = await c.query(
+    `INSERT INTO review_cases (code, doc_type, title, urgent, urgent_reason, needed_by, pr_code, budget_code, amount, currency,
+       supplier_name, requester_id, division, channel)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+    [code, b.docType || null, b.title, Boolean(b.urgent), b.urgentReason || null, b.neededBy || null, b.prCode || null,
+      b.budgetCode || null, b.amount ?? null, b.currency || null, b.supplierName || null, actor.id,
+      profile.department || actor.divisions?.[0] || null, channel],
+  );
+  const id = r.rows[0].id;
+  await uploads.saveRequesterFiles(c, id, files, { round: 1, uploadedBy: actor.id, channel });
+  for (const part of REQUIRED_PARTS[b.docType] || []) await repo.insertPart(c, id, part, b.docType, now);
+  const kase = await repo.getCase(c, id);
+  const parts = await repo.partsOf(c, [id]);
+  await log(c, actor.id, 'CREATE', id, { code, channel, docType: kase.docType, files: fileMeta(files) });
+  const due = parts.length ? `Hạn xử lý dự kiến: ${formatTime(parts[0].dueAt)}.` : 'Hồ sơ chờ điều phối phân loại.';
+  await notify.toRequester(c, kase, 'Đã tiếp nhận hồ sơ',
+    `Đã tiếp nhận hồ sơ ${code}: ${kase.title}.\n${due}\nĐể bổ sung, hãy trả lời đúng chuỗi thư này hoặc nộp bản mới trên cổng.`,
+    { auto: channel === 'EMAIL' });
+  if (parts.length) await notify.toReviewers(c, kase, parts, 'Phiếu rà soát mới', `Hồ sơ ${code} chờ rà soát.`);
+  else for (const u of await notify.coordinators(c, kase)) {
+    await notify.enqueue(c, { to: u, kase, subject: 'Hồ sơ chờ phân loại', body: `Hồ sơ ${code} chưa có loại hồ sơ.` });
+  }
+  return kase;
+}
+
+// Mở vòng mới: kết luận vòng trước hết hiệu lực (QT03-BR-04).
+async function openRound(c, kase) {
+  const round = kase.round + 1;
+  await c.query('UPDATE review_cases SET round = $2, updated_at = now() WHERE id = $1', [kase.id, round]);
+  await repo.resetParts(c, kase, new Date());
+  if (kase.status === 'CHO_BO_SUNG') await repo.setStatus(c, kase.id, 'DANG_REVIEW');
+  return round;
+}
+
+async function announceRound(c, kase, round) {
+  await notify.toRequester(c, kase, 'Đã nhận bản mới', `Hồ sơ ${kase.code} mở vòng ${round}.`, { auto: true });
+  await notify.toReviewers(c, kase, await repo.partsOf(c, [kase.id]), 'Có bản mới cần xem lại',
+    `Hồ sơ ${kase.code} có bản mới (vòng ${round}). Kết luận của vòng trước không còn hiệu lực.`);
+}
+
+async function addVersion(c, actor, caseId, files, note, channel = 'PORTAL') {
+  const kase = await repo.lockCase(c, caseId);
+  if (kase.requesterId !== actor.id) throw forbidden('Chỉ người đề xuất nộp được bản mới.');
+  if (!OPEN_STATUSES.includes(kase.status)) throw badState();
+  const round = await openRound(c, kase);
+  await uploads.saveRequesterFiles(c, caseId, files, { round, uploadedBy: actor.id, channel });
+  if (note) await repo.addMessage(c, caseId, { channel, authorId: actor.id, body: note, visibility: 'SHARED' });
+  await log(c, actor.id, 'VERSION', caseId, { round, files: fileMeta(files) });
+  await announceRound(c, kase, round);
+  return round;
+}
+
+async function loadRelation(c, actor, caseId) {
+  const kase = await repo.lockCase(c, caseId);
+  const parts = await repo.partsOf(c, [caseId]);
+  return { kase, parts, rel: relation(actor, kase.requesterId, kase.docType, parts) };
+}
+
+async function addReviewFiles(c, actor, caseId, files, basedOnRound) {
+  const { kase, rel } = await loadRelation(c, actor, caseId);
+  if (!rel.reviewer) throw forbidden();
+  if (!OPEN_STATUSES.includes(kase.status)) throw badState();
+  if (basedOnRound > kase.round) throw new HttpError(400, 'BAD_ROUND', 'Vòng không tồn tại.');
+  await uploads.saveReviewerFiles(c, kase, files, { basedOnRound, uploadedBy: actor.id, channel: 'PORTAL' });
+  await log(c, actor.id, 'FILE_UPLOAD', caseId, { basedOnRound, files: fileMeta(files) });
+}
+
+async function comment(c, actor, caseId, body, visibility) {
+  const { kase, rel } = await loadRelation(c, actor, caseId);
+  if (!rel.isRequester && !rel.reviewer && !rel.coordinator) throw forbidden();
+  if (!OPEN_STATUSES.includes(kase.status)) throw badState('Hồ sơ đã kết thúc.');
+  await repo.addMessage(c, caseId, { authorId: actor.id, body, visibility: rel.isRequester ? 'SHARED' : visibility });
+  await log(c, actor.id, 'COMMENT', caseId);
+}
+
+// actorId null: hệ thống tự hủy.
+async function cancel(c, kase, actorId, reason) {
+  const parts = await repo.partsOf(c, [kase.id]);
+  await repo.closeParts(c, kase.id);
+  await repo.setStatus(c, kase.id, 'DA_HUY');
+  await repo.addMessage(c, kase.id, { authorId: actorId, body: `Hủy hồ sơ: ${reason}`, visibility: 'SHARED' });
+  await log(c, actorId, actorId ? 'WITHDRAW' : 'AUTO_CANCEL', kase.id);
+  await notify.toRequester(c, kase, 'Hồ sơ đã hủy', `Hồ sơ ${kase.code} đã hủy. Lý do: ${reason}`);
+  await notify.toReviewers(c, kase, parts.filter((p) => p.assigneeId), 'Hồ sơ đã hủy', `Hồ sơ ${kase.code} đã hủy.`);
+}
+
+async function withdraw(c, actor, caseId, reason) {
+  const kase = await repo.lockCase(c, caseId);
+  if (kase.requesterId !== actor.id) throw forbidden('Chỉ người đề xuất rút được hồ sơ.');
+  if (!OPEN_STATUSES.includes(kase.status)) throw badState();
+  await cancel(c, kase, actor.id, reason);
+}
+
+// Điều phối, không bao giờ trên hồ sơ của chính mình.
+async function lockForCoordinator(c, actor, caseId) {
+  const kase = await repo.lockCase(c, caseId);
+  if (!actor.permissions.includes('review.coordinate') || kase.requesterId === actor.id) {
+    throw forbidden('Không điều phối hồ sơ của chính mình.');
+  }
+  return kase;
+}
+
+async function reopen(c, actor, caseId, reason) {
+  const kase = await lockForCoordinator(c, actor, caseId);
+  if (!['DAT_YEU_CAU', 'TU_CHOI'].includes(kase.status)) throw badState('Chỉ mở lại hồ sơ đã đạt hoặc bị từ chối.');
+  await repo.resetParts(c, kase, new Date());
+  await repo.setStatus(c, caseId, 'DANG_REVIEW');
+  await repo.addMessage(c, caseId, { authorId: actor.id, body: `Mở lại hồ sơ: ${reason}`, visibility: 'SHARED' });
+  await log(c, actor.id, 'REOPEN', caseId, { from: kase.status });
+  await notify.toRequester(c, kase, 'Hồ sơ được mở lại', `Hồ sơ ${kase.code} được mở lại, kết quả trước không còn hiệu lực. Lý do: ${reason}`);
+  await notify.toReviewers(c, kase, await repo.partsOf(c, [caseId]), 'Hồ sơ được mở lại', `Hồ sơ ${kase.code} cần kết luận lại.`);
+}
+
+async function addPart(c, actor, caseId, part, reason) {
+  const kase = await lockForCoordinator(c, actor, caseId);
+  if (!OPEN_STATUSES.includes(kase.status) || !kase.docType) throw badState();
+  if ((await repo.partsOf(c, [caseId])).some((p) => p.part === part)) throw new HttpError(409, 'DUPLICATE', 'Hồ sơ đã có phiếu này.');
+  await repo.insertPart(c, caseId, part, kase.docType, new Date());
+  await repo.addMessage(c, caseId, { authorId: actor.id, body: `Thêm phiếu ${PART_LABELS[part]}: ${reason}`, visibility: 'INTERNAL' });
+  await log(c, actor.id, 'ADD_PART', caseId, { part });
+  await notify.toReviewers(c, kase, [{ part, assigneeId: null }], 'Phiếu rà soát mới', `Hồ sơ ${kase.code} chờ rà soát.`);
+}
+
+async function classify(c, actor, caseId, docType) {
+  const kase = await lockForCoordinator(c, actor, caseId);
+  if (kase.docType || kase.status !== 'MOI_NHAN') throw badState('Chỉ phân loại hồ sơ mới chưa có loại.');
+  await c.query('UPDATE review_cases SET doc_type = $2, updated_at = now() WHERE id = $1', [caseId, docType]);
+  const now = new Date();
+  for (const part of REQUIRED_PARTS[docType]) await repo.insertPart(c, caseId, part, docType, now);
+  await log(c, actor.id, 'CLASSIFY', caseId, { docType });
+  const fresh = await repo.getCase(c, caseId);
+  await notify.toReviewers(c, fresh, await repo.partsOf(c, [caseId]), 'Phiếu rà soát mới', `Hồ sơ ${kase.code} chờ rà soát.`);
+}
+
+// QT03-E5. Cùng người đề xuất: tệp thành phiên bản mới. Khác người: chỉ là tài liệu tham khảo nội bộ.
+async function merge(c, actor, sourceId, targetId) {
+  if (sourceId === targetId) throw new HttpError(400, 'BAD_MERGE', 'Không gộp hồ sơ vào chính nó.');
+  // Khóa theo thứ tự id để tránh khóa chéo.
+  for (const id of [sourceId, targetId].sort((a, b) => a - b)) await repo.lockCase(c, id);
+  const source = await lockForCoordinator(c, actor, sourceId);
+  const target = await lockForCoordinator(c, actor, targetId);
+  if (!['MOI_NHAN', 'DANG_REVIEW'].includes(source.status)) throw badState();
+  if ((await c.query('SELECT 1 FROM review_decisions WHERE case_id = $1 AND valid LIMIT 1', [sourceId])).rowCount) {
+    throw badState('Hồ sơ đã có kết luận, không gộp được.');
+  }
+  if (!OPEN_STATUSES.includes(target.status)) throw badState('Hồ sơ gốc đã kết thúc.');
+  const moved = fileSet(await repo.filesOf(c, sourceId), source.round);
+  const same = source.requesterId === target.requesterId;
+  const round = same && moved.length ? await openRound(c, target) : target.round;
+  let seq = same ? 0 : await uploads.nextSeq(c, targetId, round);
+  for (const f of moved) {
+    await uploads.insertRow(c, targetId, f, {
+      round, seq, kind: same ? 'REQUESTER' : 'REVIEWER', uploadedBy: f.uploadedBy, channel: f.channel,
+      visibility: same ? 'SHARED' : 'INTERNAL',
+    });
+    if (!same) seq += 1;
+  }
+  const parts = await repo.partsOf(c, [sourceId]);
+  await repo.closeParts(c, sourceId);
+  await repo.setStatus(c, sourceId, 'DA_GOP');
+  await c.query('UPDATE review_cases SET merged_into = $2 WHERE id = $1', [sourceId, targetId]);
+  await repo.addMessage(c, targetId, { authorId: actor.id, body: `Gộp hồ sơ ${source.code}.`, visibility: 'INTERNAL' });
+  await log(c, actor.id, 'MERGE', sourceId, { into: targetId });
+  await notify.toRequester(c, source, 'Hồ sơ đã được gộp', `Hồ sơ ${source.code} đã gộp vào ${target.code}.`);
+  await notify.toReviewers(c, source, parts.filter((p) => p.assigneeId), 'Hồ sơ đã được gộp', `Hồ sơ ${source.code} đã gộp vào ${target.code}.`);
+  if (same && moved.length) await announceRound(c, target, round);
+}
+
+module.exports = {
+  addPart, addReviewFiles, addVersion, cancel, classify, comment, createCase, formatTime, merge, reopen, withdraw,
+};

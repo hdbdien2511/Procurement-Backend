@@ -36,6 +36,8 @@ function assertWriteDivision(user, division) {
 const can = (user, permission) => user.permissions.includes(permission);
 
 async function authenticate(req, _res, next) {
+  // Đã xác thực ở middleware trước (đường dẫn nhận body lớn) thì không đọc DB lần nữa.
+  if (req.user) return next();
   try {
     const header = req.headers.authorization || '';
     const token = header.startsWith('Bearer ') ? header.slice(7) : '';

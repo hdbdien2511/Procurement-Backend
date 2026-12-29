@@ -1,0 +1,163 @@
+// Dữ liệu hiển thị, lọc theo quyền trên từng hồ sơ (QT03-BR-07).
+const { pool } = require('../../shared/db');
+const { HttpError } = require('../../shared/http');
+const repo = require('./repo');
+const { OPEN_PARTS, OPEN_STATUSES, REQUIRED_PARTS, eligible, relation, versionLabel } = require('./rules');
+const { businessHoursBetween } = require('./sla');
+
+const PART_COUNT = new Set(Object.values(REQUIRED_PARTS).flat()).size;
+const activeCase = (k) => k.status === 'MOI_NHAN' || k.status === 'DANG_REVIEW';
+const overdue = (k, p, now) => activeCase(k) && OPEN_PARTS.includes(p.status) && p.dueAt < now;
+
+function partFlags(user, kase, part, rel) {
+  const able = !rel.isRequester && eligible(user, part.part, kase.docType);
+  return {
+    canClaim: able && activeCase(kase) && part.status === 'CHO_NHAN' && !part.assigneeId,
+    canAssign: rel.coordinator && activeCase(kase) && OPEN_PARTS.includes(part.status),
+    canDecide: able && part.assigneeId === user.id && kase.status === 'DANG_REVIEW' && part.status === 'DANG_XEM',
+  };
+}
+
+// Người đề xuất không thấy kết quả từng phiếu khi đang rà soát.
+const shownStatus = (kase, part, rel) => (rel.isRequester && kase.status === 'DANG_REVIEW' ? 'DANG_XEM' : part.status);
+
+function summary(user, kase, parts, rel, now) {
+  const open = activeCase(kase) ? parts.filter((p) => OPEN_PARTS.includes(p.status)) : [];
+  const flags = parts.map((p) => partFlags(user, kase, p, rel));
+  const needsMyAction = (rel.isRequester && kase.status === 'CHO_BO_SUNG')
+    || (rel.coordinator && kase.status === 'MOI_NHAN' && !kase.docType)
+    || flags.some((f) => f.canClaim || f.canDecide);
+  return {
+    id: kase.id, code: kase.code, docType: kase.docType, title: kase.title, status: kase.status, round: kase.round,
+    urgent: kase.urgent, channel: kase.channel, requesterId: kase.requesterId, requesterName: kase.requesterName,
+    division: kase.division, createdAt: kase.createdAt, updatedAt: kase.updatedAt,
+    dueAt: open.length ? new Date(Math.min(...open.map((p) => p.dueAt.getTime()))) : null,
+    overdue: open.some((p) => p.dueAt < now),
+    needsMyAction,
+    parts: parts.map((p) => ({ part: p.part, status: shownStatus(kase, p, rel), assigneeName: p.assigneeName })),
+  };
+}
+
+// Hàng chờ: điều phối thấy mọi hồ sơ đang mở; người rà soát thấy phiếu mình nhận được.
+function inQueue(user, kase, parts, rel) {
+  if (rel.isRequester) return false;
+  if (rel.coordinator) return true;
+  return parts.some((p) => eligible(user, p.part, kase.docType)
+    && (p.assigneeId === user.id || (!p.assigneeId && p.status === 'CHO_NHAN')));
+}
+
+async function listCases(user, { scope, status, docType }) {
+  if (scope === 'all' && !user.permissions.some((p) => p === 'review.coordinate' || p === 'review.audit')) {
+    throw repo.forbidden('Chỉ điều phối và kiểm toán xem được tất cả hồ sơ.');
+  }
+  const where = [];
+  const params = [];
+  const add = (sql, value) => { params.push(value); where.push(sql.replace('?', `$${params.length}`)); };
+  if (scope === 'mine') add('k.requester_id = ?', user.id);
+  if (scope === 'queue') add('k.status = ANY(?)', OPEN_STATUSES);
+  if (status) add('k.status = ?', status);
+  if (docType) add('k.doc_type = ?', docType);
+  const cases = (await pool.query(
+    `${repo.CASE} ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY k.id DESC LIMIT 1000`, params,
+  )).rows;
+  const parts = cases.length ? await repo.partsOf(pool, cases.map((k) => k.id)) : [];
+  const byCase = new Map();
+  for (const p of parts) byCase.set(p.caseId, [...(byCase.get(p.caseId) || []), p]);
+  const now = new Date();
+  return cases.flatMap((k) => {
+    const own = byCase.get(k.id) || [];
+    const rel = relation(user, k.requesterId, k.docType, own);
+    if (scope === 'queue' && !inQueue(user, k, own, rel)) return [];
+    return [summary(user, k, own, rel, now)];
+  });
+}
+
+const canSee = (rel, f) => !rel.isRequester || f.kind === 'REQUESTER' || f.visibility === 'SHARED';
+
+async function access(user, caseId) {
+  const kase = await repo.getCase(pool, caseId);
+  const parts = await repo.partsOf(pool, [caseId]);
+  const rel = relation(user, kase.requesterId, kase.docType, parts);
+  if (!rel.canView) throw repo.forbidden();
+  return { kase, parts, rel };
+}
+
+async function caseDetail(user, caseId) {
+  const { kase, parts, rel } = await access(user, caseId);
+  const now = new Date();
+  const files = await repo.filesOf(pool, caseId);
+  const decisions = (await pool.query(
+    `SELECT d.part, d.round, d.result, d.reason, u.full_name AS "byName", d.decided_at AS at, d.valid, d.published
+     FROM review_decisions d JOIN public_users u ON u.id = d.decided_by WHERE d.case_id = $1 ORDER BY d.id`,
+    [caseId],
+  )).rows;
+  const messages = (await pool.query(
+    `SELECT m.id, m.channel, u.full_name AS "authorName", m.body, m.visibility, m.created_at AS "createdAt"
+     FROM review_messages m LEFT JOIN public_users u ON u.id = m.author_id WHERE m.case_id = $1 ORDER BY m.id`,
+    [caseId],
+  )).rows;
+  const open = OPEN_STATUSES.includes(kase.status);
+  const hasDecision = decisions.some((d) => d.valid);
+  const submit = user.permissions.includes('review.submit');
+  return {
+    ...summary(user, kase, parts, rel, now),
+    urgentReason: kase.urgentReason, neededBy: kase.neededBy, prCode: kase.prCode, budgetCode: kase.budgetCode,
+    amount: kase.amount, currency: kase.currency, supplierName: kase.supplierName, mergedInto: kase.mergedInto,
+    can: {
+      supplement: rel.isRequester && submit && open,
+      withdraw: rel.isRequester && submit && open,
+      reopen: rel.coordinator && ['DAT_YEU_CAU', 'TU_CHOI'].includes(kase.status),
+      comment: open && (rel.isRequester || rel.reviewer || rel.coordinator),
+      addPart: rel.coordinator && open && Boolean(kase.docType) && parts.length < PART_COUNT,
+      merge: rel.coordinator && activeCase(kase) && !hasDecision,
+      uploadReview: rel.reviewer && open,
+    },
+    parts: parts.map((p) => ({
+      id: p.id, part: p.part, status: shownStatus(kase, p, rel), assigneeId: p.assigneeId, assigneeName: p.assigneeName,
+      dueAt: p.dueAt, overdue: overdue(kase, p, now), ...partFlags(user, kase, p, rel),
+    })),
+    files: files.filter((f) => canSee(rel, f)).map((f) => ({
+      id: f.id, name: f.name, versionLabel: versionLabel(f), round: f.round, seq: f.seq, sha256: f.sha256, size: f.size,
+      uploadedByName: f.uploadedByName, channel: f.channel, createdAt: f.createdAt, visibility: f.visibility,
+      stale: f.stale, scanStatus: f.scanStatus,
+    })),
+    decisions: decisions.filter((d) => !rel.isRequester || d.published).map(({ published, ...d }) => d),
+    messages: messages.filter((m) => !rel.isRequester || m.visibility === 'SHARED'),
+  };
+}
+
+async function fileForDownload(user, fileId) {
+  const found = (await pool.query('SELECT case_id FROM review_files WHERE id = $1', [fileId])).rows[0];
+  if (!found) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy tệp.');
+  const { rel } = await access(user, found.case_id);
+  const file = (await repo.filesOf(pool, found.case_id)).find((f) => f.id === fileId);
+  if (!canSee(rel, file)) throw repo.forbidden('Tệp này là nội bộ.');
+  return file;
+}
+
+async function report() {
+  const byStatus = (await pool.query('SELECT status, count(*)::int AS n FROM review_cases GROUP BY status')).rows;
+  const rounds = (await pool.query(`SELECT COALESCE(avg(round), 0)::float8 AS n FROM review_cases WHERE status <> 'DA_GOP'`)).rows[0].n;
+  const late = (await pool.query(
+    `SELECT count(*)::int AS n FROM review_parts p JOIN review_cases k ON k.id = p.case_id
+     WHERE k.status IN ('MOI_NHAN','DANG_REVIEW') AND p.status IN ('CHO_NHAN','DANG_XEM') AND p.due_at < now()`,
+  )).rows[0].n;
+  const decisions = (await pool.query('SELECT part, started_at, decided_at FROM review_decisions')).rows;
+  const holidays = repo.holidays();
+  const byPart = ['FINANCE', 'LEGAL'].map((part) => {
+    const own = decisions.filter((d) => d.part === part);
+    const hours = own.reduce((n, d) => n + businessHoursBetween(d.started_at, d.decided_at, holidays), 0);
+    return { part, decided: own.length, avgHours: own.length ? Math.round((hours / own.length) * 10) / 10 : 0 };
+  });
+  const map = Object.fromEntries(byStatus.map((r) => [r.status, r.n]));
+  return {
+    total: byStatus.reduce((n, r) => n + r.n, 0),
+    byStatus: map,
+    overdueParts: late,
+    avgRounds: Math.round(rounds * 10) / 10,
+    merged: map.DA_GOP || 0,
+    byPart,
+  };
+}
+
+module.exports = { caseDetail, fileForDownload, listCases, report };
