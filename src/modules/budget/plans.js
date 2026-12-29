@@ -13,7 +13,7 @@ const { flowContext } = require('./context');
 const { assertLines } = require('./lines');
 const { codeErrors, lineKey, missingCodes, sumMonths, planSlot } = require('./validate');
 const { replaceReturned } = require('./records');
-const { registerSigning, signingInfo } = require('./signing');
+const { registerSigning, signerInfo, signingInfo } = require('./signing');
 
 const plansRouter = Router();
 plansRouter.use(authenticate);
@@ -361,7 +361,8 @@ plansRouter.get(
       status: preview ? 'DRAFT' : plan.status, stepIndex: preview ? 0 : plan.step_index,
       division: plan.division, creatorIds, user: req.user, type: 'budget_plan',
     });
-    res.json({ preview, problem, submitBlocked, options, status: plan.status, steps });
+    const signers = options.approval === 'SYSTEM' ? null : await signerInfo(pool, plan, options);
+    res.json({ preview, problem, submitBlocked, options, signers, status: plan.status, steps });
   }),
 );
 

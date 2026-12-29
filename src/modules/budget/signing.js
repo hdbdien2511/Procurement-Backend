@@ -1,8 +1,8 @@
 // Phê duyệt phiếu ngân sách bằng bản ký: rà soát xong, FAD đính bản đã ký là phiếu được duyệt, không cần ai xác nhận.
 const { randomUUID } = require('crypto');
 const { z } = require('zod');
-const { audit } = require('../audit/index');
-const { assertViewDivision, can, requirePermission } = require('../identity/index');
+const { actorsOf, audit } = require('../audit/index');
+const { assertViewDivision, budgetSignerRoles, can, requirePermission, roleHolders } = require('../identity/index');
 const { planOptions, record } = require('../workflow/index');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
@@ -25,9 +25,25 @@ function mayAttach(plan, user) {
     || user.roles.some((r) => (user.globalRoles || []).includes(r) && (user.rolePerms?.[r] || []).includes('budget_plan.edit'));
 }
 
-function assertMayAttach(plan, user) {
+// Phiếu nháp do FAD nạp từ Excel: ngân sách đã duyệt ngoài hệ thống thì đính bản duyệt, không chạy lại luồng.
+const isImportedDraft = async (c, plan) => plan.status === 'DRAFT'
+  && (await actorsOf(c, 'budget_plan', plan.id, ['PLAN_IMPORT'])).length > 0;
+
+// Ai đính được bản ký cho phiếu này, và ai đã đính.
+async function signerInfo(c, plan, options) {
+  const roles = options.confirmRole ? [options.confirmRole] : (await budgetSignerRoles(c)).map((r) => r.code);
+  const ids = new Set();
+  for (const role of roles) for (const id of await roleHolders(c, role, plan.division)) ids.add(id);
+  const users = (await c.query('SELECT id, full_name AS "fullName" FROM public_users WHERE id = ANY($1)', [[...ids, plan.confirmed_by || 0]])).rows;
+  return {
+    people: users.filter((u) => ids.has(u.id)).map((u) => u.fullName).sort(),
+    actorName: users.find((u) => u.id === plan.confirmed_by)?.fullName || null,
+  };
+}
+
+function assertMayAttach(plan, user, imported = false) {
   assertViewDivision(user, plan.division);
-  if (plan.status !== 'CHO_KY') throw new HttpError(409, 'BAD_STATE', 'Phiếu không ở trạng thái chờ ký.');
+  if (plan.status !== 'CHO_KY' && !imported) throw new HttpError(409, 'BAD_STATE', 'Phiếu không ở trạng thái chờ ký.');
   if (!mayAttach(plan, user)) throw new HttpError(403, 'FORBIDDEN_ROLE', 'Chỉ FAD phụ trách được xử lý bản ký của phiếu này.');
 }
 
@@ -48,6 +64,7 @@ async function signingInfo(plan, user) {
   return {
     signedFiles: waiting || approved ? await signedFiles(pool, plan) : [],
     canUploadSigned: waiting && mayAttach(plan, user),
+    canApproveImported: (await isImportedDraft(pool, plan)) && mayAttach(plan, user),
   };
 }
 
@@ -59,7 +76,8 @@ function registerSigning(router, { loadPlan, snapshot }) {
     const prepared = await prepare(z.object({ files }).parse(req.body).files);
     await tx(async (c) => {
       const plan = await loadPlan(c, id, true);
-      assertMayAttach(plan, user);
+      const imported = await isImportedDraft(c, plan);
+      assertMayAttach(plan, user, imported);
       for (const f of prepared) {
         const objectKey = randomUUID();
         await putObject(objectKey, f.data, f.mime);
@@ -69,12 +87,15 @@ function registerSigning(router, { loadPlan, snapshot }) {
           [id, plan.signed_round, f.name, f.sha256, f.size, f.mime, objectKey, f.scanStatus, user.id],
         );
       }
-      await c.query("UPDATE budget_plans SET status = 'APPROVED', approved_at = now(), confirmed_by = $2 WHERE id = $1", [id, user.id]);
+      await c.query(
+        `UPDATE budget_plans SET status = 'APPROVED', approved_at = now(), confirmed_by = $2, flow = COALESCE(flow, '[]') WHERE id = $1`,
+        [id, user.id],
+      );
       await record(c, {
         type: 'budget_plan', id, step: 'FAD_BUDGET_APPROVER', actorId: user.id, decision: 'APPROVE',
-        comment: `Đính kèm bản đã ký: ${prepared.map((f) => f.name).join(', ')}`, kind: 'CONTROL',
+        comment: `${imported ? 'Nạp ngân sách đã duyệt. ' : ''}Đính kèm bản đã ký: ${prepared.map((f) => f.name).join(', ')}`, kind: 'CONTROL',
       });
-      await audit(c, user.id, 'PLAN_SIGNED_UPLOAD', 'budget_plan', id, { status: 'CHO_KY' },
+      await audit(c, user.id, 'PLAN_SIGNED_UPLOAD', 'budget_plan', id, { status: plan.status },
         { status: 'APPROVED', files: prepared.map((f) => ({ name: f.name, sha256: f.sha256 })) });
     });
     res.status(201).json({ ok: true });
@@ -109,4 +130,4 @@ function registerSigning(router, { loadPlan, snapshot }) {
   }));
 }
 
-module.exports = { registerSigning, signingInfo };
+module.exports = { registerSigning, signerInfo, signingInfo };
