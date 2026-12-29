@@ -36,6 +36,7 @@ const PERMISSIONS = [
   ['audit.view', 'Giám sát', 'Xem nhật ký truy vết', true],
   ['announcement.manage', 'Hệ thống', 'Quản lý thông báo', false],
   ['feedback.manage', 'Hệ thống', 'Xử lý báo lỗi', false],
+  ['system.deploy', 'Hệ thống', 'Triển khai phiên bản mới', false],
   ['system.monitor', 'Hệ thống', 'Giám sát hạ tầng', false],
   ['user.manage', 'Hệ thống', 'Quản lý tài khoản, mật khẩu', false],
   ['mail.configure', 'Hệ thống', 'Cấu hình kết nối email', false],
@@ -52,7 +53,7 @@ const GRANTABLE = new Set(PERMISSIONS.filter((p) => p.grantable).map((p) => p.co
 const SYSTEM_ROLES = {
   [SUPER_ADMIN]: {
     readAll: false,
-    permissions: ['user.manage', 'feedback.manage', 'announcement.manage', 'audit.view', 'system.monitor', 'mail.configure'],
+    permissions: ['user.manage', 'feedback.manage', 'announcement.manage', 'audit.view', 'system.monitor', 'system.deploy', 'mail.configure'],
   },
   [ADMIN]: {
     readAll: true,

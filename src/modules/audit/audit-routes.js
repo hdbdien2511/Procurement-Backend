@@ -8,10 +8,10 @@ const auditRouter = Router();
 auditRouter.use(authenticate, requirePermission('audit.view'));
 
 // SUPER_ADMIN chỉ thấy nhật ký CNTT, ADMIN chỉ thấy nghiệp vụ và phân quyền, kiểm toán thấy tất cả.
-const IT_ENTITIES = ['user', 'feedback', 'announcement'];
+const IT_ENTITIES = ['user', 'feedback', 'announcement', 'deploy'];
 function domainFilter(user) {
   if (user.roles.includes('SUPER_ADMIN')) return { where: 'WHERE a.entity = ANY($1)', params: [IT_ENTITIES] };
-  if (user.roles.includes('ADMIN')) return { where: 'WHERE NOT (a.entity = ANY($1))', params: [['user', 'feedback']] };
+  if (user.roles.includes('ADMIN')) return { where: 'WHERE NOT (a.entity = ANY($1))', params: [['user', 'feedback', 'deploy']] };
   return { where: '', params: [] };
 }
 

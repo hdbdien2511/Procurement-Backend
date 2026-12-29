@@ -1,4 +1,5 @@
 // Tra cứu hồ sơ người dùng cho module khác (email, quyền hiệu lực).
+const bcrypt = require('bcryptjs');
 const { loadAccess } = require('./access');
 const { SYSTEM_ROLES } = require('./permissions');
 
@@ -48,4 +49,10 @@ async function holdersOf(c, permission) {
   return r.rows;
 }
 
-module.exports = { findUserByEmail, holdersOf, userAccess, userProfile, usersWithPermission };
+// Xác nhận lại mật khẩu trước thao tác nhạy cảm.
+async function checkPassword(c, userId, password) {
+  const row = (await c.query('SELECT password_hash FROM users WHERE id = $1 AND active', [userId])).rows[0];
+  return Boolean(row) && bcrypt.compare(password, row.password_hash);
+}
+
+module.exports = { checkPassword, findUserByEmail, holdersOf, userAccess, userProfile, usersWithPermission };
