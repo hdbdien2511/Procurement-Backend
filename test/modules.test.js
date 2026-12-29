@@ -22,7 +22,7 @@ const OWNS = {
   identity: ['users', 'roles', 'user_roles', 'user_scopes', 'role_permissions', 'approval_limits', 'delegations', 'revoked_tokens'],
   catalog: ['divisions', 'cost_codes', 'cost_centers', 'projects', 'division_cost_codes', 'currencies'],
   workflow: ['workflows', 'approvals'],
-  platform: ['announcements', 'feedback', 'feedback_images'],
+  platform: ['announcements', 'feedback', 'feedback_events', 'feedback_images'],
   budget: ['budget_plans', 'budget_lines', 'budget_ledger', 'budget_adjustments', 'budget_applications', 'budget_plan_versions'],
   suppliers: ['supplier_groups', 'suppliers', 'supplier_divisions', 'supplier_evaluations', 'evaluation_raters', 'evaluation_criteria'],
   review: ['review_counters', 'review_cases', 'review_parts', 'review_files', 'review_templates', 'review_decisions',

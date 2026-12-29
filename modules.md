@@ -12,7 +12,7 @@ Một ứng dụng, một PostgreSQL, chia module theo nghiệp vụ. `test/modu
 | `identity` | M0 | `users`, `roles`, `user_roles`, `user_scopes`, `role_permissions`, `approval_limits`, `delegations`, `revoked_tokens` | xác thực, quyền, phạm vi, `businessUsers`, `rolesWithPermission` |
 | `catalog` | M0 | `divisions`, `cost_codes`, `cost_centers`, `projects`, `division_cost_codes`, `currencies` | `activeCodes`, `knownCodes`, `createCodes`, `fillBudgetLevel`, `activeRates`, `priceLine` |
 | `workflow` | M0 | `workflows`, `approvals` | `startFlow`, `advance`, `assertCanDecide`, `record`, `history` |
-| `platform` | M0 | `announcements`, `feedback`, `feedback_images` | `announce` |
+| `platform` | M0 | `announcements`, `feedback`, `feedback_events`, `feedback_images` | `announce` |
 | `budget` | M1 | `budget_plans`, `budget_lines`, `budget_ledger`, `budget_adjustments`, `budget_applications`, `budget_plan_versions` | `cancelRecord` |
 | `suppliers` | M2 (gồm đánh giá NCC) | `supplier_groups`, `suppliers`, `supplier_divisions`, `supplier_evaluations`, `evaluation_raters`, `evaluation_criteria` | `assertSupplierApproved`, `cancelRecord` |
 | `review` | QT-03 tiếp nhận và rà soát hồ sơ | `review_counters`, `review_cases`, `review_parts`, `review_files`, `review_templates`, `review_decisions`, `review_messages`, `review_mail_outbox`, `review_mail_inbound`, `review_mail_settings` | `runJobs`, `pollMailIfDue` |

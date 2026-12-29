@@ -1,5 +1,6 @@
 // Tra cứu hồ sơ người dùng cho module khác (email, quyền hiệu lực).
 const { loadAccess } = require('./access');
+const { SYSTEM_ROLES } = require('./permissions');
 
 const PROFILE = `SELECT u.id, u.full_name AS "fullName", u.email, u.active, u.department,
     COALESCE((SELECT array_agg(role_code) FROM user_roles WHERE user_id = u.id), '{}') AS roles,
@@ -35,4 +36,16 @@ async function usersWithPermission(c, permission) {
   return r.rows;
 }
 
-module.exports = { findUserByEmail, userAccess, userProfile, usersWithPermission };
+// Người đang hoạt động giữ quyền hệ thống này (quyền vai trò hệ thống nằm trong mã).
+async function holdersOf(c, permission) {
+  const codes = Object.keys(SYSTEM_ROLES).filter((code) => SYSTEM_ROLES[code].permissions.includes(permission));
+  const r = await c.query(
+    `SELECT u.id, u.full_name AS "fullName" FROM users u
+     WHERE u.active AND EXISTS (SELECT 1 FROM user_roles ur WHERE ur.user_id = u.id AND ur.role_code = ANY($1))
+     ORDER BY u.full_name`,
+    [codes],
+  );
+  return r.rows;
+}
+
+module.exports = { findUserByEmail, holdersOf, userAccess, userProfile, usersWithPermission };
