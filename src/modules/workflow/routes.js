@@ -2,7 +2,7 @@
 const { Router } = require('express');
 const { z } = require('zod');
 const { audit } = require('../audit/index');
-const { APPROVE_TYPES, authenticate, requirePermission, rolesWithPermission } = require('../identity/index');
+const { APPROVE_TYPES, authenticate, requirePermission, roleHolders, rolesWithPermission } = require('../identity/index');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
 const { CONSULT_GROUPS } = require('../catalog/index');
@@ -84,6 +84,45 @@ workflowRouter.put(
       await audit(c, req.user.id, 'WORKFLOW_UPDATE', 'workflow', auditId(type, b), before, b.steps);
     });
     res.json({ ok: true });
+  }),
+);
+
+// Phòng ban đang thực sự dùng mẫu của phạm vi này: bỏ Phòng, Khối đã có mẫu cụ thể hơn.
+async function divisionsUsing(c, type, { scopeType, scopeValue }) {
+  if (!SCOPED_TYPES.includes(type)) return [null];
+  const own = new Set((await listTemplates(c, type)).map((t) => `${t.scopeType}:${t.scopeValue}`));
+  const all = (await c.query('SELECT code, group_name FROM public_divisions WHERE active ORDER BY code')).rows;
+  return all.filter((d) => {
+    if (scopeType === 'DIVISION') return d.code === scopeValue;
+    if (own.has(`DIVISION:${d.code}`)) return false;
+    return scopeType === 'GROUP' ? d.group_name === scopeValue : !own.has(`GROUP:${d.group_name}`);
+  }).map((d) => d.code);
+}
+
+// Ai đang giữ từng vai trò duyệt, để quản trị soát luồng trước khi lưu.
+workflowRouter.get(
+  '/workflows/:type/holders',
+  requirePermission('workflow.configure'),
+  h(async (req, res) => {
+    const { type } = req.params;
+    if (!APPROVE_TYPES.includes(type)) throw new HttpError(400, 'BAD_TYPE', 'Loại hồ sơ không hợp lệ.');
+    const scope = scopeSchema.parse(req.query);
+    const divisions = await divisionsUsing(pool, type, scope);
+    const users = (await pool.query('SELECT id, full_name AS "fullName" FROM public_users')).rows;
+    const names = new Map(users.map((u) => [u.id, u.fullName.replace(/\s*\(.*\)$/, '')]));
+    const holdersIn = async (role, division) => (await roleHolders(pool, role, division)).map((id) => names.get(id)).filter(Boolean).sort();
+    const holders = {};
+    for (const { code } of await approverRoles(pool, type)) {
+      holders[code] = [];
+      for (const division of divisions) holders[code].push({ division, names: await holdersIn(code, division) });
+    }
+    // Phiếu dự toán: ai xác nhận được bản ký.
+    let confirmers = null;
+    if (type === 'budget_plan') {
+      const lists = await Promise.all((await rolesWithPermission(pool, 'budget_plan.apply')).map((r) => holdersIn(r.code, null)));
+      confirmers = [...new Set(lists.flat())];
+    }
+    res.json({ holders, confirmers });
   }),
 );
 
