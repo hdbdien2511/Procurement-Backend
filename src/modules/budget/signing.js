@@ -3,7 +3,7 @@ const { randomUUID } = require('crypto');
 const { z } = require('zod');
 const { audit } = require('../audit/index');
 const { assertViewDivision, assertWriteDivision, can, requirePermission } = require('../identity/index');
-const { record } = require('../workflow/index');
+const { planOptions, record } = require('../workflow/index');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
 const { getObject, putObject } = require('../../shared/storage');
@@ -20,6 +20,12 @@ const decision = z.object({
 });
 
 const reviewed = (plan, userId) => (plan.flow || []).some((s) => s.actorId === userId || s.onBehalfOf === userId);
+
+// Luồng có thể chỉ định vai trò xác nhận bản ký.
+const mayConfirm = (plan, user) => {
+  const { confirmRole } = planOptions(plan.options);
+  return !confirmRole || user.roles.includes(confirmRole);
+};
 
 async function signedFiles(c, plan) {
   const r = await c.query(
@@ -43,7 +49,7 @@ async function signingInfo(plan, user, editorIds) {
       : null,
     canUploadSigned: waiting && (can(user, 'budget_plan.apply')
       || (can(user, 'budget_plan.edit') && (user.writeAll || user.divisions.includes(plan.division)))),
-    canConfirmSigned: waiting && can(user, 'budget_plan.apply') && !own,
+    canConfirmSigned: waiting && can(user, 'budget_plan.apply') && mayConfirm(plan, user) && !own,
   };
 }
 
@@ -96,6 +102,7 @@ function registerSigning(router, { loadPlan, editorIds, snapshot }) {
         throw new HttpError(403, 'SELF_APPROVAL', 'Không được tự duyệt hồ sơ do chính mình lập hoặc sửa.');
       }
       if (reviewed(plan, user.id)) throw new HttpError(403, 'ALREADY_APPROVED', 'Bạn đã rà soát phiếu này nên không xác nhận bản ký.');
+      if (!mayConfirm(plan, user)) throw new HttpError(403, 'FORBIDDEN_ROLE', 'Luồng này chỉ định vai trò khác xác nhận bản ký.');
       let next = 'APPROVED';
       let comment;
       if (b.decision === 'APPROVE') {

@@ -6,8 +6,8 @@ const { APPROVE_TYPES, authenticate, requirePermission, roleHolders, rolesWithPe
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
 const { CONSULT_GROUPS } = require('../catalog/index');
-const { DEFAULT_SLA_DAYS, SCOPED_TYPES, SCOPE_TYPES, STEP_KINDS, validateSteps } = require('./engine');
-const { getSteps, listTemplates } = require('./store');
+const { APPROVAL_MODES, DEFAULT_SLA_DAYS, SCOPED_TYPES, SCOPE_TYPES, STEP_KINDS, planOptions, validateSteps } = require('./engine');
+const { getPlanOptions, getSteps, listTemplates } = require('./store');
 
 const workflowRouter = Router();
 workflowRouter.use(authenticate);
@@ -21,14 +21,21 @@ workflowRouter.get(
     const items = [];
     for (const type of APPROVE_TYPES) {
       const roles = await approverRoles(pool, type);
+      const isPlan = type === 'budget_plan';
       items.push({
         type,
+        ...(isPlan ? {
+          options: await getPlanOptions(pool, {}),
+          creatorRoles: await rolesWithPermission(pool, 'budget_plan.edit'),
+          confirmRoles: await rolesWithPermission(pool, 'budget_plan.apply'),
+        } : {}),
         roles: roles.map((r) => r.code),
         roleNames: Object.fromEntries(roles.map((r) => [r.code, r.name])),
         steps: await getSteps(pool, type),
         scoped: SCOPED_TYPES.includes(type),
         defaultSlaDays: DEFAULT_SLA_DAYS,
-        templates: (await listTemplates(pool, type)).filter((t) => t.scopeType !== 'DEFAULT'),
+        templates: (await listTemplates(pool, type)).filter((t) => t.scopeType !== 'DEFAULT')
+          .map((t) => (isPlan ? { ...t, options: planOptions(t.options) } : t)),
       });
     }
     res.json(items);
@@ -53,6 +60,21 @@ const currentSteps = async (c, type, scope) => (scope.scopeType === 'DEFAULT'
   ? getSteps(c, type)
   : (await listTemplates(c, type)).find((t) => t.scopeType === scope.scopeType && t.scopeValue === scope.scopeValue)?.steps || null);
 
+const stepName = z.string().trim().max(100).default('');
+const optionsSchema = z.object({
+  prepareName: stepName,
+  creatorRole: z.string().nullable().default(null),
+  approveName: stepName,
+  approval: z.enum(APPROVAL_MODES).default('SIGNED'),
+  confirmRole: z.string().nullable().default(null),
+});
+
+async function assertOptionRoles(c, { creatorRole, confirmRole }) {
+  const has = async (permission, role) => !role || (await rolesWithPermission(c, permission)).some((r) => r.code === role);
+  if (!(await has('budget_plan.edit', creatorRole))) throw new HttpError(400, 'BAD_WORKFLOW', 'Vai trò lập phiếu không có quyền lập ngân sách.');
+  if (!(await has('budget_plan.apply', confirmRole))) throw new HttpError(400, 'BAD_WORKFLOW', 'Vai trò xác nhận bản ký không có quyền áp dụng ngân sách.');
+}
+
 const auditId = (type, { scopeType, scopeValue }) => (scopeType === 'DEFAULT' ? type : `${type}:${scopeType}:${scopeValue}`);
 
 workflowRouter.put(
@@ -68,20 +90,24 @@ workflowRouter.put(
             slaDays: z.number().optional(), onlyNew: z.boolean().optional(), consultGroup: z.string().nullish(), optional: z.boolean().optional(),
           }),
         ),
+        options: optionsSchema.optional(),
       })
       .parse(req.body);
+    const options = type === 'budget_plan' ? b.options || null : null;
     const allowed = APPROVE_TYPES.includes(type) ? (await approverRoles(pool, type)).map((r) => r.code) : [];
-    const error = validateSteps(type, b.steps, allowed, CONSULT_GROUPS.map((g) => g.code));
+    const error = validateSteps(type, b.steps, allowed, CONSULT_GROUPS.map((g) => g.code), options);
     if (error) throw new HttpError(400, 'BAD_WORKFLOW', error);
     await tx(async (c) => {
       await assertScope(c, type, b);
+      if (options) await assertOptionRoles(c, options);
       const before = await currentSteps(c, type, b);
       await c.query(
-        `INSERT INTO workflows (entity_type, scope_type, scope_value, steps, updated_by) VALUES ($1,$2,$3,$4,$5)
-         ON CONFLICT (entity_type, scope_type, scope_value) DO UPDATE SET steps = $4, updated_by = $5, updated_at = now()`,
-        [type, b.scopeType, b.scopeValue, JSON.stringify(b.steps), req.user.id],
+        `INSERT INTO workflows (entity_type, scope_type, scope_value, steps, updated_by, options) VALUES ($1,$2,$3,$4,$5,$6)
+         ON CONFLICT (entity_type, scope_type, scope_value)
+         DO UPDATE SET steps = $4, updated_by = $5, updated_at = now(), options = COALESCE($6, workflows.options)`,
+        [type, b.scopeType, b.scopeValue, JSON.stringify(b.steps), req.user.id, options && JSON.stringify(options)],
       );
-      await audit(c, req.user.id, 'WORKFLOW_UPDATE', 'workflow', auditId(type, b), before, b.steps);
+      await audit(c, req.user.id, 'WORKFLOW_UPDATE', 'workflow', auditId(type, b), before, options ? { steps: b.steps, options } : b.steps);
     });
     res.json({ ok: true });
   }),
@@ -116,17 +142,17 @@ workflowRouter.get(
       holders[code] = [];
       for (const division of divisions) holders[code].push({ division, names: await holdersIn(code, division) });
     }
-    // Phiếu dự toán: ai xác nhận được bản ký.
+    // Phiếu dự toán: ai lập ở từng Phòng ban, ai xác nhận bản ký, theo từng vai trò chọn được.
+    let creators = null;
     let confirmers = null;
     if (type === 'budget_plan') {
-      const lists = await Promise.all((await rolesWithPermission(pool, 'budget_plan.apply')).map((r) => holdersIn(r.code, null)));
-      confirmers = [...new Set(lists.flat())];
-    }
-    // Đầu luồng cố định của phiếu dự toán: ai lập ở từng Phòng ban.
-    let creators = null;
-    if (type === 'budget_plan') {
-      creators = [];
-      for (const division of divisions) creators.push({ division, names: await holdersIn('REQUESTER', division) });
+      creators = {};
+      for (const { code } of await rolesWithPermission(pool, 'budget_plan.edit')) {
+        creators[code] = [];
+        for (const division of divisions) creators[code].push({ division, names: await holdersIn(code, division) });
+      }
+      confirmers = {};
+      for (const { code } of await rolesWithPermission(pool, 'budget_plan.apply')) confirmers[code] = await holdersIn(code, null);
     }
     res.json({ holders, confirmers, creators });
   }),

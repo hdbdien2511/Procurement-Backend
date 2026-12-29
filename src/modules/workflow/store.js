@@ -1,11 +1,11 @@
 const { config } = require('../../shared/config');
 const { HttpError } = require('../../shared/http');
 const { roleHolders } = require('../identity/index');
-const { MESSAGES, buildFlow, defaultSteps, evaluate, pickTemplate, stamp, withKinds } = require('./engine');
+const { MESSAGES, buildFlow, defaultSteps, evaluate, pickTemplate, planOptions, stamp, withKinds } = require('./engine');
 
 async function listTemplates(c, type) {
   const r = await c.query(
-    `SELECT scope_type AS "scopeType", scope_value AS "scopeValue", steps FROM workflows
+    `SELECT scope_type AS "scopeType", scope_value AS "scopeValue", steps, options FROM workflows
      WHERE entity_type = $1 ORDER BY scope_type, scope_value`,
     [type],
   );
@@ -17,6 +17,11 @@ const fallback = (type) => defaultSteps(type, config.adHocThreshold);
 // Mẫu mặc định của loại hồ sơ.
 async function getSteps(c, type) {
   return pickTemplate(await listTemplates(c, type))?.steps || fallback(type);
+}
+
+// Cấu hình bước Lập, Phê duyệt áp dụng cho một hồ sơ; context: {division, groupName}.
+async function getPlanOptions(c, context) {
+  return planOptions(pickTemplate(await listTemplates(c, 'budget_plan'), context)?.options);
 }
 
 // Vai trò có nằm trong bất kỳ mẫu nào không.
@@ -54,4 +59,4 @@ function assertCanDecide(flow, index, user, ctx) {
   return onBehalfOf;
 }
 
-module.exports = { assertCanDecide, getSteps, listTemplates, startFlow, usesRole };
+module.exports = { assertCanDecide, getPlanOptions, getSteps, listTemplates, startFlow, usesRole };

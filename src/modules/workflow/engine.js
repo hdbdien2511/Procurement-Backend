@@ -42,8 +42,14 @@ function defaultSteps(type, adHocThreshold) {
   }[type];
 }
 
+// Bước Lập và Phê duyệt của phiếu dự toán, ADMIN tùy chỉnh theo từng phạm vi.
+// creatorRole null: ai có quyền lập đều gửi được. SIGNED: đính bản ký, confirmRole xác nhận. SYSTEM: bước Phê duyệt trên hệ thống là bước cuối.
+const APPROVAL_MODES = ['SIGNED', 'SYSTEM'];
+const DEFAULT_PLAN_OPTIONS = { prepareName: '', creatorRole: null, approveName: '', approval: 'SIGNED', confirmRole: null };
+const planOptions = (options) => ({ ...DEFAULT_PLAN_OPTIONS, ...(options || {}) });
+
 // Trả về thông báo lỗi, hoặc null nếu cấu hình hợp lệ.
-function validateSteps(type, steps, allowedRoles, consultGroups = []) {
+function validateSteps(type, steps, allowedRoles, consultGroups = [], options = null) {
   const roles = APPROVER_ROLES[type] && (allowedRoles || APPROVER_ROLES[type]);
   if (!roles) return 'Loại hồ sơ không hợp lệ.';
   if (!Array.isArray(steps) || !steps.length) return 'Luồng cần ít nhất một bước.';
@@ -64,8 +70,8 @@ function validateSteps(type, steps, allowedRoles, consultGroups = []) {
     if (s.consultGroup && !consultGroups.includes(s.consultGroup)) return `${at}: nhóm thẩm định không hợp lệ.`;
     if (type === 'supplier_evaluation' && s.minAmount !== null) return `${at}: đánh giá NCC không có giá trị tiền, không đặt ngưỡng.`;
   }
-  // Phiếu dự toán được phê duyệt bằng bản ký nên luồng chỉ cần các bước rà soát.
-  if (type !== 'budget_plan' && !steps.some((s) => s.kind === 'APPROVE' && s.minAmount === null && !s.onlyNew && !s.consultGroup && !s.optional)) {
+  // Phiếu dự toán phê duyệt bằng bản ký thì luồng chỉ cần các bước rà soát.
+  if ((type !== 'budget_plan' || planOptions(options).approval === 'SYSTEM') && !steps.some((s) => s.kind === 'APPROVE' && s.minAmount === null && !s.onlyNew && !s.consultGroup && !s.optional)) {
     return 'Cần ít nhất một bước Phê duyệt không đặt điều kiện để mọi hồ sơ đều có người phê duyệt.';
   }
   return null;
@@ -166,6 +172,6 @@ function advance(flow, index, userId, onBehalfOf = null, now = new Date()) {
 }
 
 module.exports = {
-  APPROVER_ROLES, DEFAULT_SLA_DAYS, MESSAGES, SCOPED_TYPES, SCOPE_TYPES, STEP_KINDS,
-  addWorkingDays, advance, blockReason, buildFlow, defaultSteps, evaluate, pickTemplate, stamp, validateSteps, withKinds,
+  APPROVAL_MODES, APPROVER_ROLES, DEFAULT_SLA_DAYS, MESSAGES, SCOPED_TYPES, SCOPE_TYPES, STEP_KINDS,
+  addWorkingDays, advance, blockReason, buildFlow, defaultSteps, evaluate, pickTemplate, planOptions, stamp, validateSteps, withKinds,
 };

@@ -5,9 +5,10 @@ const { EXPENSE_TYPES, activeCodes, createCodes, fillBudgetLevel, knownCodes, ac
 const { assertViewDivision, assertWriteDivision, authenticate, can, requirePermission, viewDivisions } = require('../identity/index');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
-const { MESSAGES, advance, blockReason, assertCanDecide, startFlow, describeFlow, history, record } = require('../workflow/index');
+const { MESSAGES, advance, blockReason, assertCanDecide, startFlow, describeFlow, getPlanOptions, history, planOptions, record } = require('../workflow/index');
 const { consolidate } = require('./consolidate');
 const { announce } = require('../platform/index');
+const { rolesWithPermission } = require('../identity/index');
 const { flowContext } = require('./context');
 const { assertLines } = require('./lines');
 const { codeErrors, lineKey, missingCodes, sumMonths, planSlot } = require('./validate');
@@ -141,8 +142,7 @@ plansRouter.get(
     for (const p of r.rows) {
       // Chờ bạn xử lý: đến lượt rà soát, hoặc đã có bản ký chờ bạn xác nhận.
       const confirming = p.status === 'CHO_KY' && can(user, 'budget_plan.apply')
-        && (await signingInfo(p, user, await editorIds(pool, p.id))).signedFiles.length > 0
-        && ![p.created_by, ...(await editorIds(pool, p.id))].includes(user.id);
+        && await signingInfo(p, user, await editorIds(pool, p.id)).then((s) => s.canConfirmSigned && s.signedFiles.length > 0);
       const canDecide = confirming || (p.status === 'PENDING' && !blockReason(p.flow, p.step_index, user, {
         creatorIds: [p.created_by, ...(await editorIds(pool, p.id))], division: p.division, type: 'budget_plan',
       }));
@@ -325,6 +325,13 @@ plansRouter.get(
   }),
 );
 
+// Cấu hình luồng có thể giới hạn vai trò được gửi duyệt; trả về lý do chặn hoặc null.
+async function submitBlock(c, options, user) {
+  if (!options.creatorRole || user.roles.includes(options.creatorRole)) return null;
+  const role = (await rolesWithPermission(c, 'budget_plan.edit')).find((r) => r.code === options.creatorRole);
+  return `Luồng này chỉ cho vai trò ${role?.name || options.creatorRole} gửi duyệt.`;
+}
+
 // Lưu đồ xử lý. Phiếu chưa gửi thì dựng quy trình dự kiến theo cấu hình hiện tại.
 plansRouter.get(
   '/:id/route',
@@ -337,12 +344,17 @@ plansRouter.get(
     const preview = ['DRAFT', 'RETURNED'].includes(plan.status);
     let flow = plan.flow;
     let problem = null;
+    let options = planOptions(plan.options);
+    let submitBlocked = null;
     if (preview) {
       const lines = await loadLines(pool, id);
+      const context = await flowContext(pool, {
+        division: plan.division, amount: lines.reduce((sum, l) => sum + l.amount, 0), lines, creatorIds,
+      });
+      options = await getPlanOptions(pool, context);
+      submitBlocked = await submitBlock(pool, options, req.user);
       try {
-        flow = await startFlow(pool, 'budget_plan', await flowContext(pool, {
-          division: plan.division, amount: lines.reduce((sum, l) => sum + l.amount, 0), lines, creatorIds,
-        }));
+        flow = await startFlow(pool, 'budget_plan', context);
       } catch (e) {
         if (!(e instanceof HttpError)) throw e;
         flow = [];
@@ -353,7 +365,7 @@ plansRouter.get(
       status: preview ? 'DRAFT' : plan.status, stepIndex: preview ? 0 : plan.step_index,
       division: plan.division, creatorIds, user: req.user, type: 'budget_plan',
     });
-    res.json({ preview, problem, status: plan.status, steps });
+    res.json({ preview, problem, submitBlocked, options, status: plan.status, steps });
   }),
 );
 
@@ -418,16 +430,20 @@ plansRouter.post(
       const lines = await loadLines(c, id);
       if (!lines.length) throw new HttpError(400, 'NO_LINES', 'Phiếu chưa có dòng dự toán.');
       await assertLines(c, plan.division, lines);
-      const flow = await startFlow(c, 'budget_plan', await flowContext(c, {
+      const context = await flowContext(c, {
         division: plan.division,
         amount: lines.reduce((sum, l) => sum + l.amount, 0),
         lines,
         creatorIds: [plan.created_by, user.id, ...(await editorIds(c, id))],
-      }));
+      });
+      const options = await getPlanOptions(c, context);
+      const blocked = await submitBlock(c, options, user);
+      if (blocked) throw new HttpError(403, 'FORBIDDEN_ROLE', blocked);
+      const flow = await startFlow(c, 'budget_plan', context);
       await c.query(
         `UPDATE budget_plans SET status = 'PENDING', flow = $2, step_index = 0, submitted_at = now(), signed_round = signed_round + 1,
-           signed_by = NULL, signed_date = NULL, document_no = NULL, confirmed_by = NULL WHERE id = $1`,
-        [id, JSON.stringify(flow)],
+           signed_by = NULL, signed_date = NULL, document_no = NULL, confirmed_by = NULL, options = $3 WHERE id = $1`,
+        [id, JSON.stringify(flow), JSON.stringify(options)],
       );
       await audit(c, user.id, 'PLAN_SUBMIT', 'budget_plan', id, { status: plan.status }, { status: 'PENDING', flow });
     });
@@ -461,17 +477,21 @@ plansRouter.post(
       const step = plan.flow[plan.step_index].role;
       const moved = advance(plan.flow, plan.step_index, user.id, onBehalfOf);
       let next = 'RETURNED';
-      if (body.decision === 'APPROVE') next = moved.done ? 'CHO_KY' : 'PENDING';
+      // Hết bước rà soát: chờ bản ký, hoặc đã duyệt xong nếu luồng phê duyệt trên hệ thống.
+      const final = planOptions(plan.options).approval === 'SYSTEM' ? 'APPROVED' : 'CHO_KY';
+      if (body.decision === 'APPROVE') next = moved.done ? final : 'PENDING';
 
       await record(c, {
         type: 'budget_plan', id, step, actorId: user.id, decision: body.decision,
         comment: body.comment || null, onBehalfOf, kind: plan.flow[plan.step_index].kind || null,
       });
 
-      if (next === 'CHO_KY') {
-        await c.query("UPDATE budget_plans SET status = 'CHO_KY', flow = $2, step_index = $3 WHERE id = $1", [
-          id, JSON.stringify(moved.flow), moved.stepIndex,
-        ]);
+      if (next === final) {
+        await c.query(
+          `UPDATE budget_plans SET status = $2, flow = $3, step_index = $4,
+             approved_at = CASE WHEN $2 = 'APPROVED' THEN now() ELSE approved_at END WHERE id = $1`,
+          [id, next, JSON.stringify(moved.flow), moved.stepIndex],
+        );
       } else if (next === 'PENDING') {
         await c.query('UPDATE budget_plans SET flow = $2, step_index = $3 WHERE id = $1', [
           id, JSON.stringify(moved.flow), moved.stepIndex,
