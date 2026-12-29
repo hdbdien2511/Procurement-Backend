@@ -2,7 +2,7 @@
 
 // Vai trò duyệt mặc định. Server lấy danh sách thực tế từ quyền `<loại>.approve`; SUPER_ADMIN và ADMIN không bao giờ được duyệt.
 const APPROVER_ROLES = {
-  budget_plan: ['BUDGET_OWNER', 'FAD_BUDGET', 'APPROVER', 'EXECUTIVE'],
+  budget_plan: ['BUDGET_OWNER', 'FAD_BUDGET', 'GROUP_DIRECTOR', 'APPROVER', 'EXECUTIVE'],
   budget_adjustment: ['BUDGET_OWNER', 'FAD_BUDGET', 'APPROVER', 'EXECUTIVE'],
   supplier: ['BMS_MANAGER', 'FAD_ACCOUNTANT', 'APPROVER', 'EXECUTIVE'],
   supplier_evaluation: ['BMS_MANAGER', 'APPROVER', 'EXECUTIVE'],
@@ -29,8 +29,10 @@ function defaultSteps(type, adHocThreshold) {
   const step = (id, name, role, kind, minAmount = null) => ({ id, name, role, kind, minAmount });
   return {
     budget_plan: [
-      step('s1', 'Trưởng đơn vị kiểm soát', 'BUDGET_OWNER', 'CONTROL'),
-      step('s2', 'FAD ngân sách duyệt', 'FAD_BUDGET', 'APPROVE'),
+      step('s1', 'GĐNV review, phê duyệt', 'BUDGET_OWNER', 'APPROVE'),
+      step('s2', 'FAD review', 'FAD_BUDGET', 'CONTROL'),
+      // Khối không có GĐĐH thì bước này được bỏ qua.
+      { ...step('s3', 'GĐĐH Khối phê duyệt', 'GROUP_DIRECTOR', 'APPROVE'), optional: true },
     ],
     budget_adjustment: [step('s1', 'FAD ngân sách duyệt', 'FAD_BUDGET', 'APPROVE')],
     supplier: [
