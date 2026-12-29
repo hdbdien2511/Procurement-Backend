@@ -1,10 +1,8 @@
 const bcrypt = require('bcryptjs');
 const { pool, tx } = require('./shared/db');
 
-const DIVISIONS = [
-  ['IT', 'Khối Công nghệ thông tin (dữ liệu giả)'],
-  ['KD', 'Khối Kinh doanh (dữ liệu giả)'],
-];
+// Phòng ban khai ở trang Danh mục; seed không tạo Phòng ban giả.
+const DIVISIONS = [];
 
 const COST_CODES = [
   ['CP-IT-SW', 'Phần mềm (giả)'],
@@ -20,13 +18,8 @@ const COST_CENTERS = [
 const PROJECTS = [['PRJ-EPROC', 'Dự án eProcurement (giả)']];
 
 const USERS = [
-  { username: 'req_it', fullName: 'Nguyễn Văn A (REQUESTER, IT)', roles: ['REQUESTER'], divisions: ['IT'] },
-  { username: 'req_kd', fullName: 'Trần Thị B (REQUESTER, KD)', roles: ['REQUESTER'], divisions: ['KD'] },
-  { username: 'owner_it', fullName: 'Lê Văn C (BUDGET_OWNER, IT)', roles: ['BUDGET_OWNER'], divisions: ['IT'] },
-  { username: 'owner_kd', fullName: 'Phạm Thị D (BUDGET_OWNER, KD)', roles: ['BUDGET_OWNER'], divisions: ['KD'] },
   { username: 'bms_officer', fullName: 'Lý Văn K (BMS_OFFICER)', roles: ['BMS_OFFICER'], divisions: [] },
   { username: 'bms_manager', fullName: 'Mai Thị L (BMS_MANAGER)', roles: ['BMS_MANAGER'], divisions: [] },
-  { username: 'fad_budget', fullName: 'Hoàng Văn E (FAD_BUDGET)', roles: ['FAD_BUDGET'], divisions: [] },
   { username: 'fad_budget2', fullName: 'Trịnh Văn M (FAD_BUDGET 2)', roles: ['FAD_BUDGET'], divisions: [] },
   { username: 'approver', fullName: 'Võ Thị F (APPROVER)', roles: ['APPROVER'], divisions: [] },
   { username: 'exec', fullName: 'Đặng Văn G (EXECUTIVE)', roles: ['EXECUTIVE'], divisions: [] },
@@ -40,7 +33,7 @@ const USERS = [
 ];
 
 // Email giả cho cổng rà soát (miền .test không gửi được ra ngoài).
-const WITH_EMAIL = ['req_it', 'req_kd', 'owner_it', 'owner_kd', 'fad_checker1', 'fad_accountant', 'legal', 'review_lead'];
+const WITH_EMAIL = ['fad_checker1', 'fad_accountant', 'legal', 'review_lead'];
 
 async function insertPairs(c, table, rows) {
   for (const [code, name] of rows) {

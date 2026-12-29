@@ -141,6 +141,33 @@ suppliersRouter.post(
   }),
 );
 
+// Bổ sung đủ hồ sơ NCC Nháp rồi gửi duyệt. Người bổ sung là người lập, không được tự duyệt.
+suppliersRouter.put(
+  '/:id',
+  requirePermission('supplier.create'),
+  h(async (req, res) => {
+    const id = z.coerce.number().int().parse(req.params.id);
+    const b = createSchema.parse(req.body);
+    await tx(async (c) => {
+      const s = (await c.query('SELECT status FROM suppliers WHERE id = $1 FOR UPDATE', [id])).rows[0];
+      if (!s) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy nhà cung cấp.');
+      if (s.status !== 'DRAFT') throw new HttpError(409, 'BAD_STATE', 'Chỉ bổ sung được hồ sơ Nháp.');
+      const dup = await c.query("SELECT id FROM suppliers WHERE tax_code = $1 AND status <> 'CANCELLED' AND id <> $2", [b.taxCode, id]);
+      if (dup.rows[0]) throw new HttpError(409, 'DUPLICATE', `Mã số thuế đã thuộc NCC-${dup.rows[0].id}.`);
+      const flow = await startFlow(c, 'supplier', b.approvalType === 'AD_HOC' ? b.linkedValue : 0);
+      await c.query(
+        `UPDATE suppliers SET legal_name = $2, tax_code = $3, address = $4, bank_name = $5, bank_account = $6,
+           group_id = $7, approval_type = $8, linked_value = $9, adhoc_reason = $10, created_by = $11, flow = $12,
+           status = 'PENDING', step_index = 0 WHERE id = $1`,
+        [id, b.legalName, b.taxCode, b.address, b.bankName, b.bankAccount, b.groupId,
+          b.approvalType, b.linkedValue ?? null, b.adhocReason ?? null, req.user.id, JSON.stringify(flow)],
+      );
+      await audit(c, req.user.id, 'SUPPLIER_SUBMIT', 'supplier', id, { status: 'DRAFT' }, b);
+    });
+    res.json({ ok: true });
+  }),
+);
+
 const decisionSchema = z.object({
   decision: z.enum(['APPROVE', 'REJECT']),
   comment: z.string().max(1000).nullish(),

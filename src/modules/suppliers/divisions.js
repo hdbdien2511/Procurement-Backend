@@ -120,6 +120,81 @@ supplierDivisionsRouter.post(
   }),
 );
 
+const short = z.string().max(300).nullish();
+const importSchema = z.object({
+  dryRun: z.boolean(),
+  rows: z.array(z.object({
+    row: z.number().int(), supplierName: short, division: short, category: short, serviceType: short,
+    codeL9: short, serviceDetail: short, frequency: short, cooperation: short, note: z.string().max(1000).nullish(),
+  })).min(1).max(1000, 'Tối đa 1000 dòng mỗi lần nạp.'),
+});
+
+const clean = (v) => String(v || '').normalize('NFC').replace(/\s+/g, ' ').trim();
+const DRY_RUN = Symbol('dry-run');
+
+// NCC chưa có thì tạo Nháp; nhóm NCC lấy theo Loại hình.
+async function draftSupplier(c, name, groupName, userId) {
+  let group = (await c.query('SELECT id FROM supplier_groups WHERE lower(name) = lower($1) ORDER BY id LIMIT 1', [groupName])).rows[0];
+  group ||= (await c.query('INSERT INTO supplier_groups (name) VALUES ($1) RETURNING id', [groupName])).rows[0];
+  return (await c.query(
+    `INSERT INTO suppliers (legal_name, group_id, approval_type, status, created_by)
+     VALUES ($1,$2,'ANNUAL','DRAFT',$3) RETURNING id`,
+    [name, group.id, userId],
+  )).rows[0].id;
+}
+
+async function importRow(c, user, item, known) {
+  const name = clean(item.supplierName);
+  const division = clean(item.division).toUpperCase();
+  const serviceDetail = clean(item.serviceDetail);
+  const fail = (message) => ({ row: item.row, supplierName: name, division, status: 'error', message });
+  if (!name || !division || !serviceDetail) return fail('Thiếu tên NCC, Phòng ban hoặc chi tiết dịch vụ.');
+  if (!known.divisions.has(division)) return fail(`Phòng ban ${division} chưa có trong Danh mục.`);
+  if (!user.writeAll && !user.divisions.includes(division)) return fail(`Bạn không được ghi cho Phòng ban ${division}.`);
+  const key = name.toLowerCase();
+  let id = known.suppliers.get(key);
+  let status = 'added';
+  if (!id) {
+    id = await draftSupplier(c, name, clean(item.serviceType) || 'Chưa phân nhóm', user.id);
+    known.suppliers.set(key, id);
+    status = 'new';
+  }
+  const r = await c.query(
+    `INSERT INTO supplier_divisions (supplier_id, division, category, service_type, code_l9, service_detail,
+                                     frequency, cooperation, note, created_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT (division, supplier_id, service_detail) DO NOTHING`,
+    [id, division, ...values({ ...item, serviceDetail }), user.id],
+  );
+  return { row: item.row, supplierName: name, division, status: r.rowCount ? status : 'duplicate' };
+}
+
+supplierDivisionsRouter.post(
+  '/import',
+  requirePermission('supplier_list.manage'),
+  h(async (req, res) => {
+    const b = importSchema.parse(req.body);
+    let results = [];
+    try {
+      await tx(async (c) => {
+        const divisions = await c.query('SELECT code FROM public_divisions WHERE active');
+        const suppliers = await c.query("SELECT id, legal_name FROM suppliers WHERE status NOT IN ('REJECTED','CANCELLED') ORDER BY id DESC");
+        const known = {
+          divisions: new Set(divisions.rows.map((d) => d.code)),
+          suppliers: new Map(suppliers.rows.map((s) => [clean(s.legal_name).toLowerCase(), s.id])),
+        };
+        results = [];
+        for (const item of b.rows) results.push(await importRow(c, req.user, item, known));
+        // Xem trước: chạy y như thật rồi hoàn tác.
+        if (b.dryRun) throw DRY_RUN;
+        await audit(c, req.user.id, 'SUPPLIER_LIST_IMPORT', 'supplier_division', null, null, { rows: results });
+      });
+    } catch (e) {
+      if (e !== DRY_RUN) throw e;
+    }
+    res.json({ results });
+  }),
+);
+
 supplierDivisionsRouter.put(
   '/:id',
   requirePermission('supplier_list.manage'),

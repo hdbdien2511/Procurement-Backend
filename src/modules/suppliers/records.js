@@ -2,7 +2,7 @@
 const { HttpError } = require('../../shared/http');
 
 const TYPES = {
-  supplier: { table: 'suppliers', from: ['PENDING'] },
+  supplier: { table: 'suppliers', from: ['DRAFT', 'PENDING'] },
   supplier_evaluation: { table: 'supplier_evaluations', from: ['OPEN', 'PENDING'] },
 };
 
