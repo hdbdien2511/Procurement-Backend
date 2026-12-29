@@ -2,7 +2,7 @@
 
 // Vai trò duyệt mặc định. Server lấy danh sách thực tế từ quyền `<loại>.approve`; SUPER_ADMIN và ADMIN không bao giờ được duyệt.
 const APPROVER_ROLES = {
-  budget_plan: ['BUDGET_OWNER', 'FAD_BUDGET', 'GROUP_DIRECTOR', 'APPROVER', 'EXECUTIVE'],
+  budget_plan: ['BUDGET_OWNER', 'FAD_BUDGET', 'FAD_BUDGET_APPROVER', 'GROUP_DIRECTOR', 'APPROVER', 'EXECUTIVE'],
   budget_adjustment: ['BUDGET_OWNER', 'FAD_BUDGET_APPROVER', 'FAD_BUDGET', 'APPROVER', 'EXECUTIVE'],
   supplier: ['BMS_MANAGER', 'FAD_SUPPLIER', 'APPROVER', 'EXECUTIVE'],
   supplier_evaluation: ['BMS_MANAGER', 'APPROVER', 'EXECUTIVE'],

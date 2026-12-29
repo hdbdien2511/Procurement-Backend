@@ -19,8 +19,6 @@ const decision = z.object({
   reason: z.string().trim().max(1000).nullish(),
 });
 
-const reviewed = (plan, userId) => (plan.flow || []).some((s) => s.actorId === userId || s.onBehalfOf === userId);
-
 // Luồng có thể chỉ định vai trò xác nhận bản ký.
 const mayConfirm = (plan, user) => {
   const { confirmRole } = planOptions(plan.options);
@@ -38,10 +36,11 @@ async function signedFiles(c, plan) {
 }
 
 // Phần bản ký trong chi tiết phiếu. Người lập hoặc sửa phiếu không tự xác nhận.
+// Người đã duyệt một bước vẫn xác nhận được: quyết định là chữ ký trên văn bản, đây chỉ là ghi nhận.
 async function signingInfo(plan, user, editorIds) {
   const waiting = plan.status === 'CHO_KY';
   const approved = ['APPROVED', 'ACTIVE'].includes(plan.status);
-  const own = [plan.created_by, ...editorIds].includes(user.id) || reviewed(plan, user.id);
+  const own = [plan.created_by, ...editorIds].includes(user.id);
   return {
     signedFiles: waiting || approved ? await signedFiles(pool, plan) : [],
     signing: approved && plan.signed_by
@@ -101,7 +100,6 @@ function registerSigning(router, { loadPlan, editorIds, snapshot }) {
       if ([plan.created_by, ...(await editorIds(c, id))].includes(user.id)) {
         throw new HttpError(403, 'SELF_APPROVAL', 'Không được tự duyệt hồ sơ do chính mình lập hoặc sửa.');
       }
-      if (reviewed(plan, user.id)) throw new HttpError(403, 'ALREADY_APPROVED', 'Bạn đã rà soát phiếu này nên không xác nhận bản ký.');
       if (!mayConfirm(plan, user)) throw new HttpError(403, 'FORBIDDEN_ROLE', 'Luồng này chỉ định vai trò khác xác nhận bản ký.');
       let next = 'APPROVED';
       let comment;
