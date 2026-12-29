@@ -8,6 +8,7 @@ const { h, HttpError } = require('../../shared/http');
 const { MESSAGES, advance, blockReason, assertCanDecide, startFlow, history, record } = require('../workflow/index');
 const { consolidate } = require('./consolidate');
 const { announce } = require('../platform/index');
+const { flowContext } = require('./context');
 const { assertLines } = require('./lines');
 const { codeErrors, lineKey, missingCodes, sumMonths } = require('./validate');
 
@@ -63,7 +64,8 @@ async function loadLines(c, planId) {
             amount::float8 AS amount, currency, fx_rate::float8 AS "fxRate", original_amount::float8 AS "originalAmount",
             expense_type AS "expenseType", monthly::float8[] AS months, attributes,
             (SELECT name FROM public_cost_codes WHERE code = cost_code) AS "costName",
-            (SELECT budget_level FROM public_cost_codes WHERE code = cost_code) AS "budgetLevel"
+            (SELECT budget_level FROM public_cost_codes WHERE code = cost_code) AS "budgetLevel",
+            (SELECT consult_group FROM public_cost_codes WHERE code = cost_code) AS "consultGroup"
      FROM budget_lines WHERE plan_id = $1 ORDER BY id`,
     [planId],
   );
@@ -373,7 +375,12 @@ plansRouter.post(
       const lines = await loadLines(c, id);
       if (!lines.length) throw new HttpError(400, 'NO_LINES', 'Phiếu chưa có dòng dự toán.');
       await assertLines(c, plan.division, lines);
-      const flow = await startFlow(c, 'budget_plan', lines.reduce((sum, l) => sum + l.amount, 0));
+      const flow = await startFlow(c, 'budget_plan', await flowContext(c, {
+        division: plan.division,
+        amount: lines.reduce((sum, l) => sum + l.amount, 0),
+        lines,
+        creatorIds: [plan.created_by, user.id, ...(await editorIds(c, id))],
+      }));
       await c.query(
         "UPDATE budget_plans SET status = 'PENDING', flow = $2, step_index = 0, submitted_at = now() WHERE id = $1",
         [id, JSON.stringify(flow)],

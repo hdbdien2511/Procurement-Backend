@@ -1,14 +1,50 @@
 const { config } = require('../../shared/config');
 const { HttpError } = require('../../shared/http');
-const { MESSAGES, buildFlow, defaultSteps, evaluate, withKinds } = require('./engine');
+const { roleHolders } = require('../identity/index');
+const { MESSAGES, buildFlow, defaultSteps, evaluate, pickTemplate, stamp, withKinds } = require('./engine');
 
-async function getSteps(c, type) {
-  const r = await c.query('SELECT steps FROM workflows WHERE entity_type = $1', [type]);
-  return r.rows[0] ? withKinds(r.rows[0].steps) : defaultSteps(type, config.adHocThreshold);
+async function listTemplates(c, type) {
+  const r = await c.query(
+    `SELECT scope_type AS "scopeType", scope_value AS "scopeValue", steps FROM workflows
+     WHERE entity_type = $1 ORDER BY scope_type, scope_value`,
+    [type],
+  );
+  return r.rows.map((t) => ({ ...t, steps: withKinds(t.steps) }));
 }
 
-async function startFlow(c, type, amount) {
-  return buildFlow(await getSteps(c, type), amount);
+const fallback = (type) => defaultSteps(type, config.adHocThreshold);
+
+// Mẫu mặc định của loại hồ sơ.
+async function getSteps(c, type) {
+  return pickTemplate(await listTemplates(c, type))?.steps || fallback(type);
+}
+
+// Vai trò có nằm trong bất kỳ mẫu nào không.
+async function usesRole(c, type, role) {
+  const all = [await getSteps(c, type), ...(await listTemplates(c, type)).map((t) => t.steps)];
+  return all.some((steps) => steps.some((s) => s.role === role));
+}
+
+// Bước nào không có ai ngoài người lập thì bỏ qua (nếu được phép) hoặc chặn gửi.
+async function withApprovers(c, flow, { division, creatorIds = [] }) {
+  const kept = [];
+  for (const step of flow) {
+    const holders = await roleHolders(c, step.role, division);
+    if (holders.some((id) => !creatorIds.includes(id))) kept.push(step);
+    else if (!step.optional) {
+      throw new HttpError(409, 'NO_APPROVER', `Bước "${step.name}" chưa có người đủ điều kiện duyệt cho Phòng ban ${division}.`);
+    }
+  }
+  return kept;
+}
+
+// context: số tiền, hoặc {amount, division, groupName, hasNew, consultGroups, creatorIds}.
+async function startFlow(c, type, context) {
+  const ctx = typeof context === 'number' ? { amount: context } : context;
+  const template = pickTemplate(await listTemplates(c, type), ctx);
+  let flow = buildFlow(template?.steps || fallback(type), ctx);
+  if (ctx.division) flow = await withApprovers(c, flow, ctx);
+  return stamp(flow, 0);
 }
 
 // Trả về id người ủy quyền nếu duyệt thay, ngược lại null.
@@ -18,4 +54,4 @@ function assertCanDecide(flow, index, user, ctx) {
   return onBehalfOf;
 }
 
-module.exports = { assertCanDecide, getSteps, startFlow };
+module.exports = { assertCanDecide, getSteps, listTemplates, startFlow, usesRole };

@@ -5,6 +5,7 @@ const { assertDivision, authenticate, requirePermission, viewDivisions } = requi
 const { pool, tx } = require('../../shared/db');
 const { E6_MESSAGE, h, HttpError } = require('../../shared/http');
 const { advance, blockReason, assertCanDecide, startFlow, record } = require('../workflow/index');
+const { adjustmentLines, flowContext } = require('./context');
 const { hasEnough, lockActiveLine } = require('./ledger');
 
 const adjustmentsRouter = Router();
@@ -52,7 +53,12 @@ adjustmentsRouter.post(
         const d = await lineDivision(c, tgt);
         if (src === null) assertDivision(user, d);
       }
-      const flow = await startFlow(c, 'budget_adjustment', b.amount);
+      const flow = await startFlow(c, 'budget_adjustment', await flowContext(c, {
+        division: await lineDivision(c, src ?? tgt),
+        amount: b.amount,
+        lines: await adjustmentLines(c, [src, tgt].filter((x) => x !== null)),
+        creatorIds: [user.id],
+      }));
       const r = await c.query(
         `INSERT INTO budget_adjustments (type, source_line_id, target_line_id, amount, reason, created_by, flow)
          VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING id`,

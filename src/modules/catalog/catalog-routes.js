@@ -2,7 +2,7 @@ const { Router } = require('express');
 const { z } = require('zod');
 const { audit } = require('../audit/index');
 const { authenticate, requirePermission } = require('../identity/index');
-const { EXPENSE_TYPES } = require('./codes');
+const { CONSULT_GROUPS, EXPENSE_TYPES } = require('./codes');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
 
@@ -39,8 +39,11 @@ async function saveDivision(c, code, b) {
   }
 }
 
+const consultGroup = z.enum(CONSULT_GROUPS.map((g) => g.code)).nullish();
+
 const createSchema = z.object({
   ...orgFields,
+  consultGroup,
   code: z
     .string()
     .trim()
@@ -49,13 +52,13 @@ const createSchema = z.object({
   name: nameSchema,
   expenseType: z.enum(EXPENSE_TYPES).nullish(),
 });
-const updateSchema = z.object({ ...orgFields, name: nameSchema, active: z.boolean(), expenseType: z.enum(EXPENSE_TYPES).nullish() });
+const updateSchema = z.object({ ...orgFields, consultGroup, name: nameSchema, active: z.boolean(), expenseType: z.enum(EXPENSE_TYPES).nullish() });
 
 catalogRouter.get(
   '/',
   h(async (_req, res) => {
     const list = (table) => {
-      let extra = table === 'cost_codes' ? ', expense_type AS "expenseType", budget_level AS "budgetLevel"' : '';
+      let extra = table === 'cost_codes' ? ', expense_type AS "expenseType", budget_level AS "budgetLevel", consult_group AS "consultGroup"' : '';
       if (table === 'divisions') {
         extra = `, group_name AS "groupName",
           COALESCE((SELECT array_agg(cost_code ORDER BY cost_code) FROM division_cost_codes WHERE division = code), '{}') AS "costCodes"`;
@@ -65,7 +68,7 @@ catalogRouter.get(
     const [divisions, costCodes, costCenters, projects] = await Promise.all(
       ['divisions', 'cost_codes', 'cost_centers', 'projects'].map(list),
     );
-    res.json({ divisions, costCodes, costCenters, projects });
+    res.json({ divisions, costCodes, costCenters, projects, consultGroups: CONSULT_GROUPS });
   }),
 );
 
@@ -81,6 +84,9 @@ catalogRouter.post(
       if (table === 'cost_codes' && b.expenseType) {
         await c.query('UPDATE cost_codes SET expense_type = $2 WHERE code = $1', [b.code, b.expenseType]);
       }
+      if (table === 'cost_codes' && b.consultGroup) {
+        await c.query('UPDATE cost_codes SET consult_group = $2 WHERE code = $1', [b.code, b.consultGroup]);
+      }
       if (table === 'divisions') await saveDivision(c, b.code, b);
       await audit(c, req.user.id, 'CATALOG_CREATE', table, b.code, null, b);
     });
@@ -95,12 +101,15 @@ catalogRouter.put(
     const table = tableOf(req.params.kind);
     const b = updateSchema.parse(req.body);
     await tx(async (c) => {
-      const extra = table === 'cost_codes' ? ', expense_type AS "expenseType"' : '';
+      const extra = table === 'cost_codes' ? ', expense_type AS "expenseType", consult_group AS "consultGroup"' : '';
       const old = await c.query(`SELECT name, active${extra} FROM ${table} WHERE code = $1 FOR UPDATE`, [req.params.code]);
       if (!old.rows[0]) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy mã.');
       await c.query(`UPDATE ${table} SET name = $2, active = $3 WHERE code = $1`, [req.params.code, b.name, b.active]);
       if (table === 'cost_codes' && b.expenseType) {
         await c.query('UPDATE cost_codes SET expense_type = $2 WHERE code = $1', [req.params.code, b.expenseType]);
+      }
+      if (table === 'cost_codes' && b.consultGroup !== undefined) {
+        await c.query('UPDATE cost_codes SET consult_group = $2 WHERE code = $1', [req.params.code, b.consultGroup]);
       }
       if (table === 'divisions') await saveDivision(c, req.params.code, b);
       await audit(c, req.user.id, 'CATALOG_UPDATE', table, req.params.code, old.rows[0], b);

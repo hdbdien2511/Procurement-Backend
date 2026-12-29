@@ -1,5 +1,4 @@
 // Tra cứu người dùng và vai trò cho module khác.
-
 // Người tham gia được nghiệp vụ: đang hoạt động, không phải tài khoản quản trị.
 async function businessUsers(c) {
   const r = await c.query(
@@ -27,4 +26,17 @@ async function roleCodesWith(c, permissions) {
   return r.rows.map((x) => x.role_code);
 }
 
-module.exports = { businessUsers, roleCodesWith, rolesWithPermission };
+// Người đang hoạt động giữ vai trò, trong phạm vi Phòng ban (vai trò đọc toàn công ty thì không xét phạm vi).
+async function roleHolders(c, role, division) {
+  const r = await c.query(
+    `SELECT u.id FROM users u
+     JOIN user_roles ur ON ur.user_id = u.id
+     JOIN roles r ON r.code = ur.role_code AND r.active
+     WHERE u.active AND r.code = $1
+       AND (r.read_all OR EXISTS (SELECT 1 FROM user_scopes s WHERE s.user_id = u.id AND s.division = $2))`,
+    [role, division],
+  );
+  return r.rows.map((x) => x.id);
+}
+
+module.exports = { businessUsers, roleCodesWith, roleHolders, rolesWithPermission };

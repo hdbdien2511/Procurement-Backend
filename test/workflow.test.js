@@ -1,0 +1,45 @@
+// Mẫu luồng theo phạm vi, điều kiện và hạn xử lý. Không cần npm install hay PostgreSQL.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const {
+  DEFAULT_SLA_DAYS, addWorkingDays, advance, buildFlow, pickTemplate, validateSteps,
+} = require('../src/modules/workflow/engine');
+
+const step = (id, extra = {}) => ({ id, name: id, role: 'FAD_BUDGET', kind: 'APPROVE', minAmount: null, ...extra });
+const tpl = (scopeType, scopeValue) => ({ scopeType, scopeValue, steps: [] });
+
+test('chọn mẫu: Phòng ban, rồi Khối, rồi mặc định', () => {
+  const all = [tpl('DEFAULT', ''), tpl('GROUP', 'Khối A'), tpl('DIVISION', 'ITD')];
+  const pick = (ctx) => pickTemplate(all, ctx).scopeType;
+  assert.equal(pick({ division: 'ITD', groupName: 'Khối A' }), 'DIVISION');
+  assert.equal(pick({ division: 'HRD', groupName: 'Khối A' }), 'GROUP');
+  assert.equal(pick({ division: 'HRD', groupName: null }), 'DEFAULT');
+  assert.equal(pickTemplate([], { division: 'HRD' }), null);
+});
+
+test('điều kiện NEW, nhóm thẩm định và ngưỡng cộng dồn', () => {
+  const steps = [step('new', { onlyNew: true }), step('it', { consultGroup: 'IT' }), step('big', { minAmount: 100 }), step('always')];
+  const ids = (ctx) => buildFlow(steps, ctx).map((s) => s.id);
+  assert.deepEqual(ids({ amount: 50 }), ['always']);
+  assert.deepEqual(ids({ amount: 101, hasNew: true, consultGroups: ['IT'] }), ['new', 'it', 'big', 'always']);
+  assert.deepEqual(ids({ amount: 1, consultGroups: ['HR'] }), ['always']);
+});
+
+test('phải còn một bước Phê duyệt không điều kiện', () => {
+  const check = (list, type = 'budget_plan') => validateSteps(type, list, ['FAD_BUDGET'], ['IT']);
+  assert.equal(check([step('a', { consultGroup: 'IT', kind: 'CONTROL' }), step('b')]), null);
+  for (const extra of [{ onlyNew: true }, { consultGroup: 'IT' }, { optional: true }]) assert.ok(check([step('a', extra)]));
+  assert.ok(check([step('a'), step('b', { consultGroup: 'XX' })]));
+  assert.ok(check([step('a', { slaDays: 0 })]));
+  assert.ok(validateSteps('supplier', [step('a'), step('b', { onlyNew: true })], ['FAD_BUDGET']));
+});
+
+test('hạn xử lý tính theo ngày làm việc giờ Việt Nam', () => {
+  // Thứ Sáu 2027-01-01 10:00 giờ Việt Nam.
+  const friday = new Date('2027-01-01T03:00:00Z');
+  assert.equal(addWorkingDays(friday, 1).toISOString(), '2027-01-04T03:00:00.000Z');
+  assert.equal(addWorkingDays(friday, 5).toISOString(), '2027-01-08T03:00:00.000Z');
+  const flow = buildFlow([step('a'), step('b', { slaDays: 1 })], 1);
+  assert.equal(flow[0].slaDays, DEFAULT_SLA_DAYS);
+  assert.equal(advance(flow, 0, 9, null, friday).flow[1].dueAt, '2027-01-04T03:00:00.000Z');
+});

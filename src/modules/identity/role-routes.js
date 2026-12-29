@@ -6,7 +6,7 @@ const { authenticate, requirePermission } = require('./middleware');
 const { APPROVE_TYPES, PERMISSIONS, SYSTEM_ROLES, isSystemRole, validateGrant } = require('./permissions');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
-const { getSteps } = require('../workflow/index');
+const { usesRole } = require('../workflow/index');
 
 const rolesRouter = Router();
 rolesRouter.use(authenticate, requirePermission('role.manage'));
@@ -46,7 +46,7 @@ function assertValid(b) {
 async function assertNotInWorkflow(c, code, permissions) {
   for (const type of APPROVE_TYPES) {
     if (permissions.includes(`${type}.approve`)) continue;
-    if ((await getSteps(c, type)).some((s) => s.role === code)) {
+    if (await usesRole(c, type, code)) {
       throw new HttpError(409, 'ROLE_IN_WORKFLOW', `Vai trò đang nằm trong luồng duyệt ${type}, hãy sửa luồng trước.`);
     }
   }

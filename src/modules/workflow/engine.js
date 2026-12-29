@@ -12,6 +12,13 @@ const MAX_STEPS = 10;
 // Bước Lập là người tạo hồ sơ, không nằm trong cấu hình.
 const STEP_KINDS = ['CONTROL', 'APPROVE'];
 
+// Loại hồ sơ gắn Phòng ban: được đặt mẫu riêng theo Khối/Phòng và điều kiện theo dòng ngân sách.
+const SCOPED_TYPES = ['budget_plan', 'budget_adjustment'];
+const SCOPE_TYPES = ['DEFAULT', 'GROUP', 'DIVISION'];
+// Số ngày làm việc xử lý một bước khi mẫu không khai riêng.
+const DEFAULT_SLA_DAYS = 5;
+const MAX_SLA_DAYS = 60;
+
 // Cấu hình và hồ sơ cũ chưa có kind: bước cuối, và bước không ngưỡng sau cùng, là Phê duyệt; còn lại là Kiểm soát.
 function withKinds(steps) {
   const always = steps.map((s) => s.minAmount).lastIndexOf(null);
@@ -35,7 +42,7 @@ function defaultSteps(type, adHocThreshold) {
 }
 
 // Trả về thông báo lỗi, hoặc null nếu cấu hình hợp lệ.
-function validateSteps(type, steps, allowedRoles) {
+function validateSteps(type, steps, allowedRoles, consultGroups = []) {
   const roles = APPROVER_ROLES[type] && (allowedRoles || APPROVER_ROLES[type]);
   if (!roles) return 'Loại hồ sơ không hợp lệ.';
   if (!Array.isArray(steps) || !steps.length) return 'Luồng cần ít nhất một bước.';
@@ -49,19 +56,53 @@ function validateSteps(type, steps, allowedRoles) {
     if (!roles.includes(s.role)) return `${at}: vai trò ${s.role} không được duyệt loại hồ sơ này.`;
     if (!STEP_KINDS.includes(s.kind)) return `${at}: chọn Kiểm soát hoặc Phê duyệt.`;
     if (s.minAmount !== null && !(Number.isFinite(s.minAmount) && s.minAmount >= 0)) return `${at}: ngưỡng giá trị không hợp lệ.`;
+    if (s.slaDays !== undefined && !(Number.isInteger(s.slaDays) && s.slaDays >= 1 && s.slaDays <= MAX_SLA_DAYS)) {
+      return `${at}: thời hạn xử lý từ 1 đến ${MAX_SLA_DAYS} ngày làm việc.`;
+    }
+    if (!SCOPED_TYPES.includes(type) && (s.onlyNew || s.consultGroup || s.optional)) return `${at}: điều kiện này chỉ dùng cho ngân sách.`;
+    if (s.consultGroup && !consultGroups.includes(s.consultGroup)) return `${at}: nhóm thẩm định không hợp lệ.`;
     if (type === 'supplier_evaluation' && s.minAmount !== null) return `${at}: đánh giá NCC không có giá trị tiền, không đặt ngưỡng.`;
   }
-  if (!steps.some((s) => s.kind === 'APPROVE' && s.minAmount === null)) {
-    return 'Cần ít nhất một bước Phê duyệt không đặt ngưỡng để mọi hồ sơ đều có người phê duyệt.';
+  if (!steps.some((s) => s.kind === 'APPROVE' && s.minAmount === null && !s.onlyNew && !s.consultGroup && !s.optional)) {
+    return 'Cần ít nhất một bước Phê duyệt không đặt điều kiện để mọi hồ sơ đều có người phê duyệt.';
   }
   return null;
 }
 
 // Chụp lại các bước áp dụng cho một hồ sơ, đổi cấu hình sau đó không ảnh hưởng hồ sơ đang chạy.
-function buildFlow(steps, amount) {
+// context: số tiền, hoặc {amount, hasNew, consultGroups}.
+function buildFlow(steps, context) {
+  const { amount, hasNew = false, consultGroups = [] } = typeof context === 'number' ? { amount: context } : context;
   return withKinds(steps)
-    .filter((s) => s.minAmount === null || amount > s.minAmount)
-    .map((s) => ({ id: s.id, name: s.name, role: s.role, kind: s.kind }));
+    .filter((s) => (s.minAmount === null || amount > s.minAmount)
+      && (!s.onlyNew || hasNew)
+      && (!s.consultGroup || consultGroups.includes(s.consultGroup)))
+    .map((s) => ({
+      id: s.id, name: s.name, role: s.role, kind: s.kind, slaDays: s.slaDays || DEFAULT_SLA_DAYS, ...(s.optional ? { optional: true } : {}),
+    }));
+}
+
+// Mẫu cụ thể nhất: Phòng ban, rồi Khối, rồi mặc định. Trả về null nếu chưa cấu hình mẫu nào khớp.
+function pickTemplate(templates, { division, groupName } = {}) {
+  const find = (type, value) => templates.find((t) => t.scopeType === type && t.scopeValue === value);
+  return (division && find('DIVISION', division)) || (groupName && find('GROUP', groupName)) || find('DEFAULT', '') || null;
+}
+
+// Cộng số ngày làm việc, bỏ thứ Bảy, Chủ nhật theo giờ Việt Nam. Chưa trừ ngày lễ.
+function addWorkingDays(from, days) {
+  const d = new Date(from);
+  let left = days;
+  while (left > 0) {
+    d.setTime(d.getTime() + 86400000);
+    const weekday = new Date(d.getTime() + 7 * 3600000).getUTCDay();
+    if (weekday !== 0 && weekday !== 6) left -= 1;
+  }
+  return d;
+}
+
+// Ghi hạn xử lý vào bước đang chờ.
+function stamp(flow, index, now = new Date()) {
+  return flow.map((s, i) => (i === index ? { ...s, dueAt: addWorkingDays(now, s.slaDays || DEFAULT_SLA_DAYS).toISOString() } : s));
 }
 
 // Vai trò xem mọi Phòng ban, dùng khi người gọi không truyền user.globalRoles.
@@ -116,11 +157,13 @@ const MESSAGES = {
 };
 
 // Duyệt bước hiện tại: trả về flow mới, vị trí kế tiếp và cờ hoàn tất.
-function advance(flow, index, userId, onBehalfOf = null) {
-  const next = flow.map((s, i) => (i === index ? { ...s, actorId: userId, ...(onBehalfOf ? { onBehalfOf } : {}) } : s));
+function advance(flow, index, userId, onBehalfOf = null, now = new Date()) {
+  const signed = flow.map((s, i) => (i === index ? { ...s, actorId: userId, ...(onBehalfOf ? { onBehalfOf } : {}) } : s));
+  const next = stamp(signed, index + 1, now);
   return { flow: next, stepIndex: index + 1, done: index + 1 >= next.length };
 }
 
 module.exports = {
-  APPROVER_ROLES, MESSAGES, STEP_KINDS, advance, blockReason, buildFlow, defaultSteps, evaluate, validateSteps, withKinds,
+  APPROVER_ROLES, DEFAULT_SLA_DAYS, MESSAGES, SCOPED_TYPES, SCOPE_TYPES, STEP_KINDS,
+  addWorkingDays, advance, blockReason, buildFlow, defaultSteps, evaluate, pickTemplate, stamp, validateSteps, withKinds,
 };

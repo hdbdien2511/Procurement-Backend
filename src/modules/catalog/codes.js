@@ -2,6 +2,15 @@ const { audit } = require('../audit/index');
 
 const EXPENSE_TYPES = ['BAU', 'NEW'];
 
+// Nhóm thẩm định chuyên môn gắn vào mã chi phí.
+const CONSULT_GROUPS = [
+  { code: 'IT', name: 'Công nghệ thông tin' },
+  { code: 'HR', name: 'Nhân sự' },
+  { code: 'ADM', name: 'Hành chính' },
+  { code: 'COM', name: 'Truyền thông' },
+  { code: 'OPS', name: 'Vận hành' },
+];
+
 async function activeCodes(c) {
   const get = async (table) =>
     new Set((await c.query(`SELECT code FROM ${table} WHERE active`)).rows.map((r) => r.code));
@@ -48,4 +57,4 @@ async function fillBudgetLevel(c, code, budgetLevel) {
   await c.query('UPDATE cost_codes SET budget_level = $2 WHERE code = $1 AND budget_level IS NULL', [code, budgetLevel]);
 }
 
-module.exports = { EXPENSE_TYPES, activeCodes, createCodes, fillBudgetLevel, knownCodes };
+module.exports = { CONSULT_GROUPS, EXPENSE_TYPES, activeCodes, createCodes, fillBudgetLevel, knownCodes };
