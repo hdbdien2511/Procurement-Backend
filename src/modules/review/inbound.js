@@ -116,7 +116,7 @@ async function handle(c, mail) {
     note = 'Ghi vào dòng thời gian.';
   } else if (outcome === 'GUIDANCE') {
     await reply('Hướng dẫn gửi hồ sơ',
-      'Để tạo hồ sơ rà soát, vui lòng đính kèm tệp .docx, .xlsx hoặc .pdf (không gửi liên kết SharePoint/OneDrive).');
+      'Để tạo hồ sơ rà soát, vui lòng đính kèm tệp .docx, .xlsx, .pdf hoặc .msg (không gửi liên kết SharePoint/OneDrive).');
   } else if (outcome === 'CLOSED_CASE') {
     await record('INTERNAL');
     await reply('Hồ sơ đã đóng', `Hồ sơ ${kase.code} đã kết thúc. Vui lòng tạo hồ sơ mới và ghi rõ mã ${kase.code} trong nội dung.`);

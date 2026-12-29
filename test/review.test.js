@@ -77,6 +77,9 @@ const code = (name, data) => checkFile(name, data)?.code || null;
 
 test('chính sách tệp (mục 6, AC-03)', () => {
   assert.equal(code('a.pdf', Buffer.from('%PDF-1.7\nnội dung')), null);
+  const ole = Buffer.from('d0cf11e0a1b11ae1', 'hex');
+  assert.equal(code('a.msg', Buffer.concat([ole, Buffer.from('__substg1.0_0037001F', 'utf16le')])), null);
+  assert.equal(code('a.msg', Buffer.concat([ole, Buffer.alloc(32)])), 'FILE_CONTENT');
   assert.equal(code('a.docx', zip(docx)), null);
   assert.equal(code('A.XLSX', zip(['[Content_Types].xml', 'xl/workbook.xml'])), null);
   for (const name of ['a.exe', 'a.xlsm', 'a.doc', 'a.zip', 'a']) assert.equal(code(name, zip(docx)), 'FILE_TYPE', name);

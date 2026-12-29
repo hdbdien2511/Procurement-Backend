@@ -85,6 +85,7 @@ async function access(user, caseId) {
 async function caseDetail(user, caseId) {
   const { kase, parts, rel } = await access(user, caseId);
   const now = new Date();
+  const source = kase.sourceCaseId ? await repo.getCase(pool, kase.sourceCaseId) : null;
   const files = await repo.filesOf(pool, caseId);
   const decisions = (await pool.query(
     `SELECT d.part, d.round, d.result, d.reason, u.full_name AS "byName", d.decided_at AS at, d.valid, d.published
@@ -103,6 +104,7 @@ async function caseDetail(user, caseId) {
     ...summary(user, kase, parts, rel, now),
     slaHours: SLA_HOURS[kase.docType] || null, urgentReason: kase.urgentReason, neededBy: kase.neededBy, prCode: kase.prCode, budgetCode: kase.budgetCode,
     amount: kase.amount, currency: kase.currency, supplierName: kase.supplierName, mergedInto: kase.mergedInto,
+    source: source && { id: source.id, code: source.code, title: source.title, status: source.status },
     can: {
       supplement: rel.isRequester && submit && open,
       withdraw: rel.isRequester && submit && open,

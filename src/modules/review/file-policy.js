@@ -6,8 +6,12 @@ const TYPES = {
   '.pdf': { mime: 'application/pdf' },
   '.docx': { mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', main: 'word/document.xml' },
   '.xlsx': { mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', main: 'xl/workbook.xml' },
+  '.msg': { mime: 'application/vnd.ms-outlook' },
 };
-const EXTENSIONS = ['.docx', '.xlsx', '.pdf'];
+const EXTENSIONS = ['.docx', '.xlsx', '.pdf', '.msg'];
+// Thư Outlook là tệp OLE có các luồng tên __substg1.0_; nhờ đó không nhầm với .doc, .xls đổi đuôi.
+const OLE = Buffer.from('d0cf11e0a1b11ae1', 'hex');
+const MSG_STREAM = Buffer.from('__substg1.0_', 'utf16le');
 
 const extensionOf = (name) => (/\.[^.]*$/.exec(name)?.[0] || '').toLowerCase();
 
@@ -42,11 +46,12 @@ const fail = (code, message) => ({ code, message });
 function checkFile(name, data) {
   const ext = extensionOf(name);
   const type = TYPES[ext];
-  if (!type) return fail('FILE_TYPE', `Tệp "${name}": chỉ nhận .docx, .xlsx, .pdf.`);
+  if (!type) return fail('FILE_TYPE', `Tệp "${name}": chỉ nhận .docx, .xlsx, .pdf, .msg.`);
   if (name.length > 200) return fail('FILE_NAME', 'Tên tệp dài quá 200 ký tự.');
   if (!data.length) return fail('FILE_EMPTY', `Tệp "${name}" rỗng.`);
   if (data.length > MAX_FILE_BYTES) return fail('FILE_TOO_LARGE', `Tệp "${name}" vượt 25 MB.`);
   const wrong = fail('FILE_CONTENT', `Tệp "${name}": nội dung không đúng định dạng, có thể đã đặt mật khẩu. Vui lòng gửi bản không mã hóa.`);
+  if (ext === '.msg') return data.subarray(0, 8).equals(OLE) && data.includes(MSG_STREAM) ? null : wrong;
   if (ext === '.pdf') {
     if (data.subarray(0, 5).toString('latin1') !== '%PDF-') return wrong;
     if (data.includes('/Encrypt')) return fail('FILE_ENCRYPTED', `Tệp "${name}" có mật khẩu hoặc bị mã hóa. Vui lòng gửi bản không mã hóa.`);

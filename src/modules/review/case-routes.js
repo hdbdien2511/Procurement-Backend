@@ -27,6 +27,8 @@ const newCase = z.object({
   amount: z.number().min(0).max(1e15).nullish(),
   currency: z.enum(['VND', 'USD', 'HKD']).nullish(),
   supplierName: optional(200),
+  sourceCaseId: z.number().int().positive().nullish(),
+  note: optional(5000),
   files,
 });
 

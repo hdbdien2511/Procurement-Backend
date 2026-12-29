@@ -22,20 +22,31 @@ async function nextCode(c, now) {
   return `REV-${year}-${String(r.rows[0].last_no).padStart(4, '0')}`;
 }
 
+// Tờ trình nguồn phải là của chính người đề xuất và chưa bị từ chối, hủy hay gộp.
+async function assertSource(c, actor, b) {
+  const source = await repo.getCase(c, b.sourceCaseId);
+  if (b.docType === 'TO_TRINH' || source.docType !== 'TO_TRINH' || source.requesterId !== actor.id
+    || ['TU_CHOI', 'DA_HUY', 'DA_GOP'].includes(source.status)) {
+    throw new HttpError(400, 'BAD_SOURCE', 'Tờ trình liên quan không hợp lệ.');
+  }
+}
+
 async function createCase(c, actor, b, files, channel = 'PORTAL') {
   const now = new Date();
+  if (b.sourceCaseId) await assertSource(c, actor, b);
   const profile = await userProfile(c, actor.id);
   const code = await nextCode(c, now);
   const r = await c.query(
     `INSERT INTO review_cases (code, doc_type, title, urgent, urgent_reason, needed_by, pr_code, budget_code, amount, currency,
-       supplier_name, requester_id, division, channel)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
+       supplier_name, requester_id, division, channel, source_case_id)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`,
     [code, b.docType || null, b.title, Boolean(b.urgent), b.urgentReason || null, b.neededBy || null, b.prCode || null,
       b.budgetCode || null, b.amount ?? null, b.currency || null, b.supplierName || null, actor.id,
-      profile.department || actor.divisions?.[0] || null, channel],
+      profile.department || actor.divisions?.[0] || null, channel, b.sourceCaseId || null],
   );
   const id = r.rows[0].id;
   await uploads.saveRequesterFiles(c, id, files, { round: 1, uploadedBy: actor.id, channel });
+  if (b.note) await repo.addMessage(c, id, { channel, authorId: actor.id, body: b.note, visibility: 'SHARED' });
   for (const part of REQUIRED_PARTS[b.docType] || []) await repo.insertPart(c, id, part, b.docType, now);
   const kase = await repo.getCase(c, id);
   const parts = await repo.partsOf(c, [id]);
