@@ -140,10 +140,9 @@ plansRouter.get(
     );
     const items = [];
     for (const p of r.rows) {
-      // Chờ bạn xử lý: đến lượt rà soát, hoặc đã có bản ký chờ bạn xác nhận.
-      const confirming = p.status === 'CHO_KY' && can(user, 'budget_plan.apply')
-        && await signingInfo(p, user, await editorIds(pool, p.id)).then((s) => s.canConfirmSigned && s.signedFiles.length > 0);
-      const canDecide = confirming || (p.status === 'PENDING' && !blockReason(p.flow, p.step_index, user, {
+      // Chờ bạn xử lý: đến lượt rà soát, hoặc chờ bạn đính bản ký.
+      const signing = p.status === 'CHO_KY' && (await signingInfo(p, user)).canUploadSigned;
+      const canDecide = signing || (p.status === 'PENDING' && !blockReason(p.flow, p.step_index, user, {
         creatorIds: [p.created_by, ...(await editorIds(pool, p.id))], division: p.division, type: 'budget_plan',
       }));
       items.push({ ...planDto(p), total: p.total, canDecide });
@@ -317,10 +316,7 @@ plansRouter.get(
     res.json({
       ...planDto(plan), versions, lines, approvals, editorIds: editors,
       canDecide: !code, blockedMessage: plan.status === 'PENDING' && code ? MESSAGES[code] : null,
-      ...(await signingInfo({
-        ...plan,
-        signed_date_text: plan.signed_date && plan.signed_date.toLocaleDateString('en-CA'),
-      }, user, editors)),
+      ...(await signingInfo(plan, user)),
     });
   }),
 );
@@ -599,6 +595,6 @@ plansRouter.post(
   }),
 );
 
-registerSigning(plansRouter, { loadPlan, editorIds, snapshot });
+registerSigning(plansRouter, { loadPlan, snapshot });
 
 module.exports = { plansRouter };

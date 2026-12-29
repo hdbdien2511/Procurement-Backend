@@ -20,6 +20,16 @@ async function rolesWithPermission(c, permission) {
   return r.rows;
 }
 
+// Vai trò được đính bản ký ngân sách: người áp dụng, hoặc người lập được phiếu của mọi Phòng ban.
+async function budgetSignerRoles(c) {
+  const r = await c.query(
+    `SELECT DISTINCT r.code, r.name FROM roles r JOIN role_permissions p ON p.role_code = r.code
+     WHERE r.active AND NOT r.is_system
+       AND (p.permission_code = 'budget_plan.apply' OR (p.permission_code = 'budget_plan.edit' AND r.read_all)) ORDER BY r.code`,
+  );
+  return r.rows;
+}
+
 // Vai trò có ít nhất một trong các quyền.
 async function roleCodesWith(c, permissions) {
   const r = await c.query('SELECT DISTINCT role_code FROM role_permissions WHERE permission_code = ANY($1)', [permissions]);
@@ -39,4 +49,4 @@ async function roleHolders(c, role, division) {
   return r.rows.map((x) => x.id);
 }
 
-module.exports = { businessUsers, roleCodesWith, roleHolders, rolesWithPermission };
+module.exports = { budgetSignerRoles, businessUsers, roleCodesWith, roleHolders, rolesWithPermission };

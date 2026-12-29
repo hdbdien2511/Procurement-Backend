@@ -2,7 +2,7 @@
 const { Router } = require('express');
 const { z } = require('zod');
 const { audit } = require('../audit/index');
-const { APPROVE_TYPES, authenticate, requirePermission, roleHolders, rolesWithPermission } = require('../identity/index');
+const { APPROVE_TYPES, authenticate, budgetSignerRoles, requirePermission, roleHolders, rolesWithPermission } = require('../identity/index');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
 const { CONSULT_GROUPS } = require('../catalog/index');
@@ -27,7 +27,7 @@ workflowRouter.get(
         ...(isPlan ? {
           options: await getPlanOptions(pool, {}),
           creatorRoles: await rolesWithPermission(pool, 'budget_plan.edit'),
-          confirmRoles: await rolesWithPermission(pool, 'budget_plan.apply'),
+          confirmRoles: await budgetSignerRoles(pool),
         } : {}),
         roles: roles.map((r) => r.code),
         roleNames: Object.fromEntries(roles.map((r) => [r.code, r.name])),
@@ -70,9 +70,12 @@ const optionsSchema = z.object({
 });
 
 async function assertOptionRoles(c, { creatorRole, confirmRole }) {
-  const has = async (permission, role) => !role || (await rolesWithPermission(c, permission)).some((r) => r.code === role);
-  if (!(await has('budget_plan.edit', creatorRole))) throw new HttpError(400, 'BAD_WORKFLOW', 'Vai trò lập phiếu không có quyền lập ngân sách.');
-  if (!(await has('budget_plan.apply', confirmRole))) throw new HttpError(400, 'BAD_WORKFLOW', 'Vai trò xác nhận bản ký không có quyền áp dụng ngân sách.');
+  if (creatorRole && !(await rolesWithPermission(c, 'budget_plan.edit')).some((r) => r.code === creatorRole)) {
+    throw new HttpError(400, 'BAD_WORKFLOW', 'Vai trò lập phiếu không có quyền lập ngân sách.');
+  }
+  if (confirmRole && !(await budgetSignerRoles(c)).some((r) => r.code === confirmRole)) {
+    throw new HttpError(400, 'BAD_WORKFLOW', 'Vai trò đính bản ký phải là vai trò FAD ngân sách.');
+  }
 }
 
 const auditId = (type, { scopeType, scopeValue }) => (scopeType === 'DEFAULT' ? type : `${type}:${scopeType}:${scopeValue}`);
@@ -152,7 +155,7 @@ workflowRouter.get(
         for (const division of divisions) creators[code].push({ division, names: await holdersIn(code, division) });
       }
       confirmers = {};
-      for (const { code } of await rolesWithPermission(pool, 'budget_plan.apply')) confirmers[code] = await holdersIn(code, null);
+      for (const { code } of await budgetSignerRoles(pool)) confirmers[code] = await holdersIn(code, null);
     }
     res.json({ holders, confirmers, creators });
   }),
