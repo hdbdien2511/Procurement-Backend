@@ -30,6 +30,12 @@ const DEAD_SOURCE = ['TU_CHOI', 'DA_HUY', 'DA_GOP', 'KHONG_DUYET'];
 // Hợp đồng, phụ lục rà soát song song được, nhưng chưa xác nhận đã ký khi tờ trình liên quan chưa ký duyệt.
 const blocksSigning = (source) => Boolean(source) && source.status !== 'DA_KY_DUYET';
 
+// Quyền gửi và xác nhận tách giữa tờ trình và hợp đồng, phụ lục.
+const SUBMIT = ['review.submit', 'review.submit_contract'];
+const CONFIRM = ['review.confirm', 'review.confirm_contract'];
+const submitPermission = (docType) => SUBMIT[docType === 'TO_TRINH' ? 0 : 1];
+const confirmPermission = (docType) => CONFIRM[docType === 'TO_TRINH' ? 0 : 1];
+
 const financeRole = (docType) => (docType === 'TO_TRINH' ? 'FAD_CHECKER_1' : 'FAD_ACCOUNTANT');
 
 // Người dùng có được nhận và kết luận loại phiếu này không (chưa xét người đề xuất).
@@ -46,7 +52,7 @@ function relation(user, requesterId, docType, parts, status) {
   const coordinator = has('review.coordinate');
   const auditor = has('review.audit');
   // Người xác nhận bản ký chỉ cần thấy hồ sơ đã qua rà soát.
-  const confirmer = has('review.confirm') && ['DAT_YEU_CAU', 'DA_KY_DUYET', 'KHONG_DUYET'].includes(status);
+  const confirmer = has(confirmPermission(docType)) && ['DAT_YEU_CAU', 'DA_KY_DUYET', 'KHONG_DUYET'].includes(status);
   const reviewer = !isRequester && parts.some((p) => eligible(user, p.part, docType));
   return { isRequester, coordinator, auditor, reviewer, confirmer, canView: isRequester || coordinator || auditor || reviewer || confirmer };
 }
@@ -62,6 +68,6 @@ function fileSet(files, round) {
 const versionLabel = (f) => `v${f.round}.${f.seq}`;
 
 module.exports = {
-  DEAD_SOURCE, DOC_CODES, DOC_TYPES, OPEN_PARTS, OPEN_STATUSES, PART_LABELS, REQUIRED_PARTS, RESULT_STATUS, SLA_HOURS,
+  CONFIRM, SUBMIT, confirmPermission, submitPermission, DEAD_SOURCE, DOC_CODES, DOC_TYPES, OPEN_PARTS, OPEN_STATUSES, PART_LABELS, REQUIRED_PARTS, RESULT_STATUS, SLA_HOURS,
   STATUS_LABELS, aggregate, blocksSigning, eligible, fileSet, financeRole, relation, versionLabel,
 };

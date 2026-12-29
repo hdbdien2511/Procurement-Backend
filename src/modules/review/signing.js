@@ -4,7 +4,7 @@ const { userProfile, usersWithPermission } = require('../identity/index');
 const { HttpError } = require('../../shared/http');
 const notify = require('./notify');
 const repo = require('./repo');
-const { blocksSigning } = require('./rules');
+const { blocksSigning, confirmPermission } = require('./rules');
 const uploads = require('./uploads');
 
 const { badState, forbidden, log } = repo;
@@ -16,7 +16,7 @@ async function addSignedFiles(c, actor, caseId, files) {
   if (kase.status !== WAITING) throw badState('Chỉ đính bản ký khi hồ sơ đã đạt rà soát và đang chờ ký.');
   await uploads.saveSignedFiles(c, kase, files, actor.id);
   await log(c, actor.id, 'SIGNED_UPLOAD', caseId, { files: files.map((f) => ({ name: f.name, sha256: f.sha256 })) });
-  for (const u of await usersWithPermission(c, 'review.confirm')) {
+  for (const u of await usersWithPermission(c, confirmPermission(kase.docType))) {
     if (u.id === kase.requesterId) continue;
     await notify.enqueue(c, { to: u, kase, subject: 'Bản ký chờ xác nhận', body: `Hồ sơ ${kase.code} đã đính bản ký, chờ xác nhận.` });
   }
@@ -74,7 +74,7 @@ const OUTCOMES = {
 
 async function confirmSigning(c, actor, caseId, b) {
   const kase = await repo.lockCase(c, caseId);
-  if (!actor.permissions.includes('review.confirm') || kase.requesterId === actor.id) {
+  if (!actor.permissions.includes(confirmPermission(kase.docType)) || kase.requesterId === actor.id) {
     throw forbidden('Không xác nhận bản ký của hồ sơ do chính mình đề xuất.');
   }
   if (kase.status !== WAITING) throw badState('Hồ sơ không ở trạng thái chờ ký.');

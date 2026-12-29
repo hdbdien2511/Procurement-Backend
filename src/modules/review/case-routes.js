@@ -10,7 +10,7 @@ const { load } = require('./mail-store');
 const queries = require('./queries');
 const repo = require('./repo');
 const signing = require('./signing');
-const { DOC_CODES, DOC_TYPES } = require('./rules');
+const { CONFIRM, DOC_CODES, DOC_TYPES, SUBMIT, submitPermission } = require('./rules');
 const uploads = require('./uploads');
 
 const files = z.array(z.object({ name: z.string().min(1).max(255), contentBase64: z.string().min(1) })).min(1).max(20);
@@ -51,8 +51,11 @@ function registerCaseRoutes(router) {
     res.json(await queries.listCases(req.user, q));
   }));
 
-  router.post('/cases', requirePermission('review.submit'), wrap(async (req, res) => {
+  router.post('/cases', requirePermission(...SUBMIT), wrap(async (req, res) => {
     const b = newCase.parse(req.body);
+    if (!req.user.permissions.includes(submitPermission(b.docType))) {
+      throw new HttpError(403, 'FORBIDDEN', 'Bạn không có quyền gửi loại hồ sơ này.');
+    }
     if (b.urgent && !b.urgentReason) throw new HttpError(400, 'VALIDATION', 'Hồ sơ khẩn phải có lý do.');
     const prepared = await uploads.prepare(b.files);
     const kase = await tx((c) => cases.createCase(c, req.user, b, prepared));
@@ -66,7 +69,7 @@ function registerCaseRoutes(router) {
     res.json(detail);
   }));
 
-  router.post('/cases/:id/versions', requirePermission('review.submit'), wrap(async (req, res) => {
+  router.post('/cases/:id/versions', requirePermission(...SUBMIT), wrap(async (req, res) => {
     const id = idOf(req.params.id);
     const b = z.object({ files, note: optional(5000) }).parse(req.body);
     const prepared = await uploads.prepare(b.files);
@@ -82,7 +85,7 @@ function registerCaseRoutes(router) {
     res.status(201).json({ ok: true });
   }));
 
-  router.post('/cases/:id/signed-files', requirePermission('review.submit'), wrap(async (req, res) => {
+  router.post('/cases/:id/signed-files', requirePermission(...SUBMIT), wrap(async (req, res) => {
     const id = idOf(req.params.id);
     const b = z.object({ files }).parse(req.body);
     const prepared = await uploads.prepare(b.files);
@@ -90,7 +93,7 @@ function registerCaseRoutes(router) {
     res.status(201).json({ ok: true });
   }));
 
-  router.post('/cases/:id/signing', requirePermission('review.confirm'), wrap(async (req, res) => {
+  router.post('/cases/:id/signing', requirePermission(...CONFIRM), wrap(async (req, res) => {
     const id = idOf(req.params.id);
     const b = z.object({
       decision: z.enum(['APPROVE', 'RETURN', 'REJECT']),
@@ -108,7 +111,7 @@ function registerCaseRoutes(router) {
     res.json({ status });
   }));
 
-  router.post('/cases/:id/comments', requirePermission('review.submit', ...REVIEWERS, 'review.coordinate'), wrap(async (req, res) => {
+  router.post('/cases/:id/comments', requirePermission(...SUBMIT, ...REVIEWERS, 'review.coordinate'), wrap(async (req, res) => {
     const id = idOf(req.params.id);
     const b = z.object({
       body: z.string().trim().min(1).max(5000),
@@ -132,7 +135,7 @@ function registerCaseRoutes(router) {
     res.status(201).json({ ok: true });
   }));
 
-  router.post('/cases/:id/withdraw', requirePermission('review.submit'), wrap(async (req, res) => {
+  router.post('/cases/:id/withdraw', requirePermission(...SUBMIT), wrap(async (req, res) => {
     const id = idOf(req.params.id);
     const b = reasonBody.parse(req.body);
     await tx((c) => cases.withdraw(c, req.user, id, b.reason));

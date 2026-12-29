@@ -2,7 +2,7 @@
 const { pool } = require('../../shared/db');
 const { HttpError } = require('../../shared/http');
 const repo = require('./repo');
-const { OPEN_PARTS, OPEN_STATUSES, REQUIRED_PARTS, eligible, relation, versionLabel, SLA_HOURS, blocksSigning } = require('./rules');
+const { OPEN_PARTS, OPEN_STATUSES, REQUIRED_PARTS, eligible, relation, versionLabel, SLA_HOURS, blocksSigning, CONFIRM, SUBMIT } = require('./rules');
 const { businessHoursBetween } = require('./sla');
 
 const PART_COUNT = new Set(Object.values(REQUIRED_PARTS).flat()).size;
@@ -57,7 +57,7 @@ async function listCases(user, { scope, status, docType }) {
   const params = [];
   const add = (sql, value) => { params.push(value); where.push(sql.replace('?', `$${params.length}`)); };
   if (scope === 'mine') add('k.requester_id = ?', user.id);
-  const waiting = user.permissions.includes('review.confirm') ? ['DAT_YEU_CAU'] : [];
+  const waiting = CONFIRM.some((p) => user.permissions.includes(p)) ? ['DAT_YEU_CAU'] : [];
   if (scope === 'queue') add('k.status = ANY(?)', [...OPEN_STATUSES, ...waiting]);
   if (status) add('k.status = ?', status);
   if (docType) add('k.doc_type = ?', docType);
@@ -103,7 +103,7 @@ async function caseDetail(user, caseId) {
   )).rows;
   const open = OPEN_STATUSES.includes(kase.status);
   const hasDecision = decisions.some((d) => d.valid);
-  const submit = user.permissions.includes('review.submit');
+  const submit = SUBMIT.some((p) => user.permissions.includes(p));
   return {
     ...summary(user, kase, parts, rel, now),
     slaHours: SLA_HOURS[kase.docType] || null, urgentReason: kase.urgentReason, neededBy: kase.neededBy, prCode: kase.prCode, budgetCode: kase.budgetCode,

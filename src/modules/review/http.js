@@ -3,7 +3,9 @@ const { pool } = require('../../shared/db');
 const { h } = require('../../shared/http');
 const repo = require('./repo');
 
-const ANY = ['review.submit', 'review.finance', 'review.legal', 'review.coordinate', 'review.audit', 'review.confirm'];
+const { CONFIRM, SUBMIT } = require('./rules');
+
+const ANY = [...SUBMIT, ...CONFIRM, 'review.finance', 'review.legal', 'review.coordinate', 'review.audit'];
 const REVIEWERS = ['review.finance', 'review.legal'];
 
 const idOf = (value) => z.coerce.number().int().positive().parse(value);

@@ -19,6 +19,8 @@ const decision = z.object({
   reason: z.string().trim().max(1000).nullish(),
 });
 
+const reviewed = (plan, userId) => (plan.flow || []).some((s) => s.actorId === userId || s.onBehalfOf === userId);
+
 async function signedFiles(c, plan) {
   const r = await c.query(
     `SELECT f.id, f.name, f.size, f.created_at AS "createdAt", u.full_name AS "uploadedByName"
@@ -33,7 +35,7 @@ async function signedFiles(c, plan) {
 async function signingInfo(plan, user, editorIds) {
   const waiting = plan.status === 'CHO_KY';
   const approved = ['APPROVED', 'ACTIVE'].includes(plan.status);
-  const own = [plan.created_by, ...editorIds].includes(user.id);
+  const own = [plan.created_by, ...editorIds].includes(user.id) || reviewed(plan, user.id);
   return {
     signedFiles: waiting || approved ? await signedFiles(pool, plan) : [],
     signing: approved && plan.signed_by
@@ -93,6 +95,7 @@ function registerSigning(router, { loadPlan, editorIds, snapshot }) {
       if ([plan.created_by, ...(await editorIds(c, id))].includes(user.id)) {
         throw new HttpError(403, 'SELF_APPROVAL', 'Không được tự duyệt hồ sơ do chính mình lập hoặc sửa.');
       }
+      if (reviewed(plan, user.id)) throw new HttpError(403, 'ALREADY_APPROVED', 'Bạn đã rà soát phiếu này nên không xác nhận bản ký.');
       let next = 'APPROVED';
       let comment;
       if (b.decision === 'APPROVE') {
@@ -114,7 +117,7 @@ function registerSigning(router, { loadPlan, editorIds, snapshot }) {
         await snapshot(c, id, user.id, comment);
         await c.query('UPDATE budget_plans SET status = $2 WHERE id = $1', [id, next]);
       }
-      await record(c, { type: 'budget_plan', id, step: 'FAD_BUDGET', actorId: user.id, decision: b.decision, comment, kind: 'CONTROL' });
+      await record(c, { type: 'budget_plan', id, step: 'FAD_BUDGET_APPROVER', actorId: user.id, decision: b.decision, comment, kind: 'CONTROL' });
       await audit(c, user.id, `PLAN_SIGNING_${b.decision}`, 'budget_plan', id, { status: 'CHO_KY' }, { status: next });
       return next;
     });

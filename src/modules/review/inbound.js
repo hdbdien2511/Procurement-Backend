@@ -9,7 +9,7 @@ const { attachments, codeInSubject, decideInbound, isAutomatic } = require('./in
 const { load } = require('./mail-store');
 const notify = require('./notify');
 const repo = require('./repo');
-const { OPEN_STATUSES } = require('./rules');
+const { OPEN_STATUSES, SUBMIT } = require('./rules');
 const uploads = require('./uploads');
 
 const NOTES = {
@@ -73,7 +73,7 @@ async function handle(c, mail) {
     member: Boolean(kase && user && (isRequester || parts.some((p) => p.assigneeId === user.id)
       || user.permissions.includes('review.coordinate'))),
     caseClosed: Boolean(kase && !OPEN_STATUSES.includes(kase.status)),
-    canSubmit: Boolean(user?.permissions.includes('review.submit')),
+    canSubmit: Boolean(user && SUBMIT.some((p) => user.permissions.includes(p))),
     hasFiles: files.length > 0,
   };
   let outcome = decideInbound(facts);
