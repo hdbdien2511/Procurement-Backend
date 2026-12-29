@@ -3,7 +3,7 @@ const { HttpError } = require('../../shared/http');
 const { userAccess, userProfile } = require('../identity/index');
 const notify = require('./notify');
 const repo = require('./repo');
-const { DOC_TYPES, PART_LABELS, RESULT_STATUS, STATUS_LABELS, aggregate, eligible, fileSet } = require('./rules');
+const { DOC_TYPES, PART_LABELS, RESULT_STATUS, STATUS_LABELS, aggregate, blocksPass, eligible, fileSet } = require('./rules');
 const { renderTemplate } = require('./templates');
 
 const { badState, forbidden, log } = repo;
@@ -147,6 +147,9 @@ async function release(c, kase, status) {
 async function decide(c, actor, partId, b) {
   const { kase, parts, part } = await lockPart(c, partId);
   checkDecision(actor, kase, part, b.round);
+  if (blocksPass(b.result, await repo.sourceOf(c, kase))) {
+    throw new HttpError(409, 'SOURCE_NOT_PASSED', 'Tờ trình liên quan chưa đạt rà soát nên chưa kết luận Đạt được. Bạn vẫn có thể Yêu cầu bổ sung hoặc Từ chối.');
+  }
   const reason = (b.reason || '').trim();
   if (b.result !== 'DAT' && reason.length < 10) {
     throw new HttpError(400, 'REASON_REQUIRED', 'Cần ghi lý do tối thiểu 10 ký tự.');

@@ -85,7 +85,7 @@ async function access(user, caseId) {
 async function caseDetail(user, caseId) {
   const { kase, parts, rel } = await access(user, caseId);
   const now = new Date();
-  const source = kase.sourceCaseId ? await repo.getCase(pool, kase.sourceCaseId) : null;
+  const source = await repo.sourceOf(pool, kase);
   const files = await repo.filesOf(pool, caseId);
   const decisions = (await pool.query(
     `SELECT d.part, d.round, d.result, d.reason, u.full_name AS "byName", d.decided_at AS at, d.valid, d.published

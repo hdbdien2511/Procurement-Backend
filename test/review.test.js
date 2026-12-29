@@ -12,6 +12,14 @@ const { createMailer } = require('../src/modules/review/mail-adapter');
 const { signV4 } = require('../src/shared/storage');
 const { validateGrant } = require('../src/modules/identity/permissions');
 
+test('hợp đồng chỉ Đạt khi tờ trình liên quan đã đạt', () => {
+  const { blocksPass } = require('../src/modules/review/rules');
+  assert.equal(blocksPass('DAT', null), false);
+  assert.equal(blocksPass('DAT', { status: 'DANG_REVIEW' }), true);
+  assert.equal(blocksPass('DAT', { status: 'DAT_YEU_CAU' }), false);
+  assert.equal(blocksPass('BO_SUNG', { status: 'DANG_REVIEW' }), false);
+});
+
 test('tổng hợp kết luận (mục 4.1, AC-07, AC-08)', () => {
   assert.equal(aggregate(['DAT', 'DANG_XEM']), 'DANG_REVIEW');
   assert.equal(aggregate(['BO_SUNG', 'CHO_NHAN']), 'DANG_REVIEW');

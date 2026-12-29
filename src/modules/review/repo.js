@@ -23,6 +23,14 @@ async function getCase(c, id) {
   return row;
 }
 
+// Tờ trình nguồn của hợp đồng; đã gộp thì lấy hồ sơ nhận gộp.
+async function sourceOf(c, kase) {
+  if (!kase.sourceCaseId) return null;
+  let source = await getCase(c, kase.sourceCaseId);
+  while (source.status === 'DA_GOP' && source.mergedInto) source = await getCase(c, source.mergedInto);
+  return source;
+}
+
 // Mọi thao tác ghi khóa dòng hồ sơ trước để tuần tự hóa kết luận, phiên bản và gộp.
 async function lockCase(c, id) {
   const r = await c.query('SELECT id FROM review_cases WHERE id = $1 FOR UPDATE', [id]);
@@ -94,6 +102,6 @@ const forbidden = (message = 'Bạn không có quyền với hồ sơ này.') =>
 const badState = (message = 'Trạng thái hồ sơ không cho phép thao tác này.') => new HttpError(409, 'BAD_STATE', message);
 
 module.exports = {
-  CASE, addMessage, badState, closeParts, filesOf, forbidden, getCase, holidays, insertPart, lockCase, log, partsOf,
+  CASE, addMessage, badState, closeParts, filesOf, forbidden, getCase, sourceOf, holidays, insertPart, lockCase, log, partsOf,
   resetParts, setStatus,
 };

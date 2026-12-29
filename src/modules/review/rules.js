@@ -25,6 +25,9 @@ function aggregate(statuses) {
   return statuses.every((s) => s === 'DAT') ? 'DAT_YEU_CAU' : 'DANG_REVIEW';
 }
 
+// Hợp đồng, phụ lục soát song song được, nhưng chưa được Đạt khi tờ trình liên quan chưa đạt.
+const blocksPass = (result, source) => result === 'DAT' && Boolean(source) && source.status !== 'DAT_YEU_CAU';
+
 const financeRole = (docType) => (docType === 'TO_TRINH' ? 'FAD_CHECKER_1' : 'FAD_ACCOUNTANT');
 
 // Người dùng có được nhận và kết luận loại phiếu này không (chưa xét người đề xuất).
@@ -56,5 +59,5 @@ const versionLabel = (f) => `v${f.round}.${f.seq}`;
 
 module.exports = {
   DOC_CODES, DOC_TYPES, OPEN_PARTS, OPEN_STATUSES, PART_LABELS, REQUIRED_PARTS, RESULT_STATUS, SLA_HOURS,
-  STATUS_LABELS, aggregate, eligible, fileSet, financeRole, relation, versionLabel,
+  STATUS_LABELS, aggregate, blocksPass, eligible, fileSet, financeRole, relation, versionLabel,
 };
