@@ -122,7 +122,13 @@ workflowRouter.get(
       const lists = await Promise.all((await rolesWithPermission(pool, 'budget_plan.apply')).map((r) => holdersIn(r.code, null)));
       confirmers = [...new Set(lists.flat())];
     }
-    res.json({ holders, confirmers });
+    // Đầu luồng cố định của phiếu dự toán: ai lập ở từng Phòng ban.
+    let creators = null;
+    if (type === 'budget_plan') {
+      creators = [];
+      for (const division of divisions) creators.push({ division, names: await holdersIn('REQUESTER', division) });
+    }
+    res.json({ holders, confirmers, creators });
   }),
 );
 
