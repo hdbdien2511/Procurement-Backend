@@ -33,4 +33,8 @@ function codeErrors(codes, division, line) {
   return errors;
 }
 
-module.exports = { codeErrors, expenseTypeOf, lineKey, missingCodes, sumMonths };
+// Mỗi Phòng ban một phiếu còn hiệu lực mỗi năm; phiếu bị trả lại thì phiếu mới được thay thế.
+// existing: phiếu chưa hủy cùng Phòng ban, năm.
+const planSlot = (existing) => (!existing ? 'free' : existing.status === 'RETURNED' ? 'replace' : 'taken');
+
+module.exports = { planSlot, codeErrors, expenseTypeOf, lineKey, missingCodes, sumMonths };

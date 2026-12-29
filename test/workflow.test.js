@@ -45,3 +45,10 @@ test('hạn xử lý tính theo ngày làm việc giờ Việt Nam', () => {
   assert.equal(flow[0].slaDays, DEFAULT_SLA_DAYS);
   assert.equal(advance(flow, 0, 9, null, friday).flow[1].dueAt, '2027-01-04T03:00:00.000Z');
 });
+
+test('phiếu bị trả lại được thay bằng phiếu mới, phiếu khác thì chặn', () => {
+  const { planSlot } = require('../src/modules/budget/validate');
+  assert.equal(planSlot(undefined), 'free');
+  assert.equal(planSlot({ status: 'RETURNED' }), 'replace');
+  for (const status of ['DRAFT', 'PENDING', 'CHO_KY', 'APPROVED', 'ACTIVE']) assert.equal(planSlot({ status }), 'taken');
+});

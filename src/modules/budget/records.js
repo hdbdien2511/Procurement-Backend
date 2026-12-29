@@ -1,5 +1,6 @@
 // Hủy hồ sơ lỗi của module ngân sách. Chỉ hồ sơ chưa duyệt xong: chưa ghi sổ nên không đổi số liệu.
 const { HttpError } = require('../../shared/http');
+const { planSlot } = require('./validate');
 
 const TYPES = {
   budget_plan: { table: 'budget_plans', from: ['DRAFT', 'PENDING', 'RETURNED', 'CHO_KY'] },
@@ -17,4 +18,20 @@ async function cancelRecord(c, type, id, reason) {
   return row.status;
 }
 
-module.exports = { RECORD_TYPES: Object.keys(TYPES), cancelRecord };
+// Mỗi Phòng ban một phiếu còn hiệu lực mỗi năm. Phiếu bị trả lại thì được thay bằng phiếu mới: chuyển Đã hủy, vẫn giữ để tra cứu.
+// Trả về id phiếu bị thay, hoặc null nếu chưa có phiếu nào.
+async function replaceReturned(c, year, division) {
+  const row = (await c.query(
+    "SELECT id, status FROM budget_plans WHERE year = $1 AND division = $2 AND status <> 'CANCELLED' FOR UPDATE",
+    [year, division],
+  )).rows[0];
+  const slot = planSlot(row);
+  if (slot === 'free') return null;
+  if (slot === 'taken') {
+    throw new HttpError(409, 'DUPLICATE', `Phòng ban ${division} đã có phiếu năm ${year} (phiếu #${row.id}).`);
+  }
+  await c.query("UPDATE budget_plans SET status = 'CANCELLED' WHERE id = $1", [row.id]);
+  return row.id;
+}
+
+module.exports = { RECORD_TYPES: Object.keys(TYPES), cancelRecord, replaceReturned };

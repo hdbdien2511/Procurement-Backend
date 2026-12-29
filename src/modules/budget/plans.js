@@ -10,7 +10,8 @@ const { consolidate } = require('./consolidate');
 const { announce } = require('../platform/index');
 const { flowContext } = require('./context');
 const { assertLines } = require('./lines');
-const { codeErrors, lineKey, missingCodes, sumMonths } = require('./validate');
+const { codeErrors, lineKey, missingCodes, sumMonths, planSlot } = require('./validate');
+const { replaceReturned } = require('./records');
 const { registerSigning, signingInfo } = require('./signing');
 
 const plansRouter = Router();
@@ -84,11 +85,12 @@ async function snapshot(c, planId, userId, reason) {
 
 const editorIds = (c, planId) => actorsOf(c, 'budget_plan', planId, EDIT_ACTIONS);
 
-async function assertNoPlan(c, year, division) {
-  const r = await c.query('SELECT id FROM budget_plans WHERE year = $1 AND division = $2 AND status <> \'CANCELLED\'', [year, division]);
-  if (r.rows[0]) {
-    throw new HttpError(409, 'DUPLICATE', `Phòng ban ${division} đã có phiếu năm ${year} (phiếu #${r.rows[0].id}).`);
-  }
+async function freeSlot(c, year, division, userId) {
+  const id = await replaceReturned(c, year, division);
+  if (!id) return;
+  const reason = 'Được thay bằng phiếu mới.';
+  await record(c, { type: 'budget_plan', id, step: 'REQUESTER', actorId: userId, decision: 'CANCEL', comment: reason });
+  await audit(c, userId, 'PLAN_REPLACED', 'budget_plan', id, { status: 'RETURNED' }, { status: 'CANCELLED', reason });
 }
 
 function planDto(p) {
@@ -159,7 +161,7 @@ plansRouter.post(
     assertWriteDivision(user, body.division);
     const id = await tx(async (c) => {
       await assertLines(c, body.division, body.lines);
-      await assertNoPlan(c, body.year, body.division);
+      await freeSlot(c, body.year, body.division, user.id);
       const r = await c.query(
         'INSERT INTO budget_plans (year, division, note, created_by) VALUES ($1,$2,$3,$4) RETURNING id',
         [body.year, body.division, body.note || null, user.id],
@@ -184,7 +186,7 @@ plansRouter.post(
       assertWriteDivision(user, src.division);
       const lines = await loadLines(c, src.id);
       await assertLines(c, src.division, lines);
-      await assertNoPlan(c, body.year, src.division);
+      await freeSlot(c, body.year, src.division, user.id);
       const r = await c.query(
         'INSERT INTO budget_plans (year, division, note, created_by) VALUES ($1,$2,$3,$4) RETURNING id',
         [body.year, src.division, `Kế thừa từ phiếu #${src.id} (${src.year})`, user.id],
@@ -542,13 +544,15 @@ plansRouter.post(
         groups.get(group).total += priced ? priced.amount : 0;
       });
       for (const g of groups.values()) {
-        const r = await c.query('SELECT id FROM budget_plans WHERE year = $1 AND division = $2 AND status <> \'CANCELLED\'', [g.year, g.division]);
-        if (r.rows[0]) {
+        const r = await c.query('SELECT id, status FROM budget_plans WHERE year = $1 AND division = $2 AND status <> \'CANCELLED\'', [g.year, g.division]);
+        const slot = planSlot(r.rows[0]);
+        if (slot === 'replace') g.replaces = r.rows[0].id;
+        else if (slot === 'taken') {
           errors.push({ row: null, message: `Phòng ban ${g.division} đã có phiếu năm ${g.year} (phiếu #${r.rows[0].id})` });
         }
       }
       const plans = [...groups.values()].map((g) => ({
-        year: g.year, division: g.division, lineCount: g.lines.length, total: g.total,
+        year: g.year, division: g.division, lineCount: g.lines.length, total: g.total, replaces: g.replaces,
       }));
       const newCodes = { costCodes: missing.costCodes.map((x) => x.code), costCenters: missing.costCenters };
       if (errors.length || body.dryRun) return { errors, plans, newCodes, created: false };
@@ -560,6 +564,7 @@ plansRouter.post(
         }
       }
       for (const [i, g] of [...groups.values()].entries()) {
+        await freeSlot(c, g.year, g.division, user.id);
         const r = await c.query(
           'INSERT INTO budget_plans (year, division, note, created_by) VALUES ($1,$2,$3,$4) RETURNING id',
           [g.year, g.division, 'Nạp từ file', user.id],
