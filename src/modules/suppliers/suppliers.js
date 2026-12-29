@@ -4,7 +4,7 @@ const { audit } = require('../audit/index');
 const { authenticate, requirePermission } = require('../identity/index');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
-const { advance, blockReason, assertCanDecide, startFlow, history, record } = require('../workflow/index');
+const { advance, blockReason, assertCanDecide, startFlow, describeFlow, history, record } = require('../workflow/index');
 
 const suppliersRouter = Router();
 suppliersRouter.use(authenticate);
@@ -165,6 +165,34 @@ suppliersRouter.put(
       await audit(c, req.user.id, 'SUPPLIER_SUBMIT', 'supplier', id, { status: 'DRAFT' }, b);
     });
     res.json({ ok: true });
+  }),
+);
+
+// Quy trình dự kiến trước khi gửi hồ sơ.
+suppliersRouter.post(
+  '/route-preview',
+  requirePermission('supplier.create'),
+  h(async (req, res) => {
+    const b = z.object({ approvalType: z.enum(['ANNUAL', 'AD_HOC']), linkedValue: z.number().min(0).max(1e15).nullish() }).parse(req.body);
+    const flow = await startFlow(pool, 'supplier', b.approvalType === 'AD_HOC' ? b.linkedValue || 0 : 0);
+    const steps = await describeFlow(pool, flow, { status: 'DRAFT', creatorIds: [req.user.id], user: req.user, type: 'supplier' });
+    res.json({ preview: true, problem: null, status: 'DRAFT', steps });
+  }),
+);
+
+suppliersRouter.get(
+  '/:id/route',
+  requirePermission('supplier.view'),
+  h(async (req, res) => {
+    const id = z.coerce.number().int().parse(req.params.id);
+    const s = (await pool.query('SELECT flow, step_index, status, created_by, approval_type, linked_value FROM suppliers WHERE id = $1', [id])).rows[0];
+    if (!s) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy nhà cung cấp.');
+    const preview = s.status === 'DRAFT';
+    const flow = preview ? await startFlow(pool, 'supplier', s.approval_type === 'AD_HOC' ? Number(s.linked_value) : 0) : s.flow;
+    const steps = await describeFlow(pool, flow, {
+      status: s.status, stepIndex: preview ? 0 : s.step_index, creatorIds: preview ? [] : [s.created_by], user: req.user, type: 'supplier',
+    });
+    res.json({ preview, problem: null, status: s.status, steps });
   }),
 );
 

@@ -2,7 +2,7 @@
 const { pool } = require('../../shared/db');
 const { HttpError } = require('../../shared/http');
 const repo = require('./repo');
-const { OPEN_PARTS, OPEN_STATUSES, REQUIRED_PARTS, eligible, relation, versionLabel } = require('./rules');
+const { OPEN_PARTS, OPEN_STATUSES, REQUIRED_PARTS, eligible, relation, versionLabel, SLA_HOURS } = require('./rules');
 const { businessHoursBetween } = require('./sla');
 
 const PART_COUNT = new Set(Object.values(REQUIRED_PARTS).flat()).size;
@@ -101,7 +101,7 @@ async function caseDetail(user, caseId) {
   const submit = user.permissions.includes('review.submit');
   return {
     ...summary(user, kase, parts, rel, now),
-    urgentReason: kase.urgentReason, neededBy: kase.neededBy, prCode: kase.prCode, budgetCode: kase.budgetCode,
+    slaHours: SLA_HOURS[kase.docType] || null, urgentReason: kase.urgentReason, neededBy: kase.neededBy, prCode: kase.prCode, budgetCode: kase.budgetCode,
     amount: kase.amount, currency: kase.currency, supplierName: kase.supplierName, mergedInto: kase.mergedInto,
     can: {
       supplement: rel.isRequester && submit && open,

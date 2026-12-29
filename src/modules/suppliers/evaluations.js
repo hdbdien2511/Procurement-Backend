@@ -5,7 +5,7 @@ const { audit } = require('../audit/index');
 const { authenticate, can, requirePermission, businessUsers } = require('../identity/index');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
-const { advance, blockReason, assertCanDecide, startFlow, history, record } = require('../workflow/index');
+const { advance, blockReason, assertCanDecide, startFlow, describeFlow, history, record } = require('../workflow/index');
 const { listExtra } = require('./criteria');
 const { points, result, snapshot, validateExtra, validateScores } = require('./scoring');
 
@@ -120,6 +120,22 @@ evaluationsRouter.get(
       ...dto(e, user), raters, approvals,
       mine: mine && { scores: mine.scores, comment: mine.comment, submittedAt: mine.submittedAt },
     });
+  }),
+);
+
+evaluationsRouter.get(
+  '/:id/route',
+  requireParticipant,
+  h(async (req, res) => {
+    const id = idOf(req);
+    const e = (await pool.query(`${SELECT} WHERE e.id = $2`, [req.user.id, id])).rows[0];
+    if (!e || (!canSeeAll(req.user) && !e.invited)) throw notFound();
+    const preview = e.status === 'OPEN';
+    const flow = preview ? await startFlow(pool, 'supplier_evaluation', 0) : e.flow;
+    const steps = await describeFlow(pool, flow, {
+      status: e.status, stepIndex: preview ? 0 : e.stepIndex, creatorIds: creators(e), user: req.user, type: 'supplier_evaluation',
+    });
+    res.json({ preview, problem: null, status: e.status, steps });
   }),
 );
 

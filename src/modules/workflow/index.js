@@ -2,5 +2,6 @@
 module.exports = {
   ...require('./engine'),
   ...require('./store'),
+  ...require('./route'),
   ...require('./approvals'),
 };

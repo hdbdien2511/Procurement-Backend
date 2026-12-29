@@ -33,8 +33,8 @@ async function roleHolders(c, role, division) {
      JOIN user_roles ur ON ur.user_id = u.id
      JOIN roles r ON r.code = ur.role_code AND r.active
      WHERE u.active AND r.code = $1
-       AND (r.read_all OR EXISTS (SELECT 1 FROM user_scopes s WHERE s.user_id = u.id AND s.division = $2))`,
-    [role, division],
+       AND ($2::text IS NULL OR r.read_all OR EXISTS (SELECT 1 FROM user_scopes s WHERE s.user_id = u.id AND s.division = $2))`,
+    [role, division || null],
   );
   return r.rows.map((x) => x.id);
 }

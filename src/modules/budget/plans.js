@@ -5,7 +5,7 @@ const { EXPENSE_TYPES, activeCodes, createCodes, fillBudgetLevel, knownCodes, ac
 const { assertViewDivision, assertWriteDivision, authenticate, can, requirePermission, viewDivisions } = require('../identity/index');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
-const { MESSAGES, advance, blockReason, assertCanDecide, startFlow, history, record } = require('../workflow/index');
+const { MESSAGES, advance, blockReason, assertCanDecide, startFlow, describeFlow, history, record } = require('../workflow/index');
 const { consolidate } = require('./consolidate');
 const { announce } = require('../platform/index');
 const { flowContext } = require('./context');
@@ -311,6 +311,38 @@ plansRouter.get(
       ...planDto(plan), versions, lines, approvals, editorIds: editors,
       canDecide: !code, blockedMessage: plan.status === 'PENDING' && code ? MESSAGES[code] : null,
     });
+  }),
+);
+
+// Lưu đồ xử lý. Phiếu chưa gửi thì dựng quy trình dự kiến theo cấu hình hiện tại.
+plansRouter.get(
+  '/:id/route',
+  requirePermission('budget_plan.view'),
+  h(async (req, res) => {
+    const id = z.coerce.number().int().parse(req.params.id);
+    const plan = await loadPlan(pool, id);
+    assertViewDivision(req.user, plan.division);
+    const creatorIds = [plan.created_by, ...(await editorIds(pool, id))];
+    const preview = ['DRAFT', 'RETURNED'].includes(plan.status);
+    let flow = plan.flow;
+    let problem = null;
+    if (preview) {
+      const lines = await loadLines(pool, id);
+      try {
+        flow = await startFlow(pool, 'budget_plan', await flowContext(pool, {
+          division: plan.division, amount: lines.reduce((sum, l) => sum + l.amount, 0), lines, creatorIds,
+        }));
+      } catch (e) {
+        if (!(e instanceof HttpError)) throw e;
+        flow = [];
+        problem = e.message;
+      }
+    }
+    const steps = await describeFlow(pool, flow, {
+      status: preview ? 'DRAFT' : plan.status, stepIndex: preview ? 0 : plan.step_index,
+      division: plan.division, creatorIds, user: req.user, type: 'budget_plan',
+    });
+    res.json({ preview, problem, status: plan.status, steps });
   }),
 );
 

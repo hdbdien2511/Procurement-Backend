@@ -158,7 +158,7 @@ const MESSAGES = {
 
 // Duyệt bước hiện tại: trả về flow mới, vị trí kế tiếp và cờ hoàn tất.
 function advance(flow, index, userId, onBehalfOf = null, now = new Date()) {
-  const signed = flow.map((s, i) => (i === index ? { ...s, actorId: userId, ...(onBehalfOf ? { onBehalfOf } : {}) } : s));
+  const signed = flow.map((s, i) => (i === index ? { ...s, actorId: userId, at: now.toISOString(), ...(onBehalfOf ? { onBehalfOf } : {}) } : s));
   const next = stamp(signed, index + 1, now);
   return { flow: next, stepIndex: index + 1, done: index + 1 >= next.length };
 }

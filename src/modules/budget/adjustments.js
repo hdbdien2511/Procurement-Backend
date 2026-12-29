@@ -4,7 +4,7 @@ const { audit } = require('../audit/index');
 const { assertDivision, authenticate, requirePermission, viewDivisions } = require('../identity/index');
 const { pool, tx } = require('../../shared/db');
 const { E6_MESSAGE, h, HttpError } = require('../../shared/http');
-const { advance, blockReason, assertCanDecide, startFlow, record } = require('../workflow/index');
+const { advance, blockReason, assertCanDecide, startFlow, describeFlow, record } = require('../workflow/index');
 const { adjustmentLines, flowContext } = require('./context');
 const { hasEnough, lockActiveLine } = require('./ledger');
 
@@ -106,6 +106,50 @@ adjustmentsRouter.get(
         creatorIds: [a.createdBy], division: a.sourceDivision || a.targetDivision, type: 'budget_adjustment',
       }),
     })));
+  }),
+);
+
+// Quy trình dự kiến trước khi gửi đề nghị.
+adjustmentsRouter.post(
+  '/route-preview',
+  requirePermission('budget_adjustment.create'),
+  h(async (req, res) => {
+    const user = req.user;
+    const b = z
+      .object({ sourceLineId: z.number().int().nullish(), targetLineId: z.number().int().nullish(), amount: z.number().positive().max(1e15) })
+      .parse(req.body);
+    const ids = [b.sourceLineId, b.targetLineId].filter((x) => x != null);
+    if (!ids.length) throw new HttpError(400, 'VALIDATION', 'Chưa chọn dòng ngân sách.');
+    const division = await lineDivision(pool, ids[0]);
+    assertDivision(user, division);
+    const flow = await startFlow(pool, 'budget_adjustment', await flowContext(pool, {
+      division, amount: b.amount, lines: await adjustmentLines(pool, ids), creatorIds: [user.id],
+    }));
+    const steps = await describeFlow(pool, flow, { status: 'DRAFT', division, creatorIds: [user.id], user, type: 'budget_adjustment' });
+    res.json({ preview: true, problem: null, status: 'DRAFT', steps });
+  }),
+);
+
+adjustmentsRouter.get(
+  '/:id/route',
+  requirePermission('budget_adjustment.view'),
+  h(async (req, res) => {
+    const id = z.coerce.number().int().parse(req.params.id);
+    const a = (await pool.query(
+      `SELECT a.flow, a.step_index, a.status, a.created_by, sp.division AS source, tp.division AS target
+       FROM budget_adjustments a
+       LEFT JOIN budget_lines sl ON sl.id = a.source_line_id LEFT JOIN budget_plans sp ON sp.id = sl.plan_id
+       LEFT JOIN budget_lines tl ON tl.id = a.target_line_id LEFT JOIN budget_plans tp ON tp.id = tl.plan_id
+       WHERE a.id = $1`,
+      [id],
+    )).rows[0];
+    if (!a) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy đề nghị.');
+    const scope = viewDivisions(req.user);
+    if (scope && !scope.includes(a.source) && !scope.includes(a.target)) assertDivision(req.user, a.source || a.target);
+    const steps = await describeFlow(pool, a.flow, {
+      status: a.status, stepIndex: a.step_index, division: a.source || a.target, creatorIds: [a.created_by], user: req.user, type: 'budget_adjustment',
+    });
+    res.json({ preview: false, problem: null, status: a.status, steps });
   }),
 );
 
