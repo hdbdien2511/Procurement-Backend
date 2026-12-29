@@ -20,7 +20,7 @@ const requiresOf = (f) => [...read(f).matchAll(/require\('(\.\.?\/[^']+)'\)/g)]
 const OWNS = {
   audit: ['audit_log'],
   identity: ['users', 'roles', 'user_roles', 'user_scopes', 'role_permissions', 'approval_limits', 'delegations', 'revoked_tokens'],
-  catalog: ['divisions', 'cost_codes', 'cost_centers', 'projects', 'division_cost_codes', 'currencies'],
+  catalog: ['divisions', 'cost_codes', 'cost_centers', 'projects', 'division_cost_codes', 'division_groups', 'currencies'],
   workflow: ['workflows', 'approvals'],
   platform: ['announcements', 'feedback', 'feedback_events', 'feedback_images'],
   budget: ['budget_plans', 'budget_lines', 'budget_ledger', 'budget_adjustments', 'budget_applications', 'budget_plan_versions'],

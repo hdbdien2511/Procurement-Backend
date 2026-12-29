@@ -47,9 +47,9 @@ const extra = (code) => allowed(code).filter((k) => !open.includes(k)).sort();
 
 test('SUPER_ADMIN chỉ có việc CNTT', () => {
   assert.deepEqual(extra(SUPER_ADMIN), [
-    'DELETE /api/admin/users/:id', 'DELETE /api/announcements/:id', 'DELETE /api/feedback/:id',
+    'DELETE /api/admin/users/:id', 'DELETE /api/announcements/:id', 'DELETE /api/catalog/groups/:name', 'DELETE /api/feedback/:id',
     'GET /api/admin/users', 'GET /api/audit', 'GET /api/deploy', 'GET /api/monitoring', 'GET /api/review/mail-settings', 'POST /api/admin/users', 'POST /api/admin/users/:id/password',
-    'POST /api/announcements', 'POST /api/deploy', 'POST /api/feedback/:id/actions', 'POST /api/review/mail-settings/poll', 'POST /api/review/mail-settings/test',
+    'POST /api/announcements', 'POST /api/catalog/groups', 'POST /api/deploy', 'POST /api/feedback/:id/actions', 'POST /api/review/mail-settings/poll', 'POST /api/review/mail-settings/test',
     'POST /api/review/mail-settings/test-send', 'PUT /api/admin/users/:id', 'PUT /api/announcements/:id', 'PUT /api/feedback/:id',
     'PUT /api/review/mail-settings',
   ]);
@@ -200,4 +200,14 @@ test('danh mục NCC theo Phòng ban và điểm FAD: quyền theo vai trò', ()
   assert.ok(!has('REQUESTER', 'PUT /api/supplier-evaluations/:id/fad-score'));
   assert.ok(has(ADMIN, 'GET /api/supplier-divisions'));
   for (const code of [SUPER_ADMIN, ADMIN]) assert.ok(!has(code, 'POST /api/supplier-divisions'), code);
+});
+
+test('chỉ tài khoản quản trị sửa Khối, Phòng ban', () => {
+  const route = routes.find((r) => r.method === 'PUT' && r.path === '/api/catalog/:kind/:code');
+  const can = (code, kind) => allows(route, user(1, [code]), { kind });
+  for (const code of [SUPER_ADMIN, ADMIN]) assert.ok(can(code, 'divisions'), code);
+  for (const code of BUSINESS) assert.ok(!can(code, 'divisions'), code);
+  assert.ok(can('FAD_BUDGET', 'cost-codes'));
+  assert.ok(!can(SUPER_ADMIN, 'cost-codes'));
+  assert.ok(validateGrant(['org.manage']), 'không cấp được cho vai trò nghiệp vụ');
 });

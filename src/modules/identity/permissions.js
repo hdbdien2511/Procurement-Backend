@@ -33,6 +33,7 @@ const PERMISSIONS = [
   ['review.audit', 'Rà soát hồ sơ', 'Xem mọi hồ sơ rà soát (chỉ đọc)', true],
   ['catalog.manage', 'Danh mục', 'Quản lý danh mục', true],
   ['currency.manage', 'Danh mục', 'Quản lý loại tiền, tỷ giá', true],
+  ['org.manage', 'Cấu hình', 'Thiết lập Khối, Phòng ban', false],
   ['audit.view', 'Giám sát', 'Xem nhật ký truy vết', true],
   ['announcement.manage', 'Hệ thống', 'Quản lý thông báo', false],
   ['feedback.manage', 'Hệ thống', 'Xử lý báo lỗi', false],
@@ -53,12 +54,12 @@ const GRANTABLE = new Set(PERMISSIONS.filter((p) => p.grantable).map((p) => p.co
 const SYSTEM_ROLES = {
   [SUPER_ADMIN]: {
     readAll: false,
-    permissions: ['user.manage', 'feedback.manage', 'announcement.manage', 'audit.view', 'system.monitor', 'system.deploy', 'mail.configure'],
+    permissions: ['user.manage', 'feedback.manage', 'announcement.manage', 'audit.view', 'system.monitor', 'system.deploy', 'mail.configure', 'org.manage'],
   },
   [ADMIN]: {
     readAll: true,
     permissions: [
-      'access.assign', 'role.manage', 'workflow.configure', 'delegation.revoke', 'record.cancel',
+      'org.manage', 'access.assign', 'role.manage', 'workflow.configure', 'delegation.revoke', 'record.cancel',
       'catalog.manage', 'currency.manage', 'announcement.manage', 'audit.view',
       'budget_plan.view', 'budget_adjustment.view', 'budget_control.view', 'budget_ledger.view', 'supplier.view',
       'supplier_evaluation.view', 'supplier_list.view',

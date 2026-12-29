@@ -10,7 +10,7 @@ Một ứng dụng, một PostgreSQL, chia module theo nghiệp vụ. `test/modu
 | :--- | :--- | :--- | :--- |
 | `audit` | M0 | `audit_log` | `audit`, `actorsOf`, `hasActivity` |
 | `identity` | M0 | `users`, `roles`, `user_roles`, `user_scopes`, `role_permissions`, `approval_limits`, `delegations`, `revoked_tokens` | xác thực, quyền, phạm vi, `businessUsers`, `rolesWithPermission` |
-| `catalog` | M0 | `divisions`, `cost_codes`, `cost_centers`, `projects`, `division_cost_codes`, `currencies` | `activeCodes`, `knownCodes`, `createCodes`, `fillBudgetLevel`, `activeRates`, `priceLine` |
+| `catalog` | M0 | `divisions`, `cost_codes`, `cost_centers`, `projects`, `division_cost_codes`, `division_groups`, `currencies` | `activeCodes`, `knownCodes`, `createCodes`, `fillBudgetLevel`, `activeRates`, `priceLine` |
 | `workflow` | M0 | `workflows`, `approvals` | `startFlow`, `advance`, `assertCanDecide`, `record`, `history` |
 | `platform` | M0 | `announcements`, `feedback`, `feedback_events`, `feedback_images` | `announce` |
 | `budget` | M1 | `budget_plans`, `budget_lines`, `budget_ledger`, `budget_adjustments`, `budget_applications`, `budget_plan_versions` | `cancelRecord` |

@@ -23,6 +23,9 @@ function tableOf(kind) {
   return TABLES[kind];
 }
 
+// Cơ cấu tổ chức chỉ tài khoản quản trị sửa; danh mục còn lại theo quyền catalog.manage.
+const canEdit = (req, res, next) => requirePermission(req.params?.kind === 'divisions' ? 'org.manage' : 'catalog.manage')(req, res, next);
+
 const nameSchema = z.string().trim().min(1).max(200);
 const orgFields = {
   groupName: z.string().trim().max(100).nullish(),
@@ -31,6 +34,9 @@ const orgFields = {
 
 // Khối và danh sách mã chi phí của Phòng ban.
 async function saveDivision(c, code, b) {
+  if (b.groupName && !(await c.query('SELECT 1 FROM division_groups WHERE name = $1', [b.groupName])).rowCount) {
+    throw new HttpError(400, 'BAD_GROUP', 'Khối này chưa được khai.');
+  }
   if (b.groupName !== undefined) await c.query('UPDATE divisions SET group_name = $2 WHERE code = $1', [code, b.groupName || null]);
   if (!b.costCodes) return;
   await c.query('DELETE FROM division_cost_codes WHERE division = $1', [code]);
@@ -68,13 +74,46 @@ catalogRouter.get(
     const [divisions, costCodes, costCenters, projects] = await Promise.all(
       ['divisions', 'cost_codes', 'cost_centers', 'projects'].map(list),
     );
-    res.json({ divisions, costCodes, costCenters, projects, consultGroups: CONSULT_GROUPS });
+    const groups = (await pool.query('SELECT name FROM division_groups ORDER BY name')).rows.map((r) => r.name);
+    res.json({ divisions, costCodes, costCenters, projects, groups, consultGroups: CONSULT_GROUPS });
+  }),
+);
+
+// Khai trước các route '/:kind' để 'groups' không bị hiểu là loại danh mục.
+catalogRouter.post(
+  '/groups',
+  requirePermission('org.manage'),
+  h(async (req, res) => {
+    const { name } = z.object({ name: z.string().trim().min(1).max(100) }).parse(req.body);
+    await tx(async (c) => {
+      const r = await c.query('INSERT INTO division_groups (name) VALUES ($1) ON CONFLICT DO NOTHING', [name]);
+      if (!r.rowCount) throw new HttpError(409, 'DUPLICATE', `Khối ${name} đã tồn tại.`);
+      await audit(c, req.user.id, 'CATALOG_CREATE', 'division_groups', name, null, { name });
+    });
+    res.status(201).json({ name });
+  }),
+);
+
+catalogRouter.delete(
+  '/groups/:name',
+  requirePermission('org.manage'),
+  h(async (req, res) => {
+    const { name } = req.params;
+    await tx(async (c) => {
+      if ((await c.query('SELECT 1 FROM divisions WHERE group_name = $1 LIMIT 1', [name])).rowCount) {
+        throw new HttpError(409, 'IN_USE', 'Khối còn Phòng ban, hãy chuyển Phòng ban sang Khối khác trước.');
+      }
+      const r = await c.query('DELETE FROM division_groups WHERE name = $1', [name]);
+      if (!r.rowCount) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy Khối.');
+      await audit(c, req.user.id, 'CATALOG_DELETE', 'division_groups', name, { name }, null);
+    });
+    res.json({ ok: true });
   }),
 );
 
 catalogRouter.post(
   '/:kind',
-  requirePermission('catalog.manage'),
+  canEdit,
   h(async (req, res) => {
     const table = tableOf(req.params.kind);
     const b = createSchema.parse(req.body);
@@ -96,7 +135,7 @@ catalogRouter.post(
 
 catalogRouter.put(
   '/:kind/:code',
-  requirePermission('catalog.manage'),
+  canEdit,
   h(async (req, res) => {
     const table = tableOf(req.params.kind);
     const b = updateSchema.parse(req.body);
@@ -120,7 +159,7 @@ catalogRouter.put(
 
 catalogRouter.delete(
   '/:kind/:code',
-  requirePermission('catalog.manage'),
+  canEdit,
   h(async (req, res) => {
     const table = tableOf(req.params.kind);
     try {

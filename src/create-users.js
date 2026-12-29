@@ -37,6 +37,7 @@ async function main() {
 
   await tx(async (c) => {
     for (const d of divisions) {
+      if (d.group) await c.query('INSERT INTO division_groups (name) VALUES ($1) ON CONFLICT DO NOTHING', [d.group]);
       await c.query(
         `INSERT INTO divisions (code, name, group_name) VALUES ($1,$2,$3)
          ON CONFLICT (code) DO UPDATE SET group_name = COALESCE(EXCLUDED.group_name, divisions.group_name)`,

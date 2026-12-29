@@ -51,11 +51,11 @@ process.env.JWT_SECRET ||= 'test-secret-test-secret-test-secret';
 require('../src/app');
 
 // Chạy các middleware phân quyền (bỏ authenticate và handler cuối), trả về true nếu lọt qua.
-function allows(route, user) {
+function allows(route, user, params = {}) {
   const guards = route.handlers.slice(0, -1).filter((f) => f.name !== 'authenticate');
   return guards.every((guard) => {
     let passed = false;
-    guard({ user, headers: {} }, {}, (err) => { passed = !err; });
+    guard({ user, headers: {}, params }, {}, (err) => { passed = !err; });
     return passed;
   });
 }
