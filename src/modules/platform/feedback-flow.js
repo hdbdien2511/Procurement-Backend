@@ -5,9 +5,8 @@ const NEXT = {
   NEW: ['IN_PROGRESS', 'NEED_INFO', 'RESOLVED', 'REJECTED'],
   IN_PROGRESS: ['NEED_INFO', 'RESOLVED', 'REJECTED'],
   NEED_INFO: ['IN_PROGRESS', 'RESOLVED', 'REJECTED'],
-  RESOLVED: ['IN_PROGRESS', 'CLOSED'],
-  REJECTED: ['IN_PROGRESS', 'CLOSED'],
-  CLOSED: ['IN_PROGRESS'],
+  RESOLVED: ['IN_PROGRESS'],
+  REJECTED: ['IN_PROGRESS'],
 };
 const RESOLUTIONS = { RESOLVED: ['FIXED', 'GUIDED', 'DUPLICATE'], REJECTED: ['NOT_A_BUG', 'DUPLICATE', 'WONT_FIX'] };
 
@@ -28,20 +27,14 @@ function handle(current, input) {
   return { status, changed: true, note };
 }
 
-// Người gửi: bổ sung thông tin, xác nhận kết quả, mở lại.
+// Người gửi: bổ sung thông tin, trao đổi hoặc mở lại. Không phải xác nhận kết quả.
 function respond(current, action, text) {
   const body = (text || '').trim();
-  const finished = ['RESOLVED', 'REJECTED'].includes(current.status);
   if (action === 'comment') {
     if (!body) fail('NOTE_REQUIRED', 'Nhập nội dung trao đổi.');
-    if (current.status === 'CLOSED') fail('CLOSED', 'Báo lỗi đã đóng. Dùng Mở lại nếu còn lỗi.', 409);
     return { status: current.status === 'NEED_INFO' ? 'IN_PROGRESS' : current.status, body };
   }
-  if (action === 'confirm') {
-    if (!finished) fail('BAD_TRANSITION', 'Chỉ xác nhận khi đã có kết quả.', 409);
-    return { status: 'CLOSED', body };
-  }
-  if (!finished && current.status !== 'CLOSED') fail('BAD_TRANSITION', 'Báo lỗi này đang được xử lý.', 409);
+  if (!['RESOLVED', 'REJECTED'].includes(current.status)) fail('BAD_TRANSITION', 'Báo lỗi này đang được xử lý.', 409);
   if (!body) fail('NOTE_REQUIRED', 'Nhập lý do mở lại.');
   return { status: 'IN_PROGRESS', body };
 }

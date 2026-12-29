@@ -41,7 +41,7 @@ const SELECT = `SELECT f.id, f.title, f.description, f.page, f.severity, f.statu
 
 // Việc đang chờ chính người xem.
 function withAction({ lastActorId, ...row }, user) {
-  const mine = row.createdBy === user.id && ['NEED_INFO', 'RESOLVED'].includes(row.status);
+  const mine = row.createdBy === user.id && row.status === 'NEED_INFO';
   const handling = isAdmin(user)
     && (row.status === 'NEW' || (row.status === 'IN_PROGRESS' && lastActorId === row.createdBy));
   return { ...row, needsMyAction: mine || handling };
@@ -67,9 +67,7 @@ async function lock(c, id, user, version) {
 // Ghi trạng thái mới cùng mốc thời gian; mở lại thì bỏ kết quả cũ (vẫn còn trong lịch sử).
 const setStatus = (c, id, status) => c.query(
   `UPDATE feedback SET status = $2::text, version = version + 1, updated_at = now(),
-     resolved_at = CASE WHEN $2::text = status THEN resolved_at WHEN $2::text IN ('RESOLVED','REJECTED') THEN now()
-                        WHEN $2::text = 'CLOSED' THEN resolved_at END,
-     closed_at = CASE WHEN $2::text = 'CLOSED' THEN COALESCE(closed_at, now()) END,
+     resolved_at = CASE WHEN $2::text = status THEN resolved_at WHEN $2::text IN ('RESOLVED','REJECTED') THEN now() END,
      resolution = CASE WHEN $2::text IN ('NEW','IN_PROGRESS','NEED_INFO') THEN NULL ELSE resolution END,
      resolution_type = CASE WHEN $2::text IN ('NEW','IN_PROGRESS','NEED_INFO') THEN NULL ELSE resolution_type END
    WHERE id = $1`,
@@ -144,7 +142,7 @@ feedbackRouter.put(
     const b = z
       .object({
         version: z.number().int(),
-        status: z.enum(['NEW', 'IN_PROGRESS', 'NEED_INFO', 'RESOLVED', 'REJECTED', 'CLOSED']),
+        status: z.enum(['NEW', 'IN_PROGRESS', 'NEED_INFO', 'RESOLVED', 'REJECTED']),
         assigneeId: z.number().int().nullable(),
         resolutionType: z.enum(['FIXED', 'GUIDED', 'DUPLICATE', 'NOT_A_BUG', 'WONT_FIX']).nullish(),
         note: z.string().max(2000).nullish(),
@@ -177,13 +175,13 @@ feedbackRouter.put(
   }),
 );
 
-// Người gửi trao đổi, xác nhận kết quả hoặc mở lại báo lỗi của chính mình.
+// Người gửi trao đổi hoặc mở lại báo lỗi của chính mình.
 feedbackRouter.post(
   '/:id/actions',
   h(async (req, res) => {
     const id = z.coerce.number().int().parse(req.params.id);
     const b = z
-      .object({ version: z.number().int(), action: z.enum(['comment', 'confirm', 'reopen']), note: z.string().max(2000).nullish() })
+      .object({ version: z.number().int(), action: z.enum(['comment', 'reopen']), note: z.string().max(2000).nullish() })
       .parse(req.body);
     await tx(async (c) => {
       const row = await lock(c, id, req.user, b.version);

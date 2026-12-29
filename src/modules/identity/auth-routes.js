@@ -3,12 +3,13 @@ const { Router } = require('express');
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { z } = require('zod');
-const { audit } = require('../audit/index');
+const { audit, recentLogins } = require('../audit/index');
 const { config } = require('../../shared/config');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
 const { loadAccess } = require('./access');
 const { authenticate, passwordVersion } = require('./middleware');
+const { PERMISSIONS } = require('./permissions');
 
 const authRouter = Router();
 
@@ -110,6 +111,24 @@ authRouter.post(
   }),
 );
 
+// Chi tiết cho trang "Quyền của tôi": chỉ dữ liệu của chính người gọi.
+async function accessDetail(u) {
+  const [roles, delegators, logins] = await Promise.all([
+    pool.query('SELECT code, name, read_all AS "readAll", write_all AS "writeAll" FROM roles WHERE code = ANY($1) ORDER BY code', [u.roles]),
+    pool.query('SELECT id, full_name AS "fullName" FROM users WHERE id = ANY($1)', [u.delegations.map((d) => d.fromUserId)]),
+    recentLogins(pool, u.id),
+  ]);
+  const name = Object.fromEntries(delegators.rows.map((x) => [x.id, x.fullName]));
+  return {
+    roleDetails: roles.rows,
+    permissionDetails: PERMISSIONS.filter((p) => u.permissions.includes(p.code)).map(({ code, module, label }) => ({ code, module, label })),
+    readAll: u.readAll,
+    limits: u.limits,
+    delegations: u.delegations.map((d) => ({ from: name[d.fromUserId] || '', role: d.role, divisions: d.divisions })),
+    logins,
+  };
+}
+
 authRouter.get(
   '/me',
   authenticate,
@@ -117,6 +136,7 @@ authRouter.get(
     const u = req.user;
     res.json({
       id: u.id, username: u.username, fullName: u.fullName, roles: u.roles, divisions: u.divisions, ...publicAccess(u),
+      ...(req.query.detail ? await accessDetail(u) : {}),
     });
   }),
 );

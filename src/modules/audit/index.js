@@ -14,4 +14,14 @@ async function hasActivity(c, userId) {
   return Boolean((await c.query('SELECT 1 FROM audit_log WHERE actor_id = $1 LIMIT 1', [userId])).rowCount);
 }
 
-module.exports = { actorsOf, audit, hasActivity };
+// Các lần đăng nhập gần nhất của chính người dùng.
+async function recentLogins(c, userId, limit = 10) {
+  const r = await c.query(
+    `SELECT action, created_at AS "createdAt" FROM audit_log
+     WHERE actor_id = $1 AND action IN ('LOGIN','LOGIN_SSO_MOCK','LOGIN_FAILED') ORDER BY id DESC LIMIT $2`,
+    [userId, limit],
+  );
+  return r.rows;
+}
+
+module.exports = { actorsOf, audit, hasActivity, recentLogins };

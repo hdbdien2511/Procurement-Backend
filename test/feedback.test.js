@@ -16,15 +16,14 @@ test('kết thúc xử lý phải có loại kết quả và nội dung công kh
 
 test('không nhảy trạng thái sai luồng', () => {
   assert.equal(code(() => handle(at('NEW'), { status: 'CLOSED' })), 'BAD_TRANSITION');
-  assert.equal(code(() => handle(at('CLOSED'), { status: 'RESOLVED' })), 'BAD_TRANSITION');
+  assert.equal(code(() => handle(at('RESOLVED'), { status: 'CLOSED' })), 'BAD_TRANSITION');
   assert.equal(handle(at('NEW'), { status: 'NEW', note: 'ghi chú', internal: true }).changed, false);
 });
 
-test('người gửi bổ sung, xác nhận, mở lại', () => {
+test('người gửi bổ sung, mở lại; không cần xác nhận kết quả', () => {
   assert.equal(respond(at('NEED_INFO'), 'comment', 'đây').status, 'IN_PROGRESS');
-  assert.equal(respond(at('RESOLVED'), 'confirm').status, 'CLOSED');
-  assert.equal(respond(at('CLOSED'), 'reopen', 'còn lỗi').status, 'IN_PROGRESS');
+  assert.equal(respond(at('RESOLVED'), 'comment', 'cảm ơn').status, 'RESOLVED');
+  assert.equal(respond(at('RESOLVED'), 'reopen', 'còn lỗi').status, 'IN_PROGRESS');
   assert.equal(code(() => respond(at('RESOLVED'), 'reopen', '')), 'NOTE_REQUIRED');
-  assert.equal(code(() => respond(at('NEW'), 'confirm')), 'BAD_TRANSITION');
-  assert.equal(code(() => respond(at('CLOSED'), 'comment', 'x')), 'CLOSED');
+  assert.equal(code(() => respond(at('NEW'), 'reopen', 'x')), 'BAD_TRANSITION');
 });
