@@ -2,8 +2,8 @@
 
 // Vai trò duyệt mặc định. Server lấy danh sách thực tế từ quyền `<loại>.approve`; SUPER_ADMIN và ADMIN không bao giờ được duyệt.
 const APPROVER_ROLES = {
-  budget_plan: ['BUDGET_OWNER', 'FAD_BUDGET', 'FAD_BUDGET_APPROVER', 'GROUP_DIRECTOR', 'APPROVER', 'EXECUTIVE'],
-  budget_adjustment: ['BUDGET_OWNER', 'FAD_BUDGET_APPROVER', 'FAD_BUDGET', 'APPROVER', 'EXECUTIVE'],
+  budget_plan: ['BUDGET_OWNER', 'FAD_BUDGET', 'GROUP_DIRECTOR', 'APPROVER', 'EXECUTIVE'],
+  budget_adjustment: ['BUDGET_OWNER', 'FAD_BUDGET', 'APPROVER', 'EXECUTIVE'],
   supplier: ['BMS_MANAGER', 'FAD_SUPPLIER', 'APPROVER', 'EXECUTIVE'],
   supplier_evaluation: ['BMS_MANAGER', 'APPROVER', 'EXECUTIVE'],
 };
@@ -33,7 +33,7 @@ function defaultSteps(type, adHocThreshold) {
       step('s1', 'GĐNV review', 'BUDGET_OWNER', 'CONTROL'),
       step('s2', 'FAD review', 'FAD_BUDGET', 'CONTROL'),
     ],
-    budget_adjustment: [step('s1', 'FAD ngân sách duyệt', 'FAD_BUDGET_APPROVER', 'APPROVE')],
+    budget_adjustment: [step('s1', 'FAD ngân sách duyệt', 'FAD_BUDGET', 'APPROVE')],
     supplier: [
       step('s1', 'BMS thẩm định', 'BMS_MANAGER', 'APPROVE'),
       step('s2', 'Người phê duyệt', 'APPROVER', 'APPROVE', adHocThreshold),
@@ -114,7 +114,7 @@ function stamp(flow, index, now = new Date()) {
 }
 
 // Vai trò xem mọi Phòng ban, dùng khi người gọi không truyền user.globalRoles.
-const DEFAULT_GLOBAL_ROLES = ['FAD_BUDGET', 'FAD_BUDGET_APPROVER', 'APPROVER', 'EXECUTIVE'];
+const DEFAULT_GLOBAL_ROLES = ['FAD_BUDGET', 'APPROVER', 'EXECUTIVE'];
 
 /*
  * Xét người dùng với bước hiện tại, theo vai trò của chính họ rồi đến các ủy quyền họ nhận.

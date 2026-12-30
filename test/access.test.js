@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const { allows, isProtected, routes } = require('./harness');
 const { ADMIN, PERMISSIONS, SUPER_ADMIN, buildAccess, validateGrant } = require('../src/modules/identity/permissions');
-const { evaluate } = require('../src/modules/workflow/engine');
+const { APPROVER_ROLES, evaluate } = require('../src/modules/workflow/engine');
 const baseline = require('./baseline-roles.json');
 
 const sql = fs.readFileSync(path.join(__dirname, '../migrations/006_rbac.sql'), 'utf8');
@@ -188,6 +188,22 @@ test('chỉ FAD ngân sách áp dụng chính thức và mở điều chỉnh', 
     assert.ok(allowed('FAD_BUDGET').includes(key), key);
     for (const code of [SUPER_ADMIN, ADMIN, 'BUDGET_OWNER', 'REQUESTER', 'EXECUTIVE']) assert.ok(!allowed(code).includes(key), code);
   }
+});
+
+test('gộp vai FAD ngân sách (029): một vai làm đủ việc, vẫn cấm tự duyệt', () => {
+  const sql26 = fs.readFileSync(path.join(__dirname, '../migrations/026_role_domains.sql'), 'utf8');
+  const of = (code) => sql26.match(new RegExp(`\\('${code}', ARRAY\\[([^\\]]+)\\]`))[1].match(/[a-z_]+\.[a-z_]+/g);
+  const permissions = [...new Set([...of('FAD_BUDGET'), ...of('FAD_BUDGET_APPROVER')])];
+  for (const p of ['budget_plan.apply', 'budget_plan.import', 'budget_adjustment.approve']) assert.ok(permissions.includes(p), p);
+  assert.equal(validateGrant(permissions), null);
+
+  for (const type of APPROVE_TYPES) assert.ok(!APPROVER_ROLES[type].includes('FAD_BUDGET_APPROVER'), type);
+  const adjust = buildFlow(defaultSteps('budget_adjustment'), 1);
+  assert.deepEqual(adjust.map((s) => s.role), ['FAD_BUDGET']);
+  const fad = user(1, ['FAD_BUDGET'], [], [], { FAD_BUDGET: { permissions, readAll: true, writeAll: true } });
+  const on = (creatorIds) => evaluate(adjust, 0, fad, { creatorIds, division: 'IT', type: 'budget_adjustment' }).code;
+  assert.equal(on([2]), null);
+  assert.equal(on([1]), 'SELF_APPROVAL');
 });
 
 test('chỉ ADMIN hủy được hồ sơ lỗi', () => {

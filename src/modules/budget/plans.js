@@ -285,7 +285,7 @@ plansRouter.post(
       if (plan.status !== 'APPROVED') throw new HttpError(409, 'BAD_STATE', 'Chỉ mở điều chỉnh phiếu đã duyệt, chưa áp dụng.');
       await snapshot(c, id, user.id, reason);
       await c.query("UPDATE budget_plans SET status = 'RETURNED', approved_at = NULL WHERE id = $1", [id]);
-      await record(c, { type: 'budget_plan', id, step: 'FAD_BUDGET_APPROVER', actorId: user.id, decision: 'RETURN', comment: reason });
+      await record(c, { type: 'budget_plan', id, step: 'FAD_BUDGET', actorId: user.id, decision: 'RETURN', comment: reason });
       await audit(c, user.id, 'PLAN_REOPEN', 'budget_plan', id, { status: 'APPROVED' }, { status: 'RETURNED', reason });
     });
     res.json({ ok: true });

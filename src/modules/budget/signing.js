@@ -92,7 +92,7 @@ function registerSigning(router, { loadPlan, snapshot }) {
         [id, user.id],
       );
       await record(c, {
-        type: 'budget_plan', id, step: 'FAD_BUDGET_APPROVER', actorId: user.id, decision: 'APPROVE',
+        type: 'budget_plan', id, step: 'FAD_BUDGET', actorId: user.id, decision: 'APPROVE',
         comment: `${imported ? 'Nạp ngân sách đã duyệt. ' : ''}Đính kèm bản đã ký: ${prepared.map((f) => f.name).join(', ')}`, kind: 'CONTROL',
       });
       await audit(c, user.id, 'PLAN_SIGNED_UPLOAD', 'budget_plan', id, { status: plan.status },
@@ -123,7 +123,7 @@ function registerSigning(router, { loadPlan, snapshot }) {
       assertMayAttach(plan, user);
       await snapshot(c, id, user.id, reason);
       await c.query("UPDATE budget_plans SET status = 'RETURNED' WHERE id = $1", [id]);
-      await record(c, { type: 'budget_plan', id, step: 'FAD_BUDGET_APPROVER', actorId: user.id, decision: 'RETURN', comment: reason, kind: 'CONTROL' });
+      await record(c, { type: 'budget_plan', id, step: 'FAD_BUDGET', actorId: user.id, decision: 'RETURN', comment: reason, kind: 'CONTROL' });
       await audit(c, user.id, 'PLAN_SIGNING_RETURN', 'budget_plan', id, { status: 'CHO_KY' }, { status: 'RETURNED' });
     });
     res.json({ status: 'RETURNED' });
