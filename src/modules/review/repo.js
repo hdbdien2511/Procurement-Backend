@@ -54,7 +54,7 @@ async function filesOf(c, caseId) {
   const r = await c.query(
     `SELECT f.id, f.case_id AS "caseId", f.name, f.round, f.seq, f.kind, f.sha256, f.size, f.mime, f.object_key AS "objectKey",
             f.scan_status AS "scanStatus", f.uploaded_by AS "uploadedBy", u.full_name AS "uploadedByName", f.channel,
-            f.visibility, f.stale, f.created_at AS "createdAt"
+            f.visibility, f.stale, f.related, f.created_at AS "createdAt"
      FROM review_files f LEFT JOIN public_users u ON u.id = f.uploaded_by WHERE f.case_id = $1 AND f.deleted_at IS NULL ORDER BY f.id`,
     [caseId],
   );

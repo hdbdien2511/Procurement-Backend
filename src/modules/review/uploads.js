@@ -5,10 +5,10 @@ const { inspect, prepare } = require('../../shared/upload');
 
 async function insertRow(c, caseId, f, meta) {
   await c.query(
-    `INSERT INTO review_files (case_id, name, name_key, round, seq, kind, sha256, size, mime, object_key, scan_status, uploaded_by, channel, visibility, stale)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
+    `INSERT INTO review_files (case_id, name, name_key, round, seq, kind, sha256, size, mime, object_key, scan_status, uploaded_by, channel, visibility, stale, related)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)`,
     [caseId, f.name, f.name.toLowerCase(), meta.round, meta.seq, meta.kind, f.sha256, f.size, f.mime, f.objectKey, f.scanStatus,
-      meta.uploadedBy, meta.channel, meta.visibility, Boolean(meta.stale)],
+      meta.uploadedBy, meta.channel, meta.visibility, Boolean(meta.stale), Boolean(f.related)],
   );
 }
 

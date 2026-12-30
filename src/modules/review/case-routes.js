@@ -14,7 +14,9 @@ const signing = require('./signing');
 const { CONFIRM, DOC_CODES, DOC_TYPES, SUBMIT, submitPermission } = require('./rules');
 const uploads = require('./uploads');
 
-const files = z.array(z.object({ name: z.string().min(1).max(255), contentBase64: z.string().min(1) })).min(1).max(20);
+const files = z.array(z.object({ name: z.string().min(1).max(255), contentBase64: z.string().min(1), related: z.boolean().optional() })).min(1).max(20);
+// related: chứng từ kèm theo, không phải văn bản cần rà soát.
+const withRelated = (prepared, input) => prepared.map((f, i) => ({ ...f, related: Boolean(input[i].related) }));
 const optional = (max) => z.string().trim().max(max).nullish();
 const reasonBody = z.object({ reason: z.string().trim().min(1, 'Cần ghi lý do.').max(2000) });
 
@@ -63,7 +65,7 @@ function registerCaseRoutes(router) {
       throw new HttpError(403, 'FORBIDDEN', 'Bạn không có quyền gửi loại hồ sơ này.');
     }
     if (b.urgent && !b.urgentReason) throw new HttpError(400, 'VALIDATION', 'Hồ sơ khẩn phải có lý do.');
-    const prepared = await uploads.prepare(b.files);
+    const prepared = withRelated(await uploads.prepare(b.files), b.files);
     const kase = await tx((c) => cases.createCase(c, req.user, b, prepared));
     res.status(201).json({ id: kase.id, code: kase.code });
   }));
@@ -78,7 +80,7 @@ function registerCaseRoutes(router) {
   router.post('/cases/:id/versions', requirePermission(...SUBMIT), wrap(async (req, res) => {
     const id = idOf(req.params.id);
     const b = z.object({ files, note: optional(5000) }).parse(req.body);
-    const prepared = await uploads.prepare(b.files);
+    const prepared = withRelated(await uploads.prepare(b.files), b.files);
     const round = await tx((c) => cases.addVersion(c, req.user, id, prepared, b.note));
     res.status(201).json({ round });
   }));

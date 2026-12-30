@@ -172,7 +172,7 @@ async function caseDetail(user, caseId) {
     files: files.filter((f) => canSee(rel, f)).map((f) => ({
       id: f.id, name: f.name, kind: f.kind, versionLabel: versionLabel(f), round: f.round, seq: f.seq, sha256: f.sha256, size: f.size,
       uploadedByName: f.uploadedByName, channel: f.channel, createdAt: f.createdAt, visibility: f.visibility,
-      stale: f.stale, scanStatus: f.scanStatus,
+      stale: f.stale, scanStatus: f.scanStatus, related: f.related,
       canRemove: canRemoveFile(user.id, kase, f, refs, requesterFiles),
     })),
     decisions: decisions.filter((d) => !rel.isRequester || d.published).map(({ published, ...d }) => d),
