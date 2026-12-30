@@ -51,6 +51,7 @@ test('phiếu bị trả lại được thay bằng phiếu mới, phiếu khác
   assert.equal(planSlot(undefined), 'free');
   assert.equal(planSlot({ status: 'RETURNED' }), 'replace');
   for (const status of ['DRAFT', 'PENDING', 'CHO_KY', 'APPROVED', 'ACTIVE']) assert.equal(planSlot({ status }), 'taken');
+  assert.equal(planSlot({ status: 'REJECTED' }), 'replace');
 });
 
 test('bước chỉ định người: chỉ người đó hoặc người được họ ủy quyền', () => {

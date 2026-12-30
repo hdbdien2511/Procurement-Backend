@@ -34,4 +34,21 @@ async function replaceReturned(c, year, division) {
   return row.id;
 }
 
-module.exports = { RECORD_TYPES: Object.keys(TYPES), cancelRecord, replaceReturned };
+// Hồ sơ đang chạy, cho màn hình giám sát luồng.
+async function runningFlows(c) {
+  const plans = (await c.query(
+    `SELECT 'budget_plan' AS type, id, division, status, flow, step_index AS "stepIndex", submitted_at AS since
+     FROM budget_plans WHERE status IN ('PENDING','CHO_KY')`,
+  )).rows;
+  const adjustments = (await c.query(
+    `SELECT 'budget_adjustment' AS type, a.id, COALESCE(sp.division, tp.division) AS division, a.status, a.flow,
+            a.step_index AS "stepIndex", a.created_at AS since
+     FROM budget_adjustments a
+     LEFT JOIN budget_lines sl ON sl.id = a.source_line_id LEFT JOIN budget_plans sp ON sp.id = sl.plan_id
+     LEFT JOIN budget_lines tl ON tl.id = a.target_line_id LEFT JOIN budget_plans tp ON tp.id = tl.plan_id
+     WHERE a.status = 'PENDING'`,
+  )).rows;
+  return [...plans, ...adjustments];
+}
+
+module.exports = { RECORD_TYPES: Object.keys(TYPES), cancelRecord, replaceReturned, runningFlows };

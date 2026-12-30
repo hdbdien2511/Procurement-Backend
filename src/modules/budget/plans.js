@@ -5,7 +5,7 @@ const { EXPENSE_TYPES, activeCodes, createCodes, fillBudgetLevel, knownCodes, ac
 const { assertViewDivision, assertWriteDivision, authenticate, can, requirePermission, viewDivisions } = require('../identity/index');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
-const { MESSAGES, advance, blockReason, assertCanDecide, startFlow, describeFlow, getPlanOptions, history, planOptions, record } = require('../workflow/index');
+const { MESSAGES, advance, failAllowed, blockReason, assertCanDecide, startFlow, describeFlow, getPlanOptions, history, planOptions, record } = require('../workflow/index');
 const { consolidate } = require('./consolidate');
 const { announce } = require('../platform/index');
 const { rolesWithPermission } = require('../identity/index');
@@ -91,7 +91,7 @@ async function freeSlot(c, year, division, userId) {
   if (!id) return;
   const reason = 'Được thay bằng phiếu mới.';
   await record(c, { type: 'budget_plan', id, step: 'REQUESTER', actorId: userId, decision: 'CANCEL', comment: reason });
-  await audit(c, userId, 'PLAN_REPLACED', 'budget_plan', id, { status: 'RETURNED' }, { status: 'CANCELLED', reason });
+  await audit(c, userId, 'PLAN_REPLACED', 'budget_plan', id, null, { status: 'CANCELLED', reason });
 }
 
 function planDto(p) {
@@ -208,7 +208,7 @@ plansRouter.get(
     const scope = viewDivisions(req.user);
     const divisions = (await pool.query(
       `SELECT code, group_name AS "groupName" FROM public_divisions
-       WHERE (active OR EXISTS (SELECT 1 FROM budget_plans p WHERE p.division = code AND p.year = $1 AND p.status <> 'CANCELLED'))
+       WHERE (active OR EXISTS (SELECT 1 FROM budget_plans p WHERE p.division = code AND p.year = $1 AND p.status NOT IN ('CANCELLED','REJECTED')))
          AND ($2::text[] IS NULL OR code = ANY($2))
        ORDER BY group_name NULLS LAST, code`,
       [year, scope],
@@ -216,13 +216,13 @@ plansRouter.get(
     const codes = divisions.map((d) => d.code);
     const plans = (await pool.query(
       `SELECT p.id, p.division, p.status, COALESCE((SELECT SUM(amount) FROM budget_lines WHERE plan_id = p.id), 0)::float8 AS total
-       FROM budget_plans p WHERE p.year = $1 AND p.status <> 'CANCELLED' AND p.division = ANY($2)`,
+       FROM budget_plans p WHERE p.year = $1 AND p.status NOT IN ('CANCELLED','REJECTED') AND p.division = ANY($2)`,
       [year, codes],
     )).rows;
     const lines = (await pool.query(
       `SELECT p.division, l.cost_code AS "costCode", l.amount::float8 AS amount
        FROM budget_lines l JOIN budget_plans p ON p.id = l.plan_id
-       WHERE p.year = $1 AND p.status <> 'CANCELLED' AND p.division = ANY($2)`,
+       WHERE p.year = $1 AND p.status NOT IN ('CANCELLED','REJECTED') AND p.division = ANY($2)`,
       [year, codes],
     )).rows;
     const applications = (await pool.query(
@@ -317,7 +317,9 @@ plansRouter.get(
     res.json({
       ...planDto(plan), versions, lines, approvals, editorIds: editors,
       createdByName: creator ? creator.fullName.replace(/\s*\(.*\)$/, '') : null,
-      canDecide: !code, blockedMessage: plan.status === 'PENDING' && code ? MESSAGES[code] : null,
+      canDecide: !code,
+      failActions: code ? [] : ['RETURN', 'REJECT'].filter((d) => failAllowed(plan.flow[plan.step_index], d)),
+      blockedMessage: plan.status === 'PENDING' && code ? MESSAGES[code] : null,
       ...(await signingInfo(plan, user)),
     });
   }),
@@ -451,7 +453,7 @@ plansRouter.post(
 );
 
 const decisionSchema = z.object({
-  decision: z.enum(['APPROVE', 'RETURN']),
+  decision: z.enum(['APPROVE', 'RETURN', 'REJECT']),
   comment: z.string().max(1000).nullish(),
 });
 
@@ -462,8 +464,8 @@ plansRouter.post(
     const user = req.user;
     const id = z.coerce.number().int().parse(req.params.id);
     const body = decisionSchema.parse(req.body);
-    if (body.decision === 'RETURN' && !(body.comment && body.comment.trim())) {
-      throw new HttpError(400, 'COMMENT_REQUIRED', 'Cần nhập nhận xét khi trả lại.');
+    if (body.decision !== 'APPROVE' && !(body.comment && body.comment.trim())) {
+      throw new HttpError(400, 'COMMENT_REQUIRED', 'Cần nhập nhận xét khi trả lại hoặc từ chối.');
     }
     const status = await tx(async (c) => {
       const plan = await loadPlan(c, id, true);
@@ -474,8 +476,11 @@ plansRouter.post(
         creatorIds, division: plan.division, type: 'budget_plan', amount,
       });
       const step = plan.flow[plan.step_index].role;
+      if (body.decision !== 'APPROVE' && !failAllowed(plan.flow[plan.step_index], body.decision)) {
+        throw new HttpError(409, 'NOT_ALLOWED', body.decision === 'REJECT' ? 'Bước này không cho từ chối, chỉ trả lại.' : 'Bước này không cho trả lại, chỉ từ chối.');
+      }
       const moved = advance(plan.flow, plan.step_index, user.id, onBehalfOf);
-      let next = 'RETURNED';
+      let next = body.decision === 'REJECT' ? 'REJECTED' : 'RETURNED';
       // Hết bước rà soát: chờ bản ký, hoặc đã duyệt xong nếu luồng phê duyệt trên hệ thống.
       const final = planOptions(plan.options).approval === 'SYSTEM' ? 'APPROVED' : 'CHO_KY';
       if (body.decision === 'APPROVE') next = moved.done ? final : 'PENDING';

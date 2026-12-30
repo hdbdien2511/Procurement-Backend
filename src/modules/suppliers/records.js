@@ -23,4 +23,16 @@ async function cancelRecord(c, type, id, reason) {
   return row.status;
 }
 
-module.exports = { RECORD_TYPES: Object.keys(TYPES), cancelRecord };
+// Hồ sơ đang chạy, cho màn hình giám sát luồng.
+async function runningFlows(c) {
+  const suppliers = (await c.query(
+    `SELECT 'supplier' AS type, id, status, flow, step_index AS "stepIndex", created_at AS since FROM suppliers WHERE status = 'PENDING'`,
+  )).rows;
+  const evaluations = (await c.query(
+    `SELECT 'supplier_evaluation' AS type, id, status, flow, step_index AS "stepIndex", created_at AS since
+     FROM supplier_evaluations WHERE status = 'PENDING'`,
+  )).rows;
+  return [...suppliers, ...evaluations];
+}
+
+module.exports = { RECORD_TYPES: Object.keys(TYPES), cancelRecord, runningFlows };

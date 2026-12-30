@@ -26,7 +26,7 @@ async function describeFlow(c, flow, { status, stepIndex = 0, division = null, c
     if (state === 'current') mine = !blockReason(flow, i, user, { creatorIds, division, type });
     else if (state === 'todo') mine = holders[i].includes(user.id);
     return {
-      id: s.id, name: s.name, kind: s.kind, role: s.role, roleName: roleNames[s.role] || null,
+      id: s.id, name: s.name, kind: s.kind, role: s.role, onFail: s.onFail || 'BOTH', roleName: roleNames[s.role] || null,
       slaDays: s.slaDays || DEFAULT_SLA_DAYS, dueAt: s.dueAt || null, actedAt: s.at || null, state, mine,
       actorName: s.actorId ? names.get(s.actorId) || null : null,
       onBehalfName: s.onBehalfOf ? names.get(s.onBehalfOf) || null : null,

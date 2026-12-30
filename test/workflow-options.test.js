@@ -34,3 +34,23 @@ test('tờ trình, hợp đồng, phụ lục: mặc định đính bản ký, d
   assert.equal(buildFlow(tiers, { amount: Infinity }).length, 2);
   assert.equal(buildFlow(tiers, { amount: 100 }).length, 1);
 });
+
+test('rẽ nhánh theo số tiền: hai nhánh bù nhau thì hợp lệ, mỗi hồ sơ đi đúng một nhánh', () => {
+  const { buildFlow } = require('../src/modules/workflow/engine');
+  const yes = { id: 'y', name: 'Yes', role: 'FAD_BUDGET', kind: 'APPROVE', minAmount: 100 };
+  const no = { id: 'n', name: 'No', role: 'FAD_BUDGET', kind: 'APPROVE', minAmount: null, maxAmount: 100 };
+  assert.equal(check([yes, no], { approval: 'SYSTEM' }), null);
+  assert.ok(check([yes, { ...no, maxAmount: 50 }], { approval: 'SYSTEM' }));
+  assert.ok(check([{ ...yes, maxAmount: 50 }], null));
+  assert.deepEqual(buildFlow([yes, no], 100).map((s) => s.id), ['n']);
+  assert.deepEqual(buildFlow([yes, no], 101).map((s) => s.id), ['y']);
+});
+
+test('cách xử lý khi không đồng ý theo từng bước', () => {
+  const { buildFlow, failAllowed } = require('../src/modules/workflow/engine');
+  assert.ok(failAllowed({}, 'REJECT') && failAllowed({}, 'RETURN'));
+  assert.ok(!failAllowed({ onFail: 'RETURN' }, 'REJECT'));
+  assert.equal(buildFlow([{ ...control, onFail: 'REJECT' }], 1)[0].onFail, 'REJECT');
+  assert.equal(check([{ ...control, onFail: 'REJECT' }], null), null);
+  assert.ok(validateSteps('supplier', [{ ...control, role: 'APPROVER', kind: 'APPROVE', onFail: 'RETURN' }]));
+});

@@ -20,7 +20,7 @@ Một ứng dụng, một PostgreSQL, chia module theo nghiệp vụ. `test/modu
 `review` gọi `budget.reserve` để giữ chỗ ngân sách khi tờ trình được duyệt; `budget` không gọi `review`. `review` dùng `workflow` cho bước phê duyệt trên hệ thống và `catalog` để quy đổi giá trị ra VND.
 
 `src/shared/` chứa cấu hình, kết nối DB, lỗi HTTP, kho tệp (`storage.js`), quét mã độc (`scan.js`), kiểm tra tệp tải lên (`file-policy.js`, `upload.js`); không có bảng và không gọi module nào.
-`src/app.js` và `src/records.js` là lớp lắp ráp.
+`src/app.js`, `src/records.js` và `src/flow-monitor.js` (tổng quan luồng, gọi `runningFlows` của `budget`, `suppliers`, `review`) là lớp lắp ráp.
 
 ## 2. Quy tắc
 

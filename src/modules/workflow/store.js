@@ -33,17 +33,33 @@ async function roleStepHolders(c, step, division) {
 // Các bước dự kiến khi chưa biết giá trị hồ sơ, kèm tên người đủ điều kiện.
 async function previewSteps(c, type, context, requesterId) {
   const template = pickTemplate(await listTemplates(c, type), context);
-  const flow = buildFlow(template?.steps || fallback(type), { amount: Infinity });
   const raw = template?.steps || fallback(type);
+  // Xem trước hiện cả hai nhánh, nên bỏ điều kiện số tiền khi dựng.
+  const flow = buildFlow(raw.map((s) => ({ ...s, minAmount: null, maxAmount: null })), { amount: 0 });
   const users = (await c.query('SELECT id, full_name AS "fullName" FROM public_users')).rows;
   const names = new Map(users.map((u) => [u.id, u.fullName.replace(/\s*\(.*\)$/, '')]));
   const out = [];
   for (const step of flow) {
     const people = (await roleStepHolders(c, step, context.division)).filter((id) => id !== requesterId).map((id) => names.get(id)).filter(Boolean);
     if (!people.length && step.optional) continue;
-    out.push({ id: step.id, name: step.name, role: step.role, slaDays: step.slaDays, minAmount: raw.find((s) => s.id === step.id)?.minAmount ?? null, people });
+    out.push({ id: step.id, name: step.name, role: step.role, slaDays: step.slaDays, minAmount: raw.find((s) => s.id === step.id)?.minAmount ?? null,
+      maxAmount: raw.find((s) => s.id === step.id)?.maxAmount ?? null, people });
   }
   return out;
+}
+
+// Mọi mẫu của các loại được hỏi, cho màn hình tổng quan. Loại chưa cấu hình thì trả mẫu mặc định của hệ thống.
+async function allTemplates(c, types) {
+  const rows = (await c.query(
+    `SELECT w.entity_type AS "type", w.scope_type AS "scopeType", w.scope_value AS "scopeValue", w.steps, w.options,
+            w.updated_at AS "updatedAt", u.full_name AS "updatedByName"
+     FROM workflows w LEFT JOIN public_users u ON u.id = w.updated_by ORDER BY w.scope_type, w.scope_value`,
+  )).rows;
+  return types.flatMap((type) => {
+    const own = rows.filter((r) => r.type === type);
+    const missing = own.some((r) => r.scopeType === 'DEFAULT') ? [] : [{ type, scopeType: 'DEFAULT', scopeValue: '', steps: fallback(type) }];
+    return [...missing, ...own].map((r) => ({ ...r, steps: withKinds(r.steps), approval: planOptions(r.options).approval }));
+  });
 }
 
 // Vai trò có nằm trong bất kỳ mẫu nào không.
@@ -84,4 +100,4 @@ function assertCanDecide(flow, index, user, ctx) {
   return onBehalfOf;
 }
 
-module.exports = { assertCanDecide, getOptions, getPlanOptions, getSteps, listTemplates, previewSteps, roleStepHolders, startFlow, usesRole };
+module.exports = { allTemplates, assertCanDecide, getOptions, getPlanOptions, getSteps, listTemplates, previewSteps, roleStepHolders, startFlow, usesRole };

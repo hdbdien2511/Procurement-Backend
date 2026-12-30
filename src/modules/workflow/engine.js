@@ -58,6 +58,22 @@ const APPROVAL_MODES = ['SIGNED', 'SYSTEM'];
 const DEFAULT_PLAN_OPTIONS = { prepareName: '', creatorRole: null, approveName: '', approval: 'SIGNED', confirmRole: null };
 const planOptions = (options) => ({ ...DEFAULT_PLAN_OPTIONS, ...(options || {}) });
 
+// Cách xử lý khi không đồng ý, chọn theo từng bước ở những loại có cả Trả lại và Từ chối.
+const FAIL_TYPES = ['budget_plan', ...REVIEW_TYPES];
+const FAIL_MODES = ['BOTH', 'RETURN', 'REJECT'];
+const failAllowed = (step, decision) => !step?.onFail || step.onFail === 'BOTH' || step.onFail === decision;
+
+const hasMin = (s) => s.minAmount !== null && s.minAmount !== undefined;
+const hasMax = (s) => s.maxAmount !== null && s.maxAmount !== undefined;
+
+// Luôn có người phê duyệt: một bước Phê duyệt không điều kiện, hoặc cặp nhánh "trên X" và "từ X trở xuống".
+function alwaysApproved(steps) {
+  const plain = steps.filter((s) => s.kind === 'APPROVE' && !s.onlyNew && !s.consultGroup && !s.optional);
+  if (plain.some((s) => !hasMin(s) && !hasMax(s))) return true;
+  return plain.some((a) => hasMin(a) && !hasMax(a)
+    && plain.some((b) => hasMax(b) && !hasMin(b) && b.maxAmount >= a.minAmount));
+}
+
 // Trả về thông báo lỗi, hoặc null nếu cấu hình hợp lệ.
 function validateSteps(type, steps, allowedRoles, consultGroups = [], options = null) {
   const roles = APPROVER_ROLES[type] && (allowedRoles || APPROVER_ROLES[type]);
@@ -74,6 +90,11 @@ function validateSteps(type, steps, allowedRoles, consultGroups = [], options = 
     if (!roles.includes(s.role)) return `${at}: vai trò ${s.role} không được duyệt loại hồ sơ này.`;
     if (!STEP_KINDS.includes(s.kind)) return `${at}: chọn Kiểm soát hoặc Phê duyệt.`;
     if (s.minAmount !== null && !(Number.isFinite(s.minAmount) && s.minAmount >= 0)) return `${at}: ngưỡng giá trị không hợp lệ.`;
+    if (hasMax(s) && !(Number.isFinite(s.maxAmount) && s.maxAmount >= 0)) return `${at}: ngưỡng giá trị không hợp lệ.`;
+    if (hasMin(s) && hasMax(s) && s.maxAmount <= s.minAmount) return `${at}: khoảng giá trị không hợp lệ.`;
+    if (s.onFail && s.onFail !== 'BOTH' && !(FAIL_TYPES.includes(type) && FAIL_MODES.includes(s.onFail))) {
+      return `${at}: loại hồ sơ này chỉ có Từ chối.`;
+    }
     if (s.slaDays !== undefined && !(Number.isInteger(s.slaDays) && s.slaDays >= 1 && s.slaDays <= MAX_SLA_DAYS)) {
       return `${at}: thời hạn xử lý từ 1 đến ${MAX_SLA_DAYS} ngày làm việc.`;
     }
@@ -83,16 +104,16 @@ function validateSteps(type, steps, allowedRoles, consultGroups = [], options = 
       if (!SCOPED_TYPES.includes(type)) return `${at}: loại hồ sơ này không chỉ định người duyệt.`;
       if (!(Number.isInteger(s.userId) && s.userId > 0)) return `${at}: người được chỉ định không hợp lệ.`;
       // Một người không làm hai bước; bước có điều kiện thì có thể không cùng chạy.
-      if (s.minAmount === null && !s.onlyNew && !s.consultGroup && !s.optional) {
+      if (s.minAmount === null && !hasMax(s) && !s.onlyNew && !s.consultGroup && !s.optional) {
         if (assigned.has(s.userId)) return `${at}: người này đã được chỉ định ở bước trước, một người không duyệt hai bước.`;
         assigned.add(s.userId);
       }
     }
     if (s.consultGroup && !consultGroups.includes(s.consultGroup)) return `${at}: nhóm thẩm định không hợp lệ.`;
-    if (type === 'supplier_evaluation' && s.minAmount !== null) return `${at}: đánh giá NCC không có giá trị tiền, không đặt ngưỡng.`;
+    if (type === 'supplier_evaluation' && (hasMin(s) || hasMax(s))) return `${at}: đánh giá NCC không có giá trị tiền, không đặt ngưỡng.`;
   }
   // Phê duyệt bằng bản ký thì luồng không bắt buộc bước Phê duyệt.
-  if ((!(type === 'budget_plan' || REVIEW_TYPES.includes(type)) || planOptions(options).approval === 'SYSTEM') && !steps.some((s) => s.kind === 'APPROVE' && s.minAmount === null && !s.onlyNew && !s.consultGroup && !s.optional)) {
+  if ((!(type === 'budget_plan' || REVIEW_TYPES.includes(type)) || planOptions(options).approval === 'SYSTEM') && !alwaysApproved(steps)) {
     return 'Cần ít nhất một bước Phê duyệt không đặt điều kiện để mọi hồ sơ đều có người phê duyệt.';
   }
   return null;
@@ -104,10 +125,12 @@ function buildFlow(steps, context) {
   const { amount, hasNew = false, consultGroups = [] } = typeof context === 'number' ? { amount: context } : context;
   return withKinds(steps)
     .filter((s) => (s.minAmount === null || amount > s.minAmount)
+      && (!hasMax(s) || amount <= s.maxAmount)
       && (!s.onlyNew || hasNew)
       && (!s.consultGroup || consultGroups.includes(s.consultGroup)))
     .map((s) => ({
       id: s.id, name: s.name, role: s.role, kind: s.kind, slaDays: s.slaDays || DEFAULT_SLA_DAYS, ...(s.optional ? { optional: true } : {}), ...(s.userId ? { userId: s.userId } : {}),
+      ...(s.onFail && s.onFail !== 'BOTH' ? { onFail: s.onFail } : {}),
     }));
 }
 
@@ -195,6 +218,6 @@ function advance(flow, index, userId, onBehalfOf = null, now = new Date()) {
 }
 
 module.exports = {
-  APPROVAL_MODES, APPROVER_ROLES, DEFAULT_SLA_DAYS, MESSAGES, REVIEW_TYPES, permType, SCOPED_TYPES, SCOPE_TYPES, STEP_KINDS,
+  APPROVAL_MODES, APPROVER_ROLES, DEFAULT_SLA_DAYS, MESSAGES, REVIEW_TYPES, FAIL_MODES, failAllowed, permType, SCOPED_TYPES, SCOPE_TYPES, STEP_KINDS,
   addWorkingDays, advance, blockReason, buildFlow, defaultSteps, evaluate, pickTemplate, planOptions, stamp, validateSteps, withKinds,
 };

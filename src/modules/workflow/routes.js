@@ -6,7 +6,7 @@ const { APPROVE_TYPES, authenticate, budgetSignerRoles, requirePermission, roleH
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
 const { CONSULT_GROUPS } = require('../catalog/index');
-const { APPROVAL_MODES, DEFAULT_SLA_DAYS, REVIEW_TYPES, SCOPED_TYPES, SCOPE_TYPES, STEP_KINDS, permType, planOptions, validateSteps } = require('./engine');
+const { APPROVAL_MODES, DEFAULT_SLA_DAYS, FAIL_MODES, REVIEW_TYPES, SCOPED_TYPES, SCOPE_TYPES, STEP_KINDS, permType, planOptions, validateSteps } = require('./engine');
 const { getOptions, getSteps, listTemplates } = require('./store');
 
 const workflowRouter = Router();
@@ -95,6 +95,7 @@ workflowRouter.put(
             id: z.string(), name: z.string().trim(), role: z.string(), kind: z.enum(STEP_KINDS), minAmount: z.number().nullable(),
             slaDays: z.number().optional(), onlyNew: z.boolean().optional(), consultGroup: z.string().nullish(), optional: z.boolean().optional(),
             userId: z.number().int().positive().nullish(),
+            maxAmount: z.number().nullish(), onFail: z.enum(FAIL_MODES).optional(),
           }),
         ),
         options: optionsSchema.optional(),

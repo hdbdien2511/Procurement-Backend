@@ -1,5 +1,5 @@
 // Dữ liệu hiển thị, lọc theo quyền trên từng hồ sơ (QT03-BR-07).
-const { describeFlow, evaluate, history } = require('../workflow/index');
+const { describeFlow, evaluate, failAllowed, history } = require('../workflow/index');
 const approval = require('./approval');
 const { pool } = require('../../shared/db');
 const { HttpError } = require('../../shared/http');
@@ -137,6 +137,8 @@ async function caseDetail(user, caseId) {
     approvalSteps,
     approvalMode: open && kase.docType ? await approval.mode(pool, kase.docType, kase.division) : null,
     approvalHistory: await history(pool, 'review_case', caseId),
+    approvalActions: kase.status === 'CHO_DUYET'
+      ? ['APPROVE', 'RETURN', 'REJECT'].filter((d) => d === 'APPROVE' || failAllowed(kase.flow[kase.stepIndex], d)) : [],
     lastApprovalStep: kase.status === 'CHO_DUYET' && kase.stepIndex === kase.flow.length - 1,
     signing: kase.confirmedAt && {
       signer: kase.signedBy, signedDate: kase.signedDate, documentNo: kase.documentNo, amount: kase.signedAmount,

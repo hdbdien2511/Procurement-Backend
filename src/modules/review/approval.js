@@ -1,7 +1,7 @@
 // Phê duyệt trên hệ thống: sau khi đạt rà soát, hồ sơ đi qua các bước cấu hình ở "Luồng phê duyệt".
 const { activeRates, priceLine } = require('../catalog/index');
 const { userProfile } = require('../identity/index');
-const { advance, assertCanDecide, getOptions, previewSteps, record, roleStepHolders, startFlow } = require('../workflow/index');
+const { advance, assertCanDecide, failAllowed, getOptions, previewSteps, record, roleStepHolders, startFlow } = require('../workflow/index');
 const { HttpError } = require('../../shared/http');
 const notify = require('./notify');
 const repo = require('./repo');
@@ -61,6 +61,9 @@ async function decide(c, actor, caseId, b) {
   const onBehalfOf = assertCanDecide(kase.flow, index, actor, { creatorIds: [kase.requesterId], division: kase.division, type: 'review_case' });
   const step = kase.flow[index];
   const approving = b.decision === 'APPROVE';
+  if (!approving && !failAllowed(step, b.decision)) {
+    throw new HttpError(409, 'NOT_ALLOWED', b.decision === 'REJECT' ? 'Bước này không cho từ chối, chỉ trả lại.' : 'Bước này không cho trả lại, chỉ từ chối.');
+  }
   const reason = approving ? (b.reason || '').trim() : reasonOf(b.reason, 'Cần ghi lý do tối thiểu 10 ký tự.');
   let flow;
   let done = false;
