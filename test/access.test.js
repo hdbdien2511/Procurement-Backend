@@ -154,7 +154,7 @@ test('luồng mặc định hợp lệ, số tiền khác nhau đi các bước 
 test('phiếu dự toán: GĐNV và FAD rà soát, phê duyệt bằng bản ký', () => {
   const flow = buildFlow(defaultSteps('budget_plan'), 1);
   assert.deepEqual(flow.map((s) => [s.role, s.kind, !!s.optional]), [
-    ['BUDGET_OWNER', 'CONTROL', false], ['FAD_BUDGET', 'CONTROL', false],
+    ['BUDGET_OWNER', 'CONTROL', false], ['FAD_BUDGET', 'APPROVE', false],
   ]);
 });
 

@@ -36,9 +36,8 @@ function defaultSteps(type, adHocThreshold) {
   const step = (id, name, role, kind, minAmount = null) => ({ id, name, role, kind, minAmount });
   return {
     budget_plan: [
-      // Chỉ rà soát trên hệ thống; phê duyệt bằng bản ký đính kèm.
       step('s1', 'GĐNV review', 'BUDGET_OWNER', 'CONTROL'),
-      step('s2', 'FAD review', 'FAD_BUDGET', 'CONTROL'),
+      step('s2', 'FAD review', 'FAD_BUDGET', 'APPROVE'),
     ],
     budget_adjustment: [step('s1', 'FAD ngân sách duyệt', 'FAD_BUDGET', 'APPROVE')],
     supplier: [
@@ -53,9 +52,9 @@ function defaultSteps(type, adHocThreshold) {
 }
 
 // Bước Lập và Phê duyệt của phiếu dự toán, ADMIN tùy chỉnh theo từng phạm vi.
-// creatorRole null: ai có quyền lập đều gửi được. SIGNED: đính bản ký, confirmRole xác nhận. SYSTEM: bước Phê duyệt trên hệ thống là bước cuối.
+// creatorRole null: ai có quyền lập đều gửi được. SYSTEM (mặc định): bước Phê duyệt trên hệ thống là bước cuối. SIGNED: chỉ khi ADMIN bật, đính bản ký, confirmRole xác nhận.
 const APPROVAL_MODES = ['SIGNED', 'SYSTEM'];
-const DEFAULT_PLAN_OPTIONS = { prepareName: '', creatorRole: null, approveName: '', approval: 'SIGNED', confirmRole: null };
+const DEFAULT_PLAN_OPTIONS = { prepareName: '', creatorRole: null, approveName: '', approval: 'SYSTEM', confirmRole: null };
 const planOptions = (options) => ({ ...DEFAULT_PLAN_OPTIONS, ...(options || {}) });
 
 // Cách xử lý khi không đồng ý, chọn theo từng bước ở những loại có cả Trả lại và Từ chối.

@@ -135,7 +135,9 @@ async function caseDetail(user, caseId) {
     source: source && { id: source.id, code: source.code, title: source.title, status: source.status },
     sourceBlocksSigning: kase.docType !== 'TO_TRINH' && blocksSigning(source),
     approvalSteps,
-    approvalMode: open && kase.docType ? await approval.mode(pool, kase.docType, kase.division) : null,
+    // Hồ sơ đã vào vòng ký giữ cách bản ký, dù cấu hình đã đổi.
+    approvalMode: kase.status === 'DAT_YEU_CAU' || kase.confirmedAt ? 'SIGNED'
+      : open && kase.docType ? await approval.mode(pool, kase.docType, kase.division) : null,
     approvalHistory: await history(pool, 'review_case', caseId),
     approvalActions: kase.status === 'CHO_DUYET'
       ? ['APPROVE', 'RETURN', 'REJECT'].filter((d) => d === 'APPROVE' || failAllowed(kase.flow[kase.stepIndex], d)) : [],

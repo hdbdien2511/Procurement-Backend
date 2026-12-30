@@ -68,7 +68,7 @@ const optionsSchema = z.object({
   prepareName: stepName,
   creatorRole: z.string().nullable().default(null),
   approveName: stepName,
-  approval: z.enum(APPROVAL_MODES).default('SIGNED'),
+  approval: z.enum(APPROVAL_MODES).default('SYSTEM'),
   confirmRole: z.string().nullable().default(null),
 });
 
