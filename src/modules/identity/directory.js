@@ -49,4 +49,21 @@ async function roleHolders(c, role, division) {
   return r.rows.map((x) => x.id);
 }
 
-module.exports = { budgetSignerRoles, businessUsers, roleCodesWith, roleHolders, rolesWithPermission };
+// Mọi vai trò nghiệp vụ đang hoạt động.
+async function businessRoles(c) {
+  const r = await c.query('SELECT code, name FROM roles WHERE active AND NOT is_system ORDER BY code');
+  return r.rows;
+}
+
+// Cấp quyền duyệt (kèm quyền xem) của một loại hồ sơ cho vai trò. Trả về quyền vừa thêm.
+async function grantApprove(c, roleCode, type) {
+  const r = await c.query(
+    `INSERT INTO role_permissions (role_code, permission_code)
+     SELECT r.code, p FROM roles r, unnest($2::text[]) AS p WHERE r.code = $1 AND NOT r.is_system
+     ON CONFLICT DO NOTHING RETURNING permission_code`,
+    [roleCode, [`${type}.approve`, `${type}.view`]],
+  );
+  return r.rows.map((x) => x.permission_code);
+}
+
+module.exports = { budgetSignerRoles, businessRoles, businessUsers, grantApprove, roleCodesWith, roleHolders, rolesWithPermission };

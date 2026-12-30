@@ -2,7 +2,7 @@
 const { Router } = require('express');
 const { z } = require('zod');
 const { audit } = require('../audit/index');
-const { APPROVE_TYPES, authenticate, budgetSignerRoles, requirePermission, roleHolders, rolesWithPermission } = require('../identity/index');
+const { APPROVE_TYPES, authenticate, budgetSignerRoles, businessRoles, grantApprove, requirePermission, roleHolders, rolesWithPermission } = require('../identity/index');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
 const { CONSULT_GROUPS } = require('../catalog/index');
@@ -23,7 +23,8 @@ workflowRouter.get(
   h(async (_req, res) => {
     const items = [];
     for (const type of FLOW_TYPES) {
-      const roles = await approverRoles(pool, type);
+      // Luồng chọn được mọi vai trò nghiệp vụ; vai trò chưa có quyền duyệt được cấp khi lưu.
+      const roles = await businessRoles(pool);
       const isPlan = type === 'budget_plan';
       items.push({
         type,
@@ -33,6 +34,7 @@ workflowRouter.get(
           confirmRoles: await budgetSignerRoles(pool),
         } : {}),
         roles: roles.map((r) => r.code),
+        approvers: (await approverRoles(pool, type)).map((r) => r.code),
         roleNames: Object.fromEntries(roles.map((r) => [r.code, r.name])),
         steps: await getSteps(pool, type),
         scoped: SCOPED_TYPES.includes(type),
@@ -102,7 +104,7 @@ workflowRouter.put(
       })
       .parse(req.body);
     const options = hasOptions(type) ? b.options || null : null;
-    const allowed = FLOW_TYPES.includes(type) ? (await approverRoles(pool, type)).map((r) => r.code) : [];
+    const allowed = FLOW_TYPES.includes(type) ? (await businessRoles(pool)).map((r) => r.code) : [];
     const error = validateSteps(type, b.steps, allowed, CONSULT_GROUPS.map((g) => g.code), options);
     if (error) throw new HttpError(400, 'BAD_WORKFLOW', error);
     await tx(async (c) => {
@@ -111,6 +113,10 @@ workflowRouter.put(
         if (s.userId && !(await roleHolders(c, s.role, null)).includes(s.userId)) {
           throw new HttpError(400, 'BAD_WORKFLOW', `Bước ${i + 1}: người được chỉ định không giữ vai trò của bước.`);
         }
+      }
+      for (const role of new Set(b.steps.map((s) => s.role))) {
+        const added = await grantApprove(c, role, permType(type));
+        if (added.length) await audit(c, req.user.id, 'ROLE_UPDATE', 'role', role, null, { added, byWorkflow: auditId(type, b) });
       }
       if (options && type === 'budget_plan') await assertOptionRoles(c, options);
       const before = await currentSteps(c, type, b);
@@ -153,7 +159,7 @@ workflowRouter.get(
     const holders = {};
     // Danh sách người chọn được cho bước chỉ định.
     const members = {};
-    for (const { code } of await approverRoles(pool, type)) {
+    for (const { code } of await businessRoles(pool)) {
       members[code] = (await roleHolders(pool, code, null)).filter((id) => names.has(id))
         .map((id) => ({ id, name: names.get(id) })).sort((a, b) => a.name.localeCompare(b.name));
       holders[code] = [];
