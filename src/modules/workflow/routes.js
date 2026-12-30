@@ -113,7 +113,8 @@ workflowRouter.put(
           throw new HttpError(400, 'BAD_WORKFLOW', `Bước ${i + 1}: người được chỉ định không giữ vai trò của bước.`);
         }
       }
-      for (const role of new Set(b.steps.map((s) => s.role))) {
+      // Vai trò ghi nhận ký ngoài cũng cần quyền duyệt.
+      for (const role of new Set(b.steps.flatMap((s) => [s.role, s.externalRole]).filter(Boolean))) {
         const added = await grantApprove(c, role, permType(type));
         if (added.length) await audit(c, req.user.id, 'ROLE_UPDATE', 'role', role, null, { added, byWorkflow: auditId(type, b) });
       }
