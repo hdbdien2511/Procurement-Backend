@@ -32,12 +32,17 @@ flowMonitorRouter.get(
     for (const t of await allTemplates(pool, FLOW_TYPES)) {
       const division = t.scopeType === 'DIVISION' ? t.scopeValue : null;
       const vacant = [];
-      for (const s of t.steps) if (!(await holders(s, division)).length) vacant.push(s.name);
+      const steps = [];
+      for (const s of t.steps) {
+        const people = await holders(s, division);
+        if (!people.length) vacant.push(s.name);
+        steps.push({ name: s.name, role: s.role, kind: s.kind, slaDays: s.slaDays || null, externalRole: s.externalRole || null, people });
+      }
       templates.push({
         type: t.type, scopeType: t.scopeType, scopeValue: t.scopeValue, approval: t.approval,
         hasSignedMode: t.type === 'budget_plan' || REVIEW_TYPES.includes(t.type),
         updatedAt: t.updatedAt || null, updatedByName: t.updatedByName || null,
-        steps: t.steps.map((s) => ({ name: s.name, role: s.role, kind: s.kind })), vacant,
+        steps, vacant,
       });
     }
 
@@ -52,6 +57,7 @@ flowMonitorRouter.get(
         since: r.since, dueAt, overdue: Boolean(dueAt) && new Date(dueAt) < now,
         stepName: step?.name || null, stepNo: step ? r.stepIndex + 1 : null, stepCount: step ? r.flow.length : null,
         people: step ? await holders(step, r.division) : [],
+        steps: step ? r.flow.map((s) => ({ name: s.name, role: s.role, kind: s.kind || null })) : [],
       });
     }
     running.sort((a, b) => Number(b.overdue) - Number(a.overdue) || new Date(a.since) - new Date(b.since));
