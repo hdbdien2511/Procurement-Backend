@@ -26,7 +26,7 @@ function relate(user, kase, parts) {
 }
 
 function partFlags(user, kase, part, rel) {
-  const able = !rel.isRequester && eligible(user, part.part, kase.docType);
+  const able = !rel.isRequester && eligible(user, part.part, kase.docType, part.roleCode);
   return {
     canClaim: able && activeCase(kase) && part.status === 'CHO_NHAN' && !part.assigneeId,
     canAssign: rel.coordinator && activeCase(kase) && OPEN_PARTS.includes(part.status),
@@ -63,7 +63,7 @@ function inQueue(user, kase, parts, rel) {
   if (kase.status === 'DAT_YEU_CAU') return rel.confirmer;
   if (kase.status === 'CHO_DUYET') return rel.canApprove || rel.canRecord || rel.canConfirm || rel.coordinator;
   if (rel.coordinator) return true;
-  return parts.some((p) => eligible(user, p.part, kase.docType)
+  return parts.some((p) => eligible(user, p.part, kase.docType, p.roleCode)
     && (p.assigneeId === user.id || (!p.assigneeId && p.status === 'CHO_NHAN')));
 }
 

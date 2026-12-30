@@ -42,7 +42,7 @@ async function lockCase(c, id) {
   return getCase(c, id);
 }
 
-const PART = `SELECT p.id, p.case_id AS "caseId", p.part, p.status, p.assignee_id AS "assigneeId", p.started_at AS "startedAt",
+const PART = `SELECT p.id, p.case_id AS "caseId", p.part, p.status, p.assignee_id AS "assigneeId", p.role_code AS "roleCode", p.sla_hours AS "slaHours", p.started_at AS "startedAt",
     p.due_at AS "dueAt", p.warned_at AS "warnedAt", p.overdue_at AS "overdueAt", u.full_name AS "assigneeName"
   FROM review_parts p LEFT JOIN public_users u ON u.id = p.assignee_id`;
 
@@ -65,23 +65,29 @@ async function decisionRefs(c, caseId) {
   return (await c.query('SELECT round, valid, file_ids AS "fileIds" FROM review_decisions WHERE case_id = $1', [caseId])).rows;
 }
 
-const dueFor = (docType, now) => addBusinessHours(now, SLA_HOURS[docType], holidays());
+const dueFor = (docType, now, hours) => addBusinessHours(now, hours || SLA_HOURS[docType], holidays());
 
-async function insertPart(c, caseId, part, docType, now) {
-  await c.query('INSERT INTO review_parts (case_id, part, started_at, due_at) VALUES ($1,$2,$3,$4)', [
-    caseId, part, now, dueFor(docType, now),
-  ]);
+// step: bước rà soát trong luồng {role, slaDays, userId}; phiếu có người chỉ định thì giao luôn.
+async function insertPart(c, caseId, part, docType, now, step = null) {
+  const hours = step?.slaDays ? step.slaDays * 8 : SLA_HOURS[docType];
+  await c.query(
+    `INSERT INTO review_parts (case_id, part, started_at, due_at, role_code, sla_hours, assignee_id, status)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
+    [caseId, part, now, dueFor(docType, now, hours), step?.role || null, hours, step?.userId || null, step?.userId ? 'DANG_XEM' : 'CHO_NHAN'],
+  );
 }
 
 // Vòng mới hoặc mở lại: kết luận cũ hết hiệu lực, phiếu quay về chờ, hạn tính lại.
 async function resetParts(c, kase, now) {
   await c.query('UPDATE review_decisions SET valid = false WHERE case_id = $1 AND valid', [kase.id]);
   if (!kase.docType) return;
-  await c.query(
-    `UPDATE review_parts SET status = CASE WHEN assignee_id IS NULL THEN 'CHO_NHAN' ELSE 'DANG_XEM' END,
-       started_at = $2, due_at = $3, warned_at = NULL, overdue_at = NULL WHERE case_id = $1`,
-    [kase.id, now, dueFor(kase.docType, now)],
-  );
+  for (const p of await partsOf(c, [kase.id])) {
+    await c.query(
+      `UPDATE review_parts SET status = CASE WHEN assignee_id IS NULL THEN 'CHO_NHAN' ELSE 'DANG_XEM' END,
+         started_at = $2, due_at = $3, warned_at = NULL, overdue_at = NULL WHERE id = $1`,
+      [p.id, now, dueFor(kase.docType, now, p.slaHours)],
+    );
+  }
 }
 
 async function closeParts(c, caseId) {

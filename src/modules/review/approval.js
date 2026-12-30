@@ -1,7 +1,7 @@
 // Phê duyệt trên hệ thống: sau khi đạt rà soát, hồ sơ đi qua các bước cấu hình ở "Luồng phê duyệt".
 const { activeRates, priceLine } = require('../catalog/index');
 const { userProfile } = require('../identity/index');
-const { MESSAGES, advance, assertCanDecide, confirmExternal, externalBlock, externalNote, setExternal, failAllowed, previewSteps, record, roleStepHolders, startFlow, stepCount } = require('../workflow/index');
+const { MESSAGES, advance, assertCanDecide, confirmExternal, externalBlock, externalNote, setExternal, failAllowed, previewSteps, record, reviewSteps, roleStepHolders, startFlow, stepCount } = require('../workflow/index');
 const { HttpError } = require('../../shared/http');
 const notify = require('./notify');
 const repo = require('./repo');
@@ -50,6 +50,16 @@ async function start(c, kase) {
   if (!flow.length) throw new HttpError(409, 'NO_APPROVER', 'Luồng phê duyệt không có bước nào cho hồ sơ này. Nhờ quản trị sửa luồng.');
   await c.query('UPDATE review_cases SET flow = $2, step_index = 0 WHERE id = $1', [kase.id, JSON.stringify(flow)]);
   await notifyStep(c, kase, flow[0]);
+}
+
+const reviewPlan = async (c, docType, division) => reviewSteps(c, FLOW_TYPE[docType], await scopeOf(c, division));
+
+// Luồng không có bước rà soát: hồ sơ đi thẳng tới phê duyệt, hoặc chờ ký.
+async function skipReview(c, kase) {
+  const system = await mode(c, kase.docType, kase.division, kase) === 'SYSTEM';
+  await repo.setStatus(c, kase.id, system ? WAITING : 'DAT_YEU_CAU');
+  if (system) await start(c, kase);
+  else await c.query('UPDATE review_cases SET flow = NULL, step_index = 0 WHERE id = $1', [kase.id]);
 }
 
 async function preview(c, docType, division, requesterId) {
@@ -157,4 +167,4 @@ async function decideExternal(c, actor, caseId, b) {
   return finish(c, actor, kase, 'APPROVE', note);
 }
 
-module.exports = { FLOW_TYPE, decide, decideExternal, recordExternal, mode, preview, start };
+module.exports = { FLOW_TYPE, decide, decideExternal, recordExternal, mode, preview, reviewPlan, skipReview, start };

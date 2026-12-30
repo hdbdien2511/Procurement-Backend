@@ -32,6 +32,12 @@ function withKinds(steps) {
   return steps.map((s, i) => (s.kind ? s : { ...s, kind: i === steps.length - 1 || i === always ? 'APPROVE' : 'CONTROL' }));
 }
 
+// Phần rà soát của tờ trình, hợp đồng, phụ lục là bước cấu hình có part; các bước này chạy song song trước phê duyệt.
+const REVIEW_PARTS = ['FINANCE', 'LEGAL'];
+const reviewStep = (part, role, slaDays) => ({
+  id: `r-${part.toLowerCase()}`, name: part === 'LEGAL' ? 'Rà soát Pháp chế' : 'Rà soát Tài chính', role, part, kind: 'CONTROL', minAmount: null, slaDays,
+});
+
 function defaultSteps(type, adHocThreshold) {
   const step = (id, name, role, kind, minAmount = null) => ({ id, name, role, kind, minAmount });
   return {
@@ -45,9 +51,9 @@ function defaultSteps(type, adHocThreshold) {
       step('s2', 'Người phê duyệt', 'APPROVER', 'APPROVE', adHocThreshold),
     ],
     supplier_evaluation: [step('s1', 'Ban Mua sắm phê duyệt', 'BMS_MANAGER', 'APPROVE')],
-    to_trinh: [step('s1', 'FAD phê duyệt', 'SUBMISSION_CONFIRMER', 'APPROVE')],
-    hop_dong: [step('s1', 'FAD phê duyệt', 'CONTRACT_CONFIRMER', 'APPROVE')],
-    phu_luc: [step('s1', 'FAD phê duyệt', 'CONTRACT_CONFIRMER', 'APPROVE')],
+    to_trinh: [reviewStep('FINANCE', 'FAD_CHECKER_1', 2), step('s1', 'FAD phê duyệt', 'SUBMISSION_CONFIRMER', 'APPROVE')],
+    hop_dong: [reviewStep('FINANCE', 'FAD_ACCOUNTANT', 5), reviewStep('LEGAL', 'LEGAL_REVIEWER', 5), step('s1', 'FAD phê duyệt', 'CONTRACT_CONFIRMER', 'APPROVE')],
+    phu_luc: [reviewStep('FINANCE', 'FAD_ACCOUNTANT', 3), reviewStep('LEGAL', 'LEGAL_REVIEWER', 3), step('s1', 'FAD phê duyệt', 'CONTRACT_CONFIRMER', 'APPROVE')],
   }[type];
 }
 
@@ -81,12 +87,13 @@ function validateSteps(type, steps, allowedRoles, consultGroups = []) {
   if (steps.length > MAX_STEPS) return `Luồng tối đa ${MAX_STEPS} bước.`;
   const ids = new Set();
   const assigned = new Set();
+  const reviewed = new Set();
   for (const [i, s] of steps.entries()) {
     const at = `Bước ${i + 1}`;
     if (!s || typeof s.id !== 'string' || !s.id || ids.has(s.id)) return `${at}: mã bước bị trống hoặc trùng.`;
     ids.add(s.id);
     if (typeof s.name !== 'string' || !s.name.trim() || s.name.length > 100) return `${at}: tên bước từ 1 đến 100 ký tự.`;
-    if (!roles.includes(s.role)) return `${at}: vai trò ${s.role} không được duyệt loại hồ sơ này.`;
+    if (!roles.includes(s.role) && !(s.part && !allowedRoles)) return `${at}: vai trò ${s.role} không được duyệt loại hồ sơ này.`;
     if (!STEP_KINDS.includes(s.kind)) return `${at}: chọn Kiểm soát hoặc Phê duyệt.`;
     if (s.minAmount !== null && !(Number.isFinite(s.minAmount) && s.minAmount >= 0)) return `${at}: ngưỡng giá trị không hợp lệ.`;
     if (hasMax(s) && !(Number.isFinite(s.maxAmount) && s.maxAmount >= 0)) return `${at}: ngưỡng giá trị không hợp lệ.`;
@@ -102,7 +109,13 @@ function validateSteps(type, steps, allowedRoles, consultGroups = []) {
     }
     if (!SCOPED_TYPES.includes(type) && (s.onlyNew || s.consultGroup || s.optional)) return `${at}: điều kiện này chỉ dùng cho ngân sách.`;
     if (REVIEW_TYPES.includes(type) && (s.onlyNew || s.consultGroup)) return `${at}: điều kiện này chỉ dùng cho ngân sách.`;
-    if (s.userId !== undefined && s.userId !== null) {
+    if (s.part) {
+      if (!REVIEW_TYPES.includes(type) || !REVIEW_PARTS.includes(s.part)) return `${at}: chỉ tờ trình, hợp đồng, phụ lục có bước rà soát Tài chính, Pháp chế.`;
+      if (reviewed.has(s.part)) return `${at}: mỗi phần rà soát chỉ một bước.`;
+      reviewed.add(s.part);
+      if (s.minAmount !== null || hasMax(s) || s.externalRole || s.optional) return `${at}: bước rà soát không đặt điều kiện hay ký ngoài.`;
+    }
+    if (!s.part && s.userId !== undefined && s.userId !== null) {
       if (!SCOPED_TYPES.includes(type)) return `${at}: loại hồ sơ này không chỉ định người duyệt.`;
       if (!(Number.isInteger(s.userId) && s.userId > 0)) return `${at}: người được chỉ định không hợp lệ.`;
       // Một người không làm hai bước; bước có điều kiện thì có thể không cùng chạy.
@@ -125,6 +138,7 @@ function validateSteps(type, steps, allowedRoles, consultGroups = []) {
 function buildFlow(steps, context) {
   const { amount, hasNew = false, consultGroups = [] } = typeof context === 'number' ? { amount: context } : context;
   return withKinds(steps)
+    .filter((s) => !s.part)
     .filter((s) => (s.minAmount === null || amount > s.minAmount)
       && (!hasMax(s) || amount <= s.maxAmount)
       && (!s.onlyNew || hasNew)
@@ -263,5 +277,5 @@ const externalNote = (e) => `Ký ngoài hệ thống. Người ký: ${e.signer},
 
 module.exports = {
   EXTERNAL_TYPES, confirmExternal, externalBlock, externalNote, setExternal, APPROVER_ROLES, DEFAULT_SLA_DAYS, MESSAGES, REVIEW_TYPES, FAIL_MODES, failAllowed, permType, SCOPED_TYPES, SCOPE_TYPES, STEP_KINDS,
-  isNamed, namedIds, addWorkingDays, advance, blockReason, buildFlow, defaultSteps, evaluate, pickTemplate, planOptions, stamp, validateSteps, withKinds,
+  REVIEW_PARTS, isNamed, namedIds, addWorkingDays, advance, blockReason, buildFlow, defaultSteps, evaluate, pickTemplate, planOptions, stamp, validateSteps, withKinds,
 };

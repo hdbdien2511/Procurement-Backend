@@ -2,11 +2,11 @@
 const { Router } = require('express');
 const { z } = require('zod');
 const { audit } = require('../audit/index');
-const { APPROVE_TYPES, authenticate, budgetSignerRoles, businessRoles, grantApprove, requirePermission, roleHolders, rolesWithPermission } = require('../identity/index');
+const { APPROVE_TYPES, authenticate, budgetSignerRoles, businessRoles, grantApprove, grantPermissions, requirePermission, roleHolders, rolesWithPermission } = require('../identity/index');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
 const { CONSULT_GROUPS } = require('../catalog/index');
-const { DEFAULT_SLA_DAYS, FAIL_MODES, REVIEW_TYPES, SCOPED_TYPES, SCOPE_TYPES, STEP_KINDS, permType, planOptions, validateSteps } = require('./engine');
+const { DEFAULT_SLA_DAYS, FAIL_MODES, REVIEW_PARTS, REVIEW_TYPES, SCOPED_TYPES, SCOPE_TYPES, STEP_KINDS, permType, planOptions, validateSteps } = require('./engine');
 const { getOptions, getSteps, listTemplates } = require('./store');
 
 const workflowRouter = Router();
@@ -35,6 +35,12 @@ workflowRouter.get(
         } : {}),
         roles: roles.map((r) => r.code),
         approvers: (await approverRoles(pool, type)).map((r) => r.code),
+        ...(REVIEW_TYPES.includes(type) ? {
+          reviewers: {
+            FINANCE: (await rolesWithPermission(pool, 'review.finance')).map((r) => r.code),
+            LEGAL: (await rolesWithPermission(pool, 'review.legal')).map((r) => r.code),
+          },
+        } : {}),
         roleNames: Object.fromEntries(roles.map((r) => [r.code, r.name])),
         steps: await getSteps(pool, type),
         scoped: SCOPED_TYPES.includes(type),
@@ -96,7 +102,7 @@ workflowRouter.put(
             id: z.string(), name: z.string().trim(), role: z.string(), kind: z.enum(STEP_KINDS), minAmount: z.number().nullable(),
             slaDays: z.number().optional(), onlyNew: z.boolean().optional(), consultGroup: z.string().nullish(), optional: z.boolean().optional(),
             userId: z.number().int().positive().nullish(),
-            maxAmount: z.number().nullish(), onFail: z.enum(FAIL_MODES).optional(), externalRole: z.string().nullish(),
+            maxAmount: z.number().nullish(), onFail: z.enum(FAIL_MODES).optional(), externalRole: z.string().nullish(), part: z.enum(REVIEW_PARTS).optional(),
           }),
         ),
         options: optionsSchema.optional(),
@@ -114,7 +120,11 @@ workflowRouter.put(
         }
       }
       // Vai trò ghi nhận ký ngoài cũng cần quyền duyệt.
-      for (const role of new Set(b.steps.flatMap((s) => [s.role, s.externalRole]).filter(Boolean))) {
+      for (const s of b.steps.filter((x) => x.part)) {
+        const added = await grantPermissions(c, s.role, [`review.${s.part.toLowerCase()}`]);
+        if (added.length) await audit(c, req.user.id, 'ROLE_UPDATE', 'role', s.role, null, { added, byWorkflow: auditId(type, b) });
+      }
+      for (const role of new Set(b.steps.filter((s) => !s.part).flatMap((s) => [s.role, s.externalRole]).filter(Boolean))) {
         const added = await grantApprove(c, role, permType(type));
         if (added.length) await audit(c, req.user.id, 'ROLE_UPDATE', 'role', role, null, { added, byWorkflow: auditId(type, b) });
       }

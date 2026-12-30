@@ -55,15 +55,18 @@ async function businessRoles(c) {
   return r.rows;
 }
 
-// Cấp quyền duyệt (kèm quyền xem) của một loại hồ sơ cho vai trò. Trả về quyền vừa thêm.
-async function grantApprove(c, roleCode, type) {
+// Cấp thêm quyền cho vai trò nghiệp vụ. Trả về quyền vừa thêm.
+async function grantPermissions(c, roleCode, permissions) {
   const r = await c.query(
     `INSERT INTO role_permissions (role_code, permission_code)
      SELECT r.code, p FROM roles r, unnest($2::text[]) AS p WHERE r.code = $1 AND NOT r.is_system
      ON CONFLICT DO NOTHING RETURNING permission_code`,
-    [roleCode, [`${type}.approve`, `${type}.view`]],
+    [roleCode, permissions],
   );
   return r.rows.map((x) => x.permission_code);
 }
 
-module.exports = { budgetSignerRoles, businessRoles, businessUsers, grantApprove, roleCodesWith, roleHolders, rolesWithPermission };
+// Quyền duyệt kèm quyền xem của một loại hồ sơ.
+const grantApprove = (c, roleCode, type) => grantPermissions(c, roleCode, [`${type}.approve`, `${type}.view`]);
+
+module.exports = { budgetSignerRoles, businessRoles, businessUsers, grantApprove, grantPermissions, roleCodesWith, roleHolders, rolesWithPermission };

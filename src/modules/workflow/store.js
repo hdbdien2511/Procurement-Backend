@@ -29,7 +29,13 @@ const getPlanOptions = (c, context) => getOptions(c, 'budget_plan', context);
 // Số bước cấu hình áp dụng cho một hồ sơ; context.amount có thì xét cả ngưỡng số tiền.
 async function stepCount(c, type, context) {
   const steps = pickTemplate(await listTemplates(c, type), context)?.steps || fallback(type);
-  return context.amount === undefined ? steps.length : buildFlow(steps, context).length;
+  return context.amount === undefined ? steps.filter((s) => !s.part).length : buildFlow(steps, context).length;
+}
+
+// Các bước rà soát cấu hình cho một hồ sơ.
+async function reviewSteps(c, type, context) {
+  const steps = pickTemplate(await listTemplates(c, type), context)?.steps || fallback(type);
+  return steps.filter((s) => s.part);
 }
 
 // Người giữ vai trò của một bước trong Phòng ban; bước chỉ định người thì chỉ người đó.
@@ -107,4 +113,4 @@ function assertCanDecide(flow, index, user, ctx) {
   return onBehalfOf;
 }
 
-module.exports = { allTemplates, assertCanDecide, getOptions, getPlanOptions, getSteps, listTemplates, previewSteps, roleStepHolders, startFlow, stepCount, usesRole };
+module.exports = { allTemplates, assertCanDecide, getOptions, getPlanOptions, getSteps, listTemplates, previewSteps, reviewSteps, roleStepHolders, startFlow, stepCount, usesRole };

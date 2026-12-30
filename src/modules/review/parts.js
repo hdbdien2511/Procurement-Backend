@@ -20,7 +20,7 @@ async function lockPart(c, partId) {
 
 function assertReviewer(user, kase, part) {
   if (kase.requesterId === user.id) throw forbidden('Không được rà soát hồ sơ của chính mình.');
-  if (!eligible(user, part.part, kase.docType)) throw forbidden('Vai trò của bạn không rà soát phiếu này.');
+  if (!eligible(user, part.part, kase.docType, part.roleCode)) throw forbidden('Vai trò của bạn không rà soát phiếu này.');
 }
 
 async function setAssignee(c, kase, part, userId) {
@@ -46,7 +46,7 @@ async function assign(c, actor, partId, userId) {
   if (kase.requesterId === actor.id) throw forbidden('Không điều phối hồ sơ của chính mình.');
   if (!['MOI_NHAN', 'DANG_REVIEW'].includes(kase.status) || !['CHO_NHAN', 'DANG_XEM'].includes(part.status)) throw badState();
   const target = await userAccess(c, userId);
-  if (!target?.active || target.id === kase.requesterId || !eligible(target, part.part, kase.docType)) {
+  if (!target?.active || target.id === kase.requesterId || !eligible(target, part.part, kase.docType, part.roleCode)) {
     throw new HttpError(400, 'BAD_ASSIGNEE', 'Người này không đủ điều kiện rà soát phiếu.');
   }
   await setAssignee(c, kase, part, userId);
@@ -55,11 +55,11 @@ async function assign(c, actor, partId, userId) {
 }
 
 async function assignees(c, actor, partId) {
-  const row = (await c.query('SELECT case_id, part FROM review_parts WHERE id = $1', [partId])).rows[0];
+  const row = (await c.query('SELECT case_id, part, role_code FROM review_parts WHERE id = $1', [partId])).rows[0];
   if (!row) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy phiếu rà soát.');
   const kase = await repo.getCase(c, row.case_id);
   if (kase.requesterId === actor.id) throw forbidden();
-  return (await notify.eligibleUsers(c, kase, row.part)).map((u) => ({ id: u.id, fullName: u.fullName }));
+  return (await notify.eligibleUsers(c, kase, row.part, row.role_code)).map((u) => ({ id: u.id, fullName: u.fullName }));
 }
 
 // Mẫu được chọn phải đang dùng và hợp kết quả, loại hồ sơ. Không chọn thì lấy mẫu mặc định.

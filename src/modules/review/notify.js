@@ -39,17 +39,17 @@ async function coordinators(c, kase) {
 }
 
 // Người rà soát đủ điều kiện cho một loại phiếu, không gồm người đề xuất.
-async function eligibleUsers(c, kase, part) {
+async function eligibleUsers(c, kase, part, role = null) {
   const users = await usersWithPermission(c, part === 'LEGAL' ? 'review.legal' : 'review.finance');
   return users.filter((u) => u.id !== kase.requesterId
-    && eligible({ roles: u.roles, permissions: ['review.legal', 'review.finance'] }, part, kase.docType));
+    && eligible({ roles: u.roles, permissions: ['review.legal', 'review.finance'] }, part, kase.docType, role));
 }
 
 // Người phụ trách; phiếu chưa phân công thì cả nhóm.
 async function toReviewers(c, kase, parts, subject, body) {
   const seen = new Set();
   for (const p of parts) {
-    const list = p.assigneeId ? [await userProfile(c, p.assigneeId)] : await eligibleUsers(c, kase, p.part);
+    const list = p.assigneeId ? [await userProfile(c, p.assigneeId)] : await eligibleUsers(c, kase, p.part, p.roleCode);
     for (const u of list) {
       if (!u || seen.has(u.id)) continue;
       seen.add(u.id);

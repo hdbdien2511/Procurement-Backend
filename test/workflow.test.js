@@ -83,3 +83,14 @@ test('người được chỉ định duyệt được hồ sơ Phòng ban chưa
   assert.equal(blockReason(named, 0, user, ctx), null);
   assert.ok(isNamed(named, user) && !isNamed(open, user));
 });
+
+test('số bước đúng theo luồng: bước rà soát cấu hình được, không tính là bước phê duyệt', () => {
+  const { buildFlow, defaultSteps, validateSteps } = require('../src/modules/workflow/engine');
+  const steps = defaultSteps('hop_dong');
+  assert.deepEqual(steps.filter((s) => s.part).map((s) => s.part), ['FINANCE', 'LEGAL']);
+  assert.equal(buildFlow(steps, { amount: 1 }).length, 1);
+  const finance = steps[0];
+  assert.equal(validateSteps('hop_dong', [finance], [finance.role]), null);
+  assert.ok(validateSteps('hop_dong', [finance, { ...finance, id: 'x' }], [finance.role]));
+  assert.ok(validateSteps('supplier', [finance], [finance.role]));
+});

@@ -1,10 +1,10 @@
 // Vòng đời hồ sơ. Mọi hàm chạy trong giao dịch của nơi gọi.
 const { HttpError } = require('../../shared/http');
-const { userProfile, usersWithPermission } = require('../identity/index');
+const { userProfile, usersWithPermission, userAccess } = require('../identity/index');
 const approval = require('./approval');
 const notify = require('./notify');
 const repo = require('./repo');
-const { canRemoveFile, DEAD_SOURCE, OPEN_STATUSES, PART_LABELS, REQUIRED_PARTS, SLA_HOURS, confirmPermission, fileSet, relation } = require('./rules');
+const { canRemoveFile, DEAD_SOURCE, OPEN_STATUSES, PART_LABELS, REQUIRED_PARTS, SLA_HOURS, confirmPermission, eligible, fileSet, relation } = require('./rules');
 const { localYear } = require('./sla');
 const uploads = require('./uploads');
 
@@ -32,6 +32,27 @@ async function assertSource(c, actor, b) {
   }
 }
 
+// Người được chỉ định trong luồng, nếu còn đủ điều kiện; không thì để cả nhóm nhận.
+async function namedReviewer(c, kase, step) {
+  if (!step.userId || step.userId === kase.requesterId) return null;
+  const user = await userAccess(c, step.userId);
+  return user?.active && eligible(user, step.part, kase.docType, step.role) ? step.userId : null;
+}
+
+// Tạo phiếu rà soát đúng theo các bước rà soát của luồng. Trả về số phiếu.
+async function addParts(c, kase, now) {
+  const steps = await approval.reviewPlan(c, kase.docType, kase.division);
+  let assigned = false;
+  for (const step of steps) {
+    const userId = await namedReviewer(c, kase, step);
+    assigned = assigned || Boolean(userId);
+    await repo.insertPart(c, kase.id, step.part, kase.docType, now, { ...step, userId });
+  }
+  if (assigned) await repo.setStatus(c, kase.id, 'DANG_REVIEW');
+  if (!steps.length) await approval.skipReview(c, kase);
+  return steps.length;
+}
+
 async function createCase(c, actor, b, files, channel = 'PORTAL') {
   const now = new Date();
   if (b.sourceCaseId) await assertSource(c, actor, b);
@@ -48,16 +69,18 @@ async function createCase(c, actor, b, files, channel = 'PORTAL') {
   const id = r.rows[0].id;
   await uploads.saveRequesterFiles(c, id, files, { round: 1, uploadedBy: actor.id, channel });
   if (b.note) await repo.addMessage(c, id, { channel, authorId: actor.id, body: b.note, visibility: 'SHARED' });
-  for (const part of REQUIRED_PARTS[b.docType] || []) await repo.insertPart(c, id, part, b.docType, now);
+  if (b.docType) await addParts(c, await repo.getCase(c, id), now);
   const kase = await repo.getCase(c, id);
   const parts = await repo.partsOf(c, [id]);
   await log(c, actor.id, 'CREATE', id, { code, channel, docType: kase.docType, files: fileMeta(files) });
-  const due = parts.length ? `Hạn xử lý dự kiến: ${formatTime(parts[0].dueAt)}.` : 'Hồ sơ chờ điều phối phân loại.';
+  const latest = parts.reduce((d, p) => (p.dueAt > d ? p.dueAt : d), parts[0]?.dueAt);
+  const due = parts.length ? `Hạn xử lý dự kiến: ${formatTime(latest)}.`
+    : kase.docType ? 'Luồng không có bước rà soát, hồ sơ chuyển thẳng sang bước tiếp theo.' : 'Hồ sơ chờ điều phối phân loại.';
   await notify.toRequester(c, kase, 'Đã tiếp nhận hồ sơ',
     `Đã tiếp nhận hồ sơ ${code}: ${kase.title}.\n${due}\nĐể bổ sung, hãy trả lời đúng chuỗi thư này hoặc nộp bản mới trên cổng.`,
     { auto: channel === 'EMAIL' });
   if (parts.length) await notify.toReviewers(c, kase, parts, 'Phiếu rà soát mới', `Hồ sơ ${code} chờ rà soát.`);
-  else for (const u of await notify.coordinators(c, kase)) {
+  else if (!kase.docType) for (const u of await notify.coordinators(c, kase)) {
     await notify.enqueue(c, { to: u, kase, subject: 'Hồ sơ chờ phân loại', body: `Hồ sơ ${code} chưa có loại hồ sơ.` });
   }
   return kase;
@@ -68,13 +91,22 @@ async function previewRoute(c, actor, docType) {
   const kase = { requesterId: actor.id, docType };
   const names = (users) => users.map((u) => u.fullName.replace(/\s*\(.*\)$/, ''));
   const parts = [];
-  for (const part of REQUIRED_PARTS[docType]) parts.push({ part, people: names(await notify.eligibleUsers(c, kase, part)) });
   const confirmers = await usersWithPermission(c, confirmPermission(docType));
   const profile = await userProfile(c, actor.id);
-  const flow = await approval.preview(c, docType, profile.department || actor.divisions?.[0] || null, actor.id);
+  const division = profile.department || actor.divisions?.[0] || null;
+  for (const step of await approval.reviewPlan(c, docType, division)) {
+    const userId = await namedReviewer(c, kase, step);
+    const users = await notify.eligibleUsers(c, kase, step.part, step.role);
+    parts.push({
+      part: step.part, role: step.role, slaHours: step.slaDays ? step.slaDays * 8 : SLA_HOURS[docType],
+      people: names(userId ? users.filter((u) => u.id === userId) : users),
+    });
+  }
+  const slaHours = Math.max(0, ...parts.map((p) => p.slaHours));
+  const flow = await approval.preview(c, docType, division, actor.id);
   return {
     approval: flow.approval, approvalSteps: flow.steps,
-    docType, slaHours: SLA_HOURS[docType], dueAt: repo.dueFor(docType, new Date()), parts,
+    docType, slaHours, dueAt: parts.length ? repo.dueFor(docType, new Date(), slaHours) : null, parts,
     confirmers: names(confirmers.filter((u) => u.id !== actor.id)),
     matrix: Object.entries(REQUIRED_PARTS).map(([code, list]) => ({ docType: code, parts: list, slaHours: SLA_HOURS[code] })),
   };
@@ -86,6 +118,7 @@ async function openRound(c, kase) {
   await c.query('UPDATE review_cases SET round = $2, updated_at = now() WHERE id = $1', [kase.id, round]);
   await repo.resetParts(c, kase, new Date());
   if (kase.status === 'CHO_BO_SUNG') await repo.setStatus(c, kase.id, 'DANG_REVIEW');
+  if (kase.docType && !(await repo.partsOf(c, [kase.id])).length) await approval.skipReview(c, kase);
   return round;
 }
 
@@ -177,6 +210,7 @@ async function reopen(c, actor, caseId, reason) {
   await repo.resetParts(c, kase, new Date());
   await repo.setStatus(c, caseId, 'DANG_REVIEW');
   await repo.addMessage(c, caseId, { authorId: actor.id, body: `Mở lại hồ sơ: ${reason}`, visibility: 'SHARED' });
+  if (!(await repo.partsOf(c, [caseId])).length) await approval.skipReview(c, kase);
   await log(c, actor.id, 'REOPEN', caseId, { from: kase.status });
   await notify.toRequester(c, kase, 'Hồ sơ được mở lại', `Hồ sơ ${kase.code} được mở lại, kết quả trước không còn hiệu lực. Lý do: ${reason}`);
   await notify.toReviewers(c, kase, await repo.partsOf(c, [caseId]), 'Hồ sơ được mở lại', `Hồ sơ ${kase.code} cần kết luận lại.`);
@@ -186,10 +220,11 @@ async function addPart(c, actor, caseId, part, reason) {
   const kase = await lockForCoordinator(c, actor, caseId);
   if (!OPEN_STATUSES.includes(kase.status) || !kase.docType) throw badState();
   if ((await repo.partsOf(c, [caseId])).some((p) => p.part === part)) throw new HttpError(409, 'DUPLICATE', 'Hồ sơ đã có phiếu này.');
-  await repo.insertPart(c, caseId, part, kase.docType, new Date());
+  const step = (await approval.reviewPlan(c, kase.docType, kase.division)).find((s) => s.part === part);
+  await repo.insertPart(c, caseId, part, kase.docType, new Date(), step && { ...step, userId: null });
   await repo.addMessage(c, caseId, { authorId: actor.id, body: `Thêm phiếu ${PART_LABELS[part]}: ${reason}`, visibility: 'INTERNAL' });
   await log(c, actor.id, 'ADD_PART', caseId, { part });
-  await notify.toReviewers(c, kase, [{ part, assigneeId: null }], 'Phiếu rà soát mới', `Hồ sơ ${kase.code} chờ rà soát.`);
+  await notify.toReviewers(c, kase, [{ part, assigneeId: null, roleCode: step?.role }], 'Phiếu rà soát mới', `Hồ sơ ${kase.code} chờ rà soát.`);
 }
 
 async function classify(c, actor, caseId, docType) {
@@ -197,7 +232,7 @@ async function classify(c, actor, caseId, docType) {
   if (kase.docType || kase.status !== 'MOI_NHAN') throw badState('Chỉ phân loại hồ sơ mới chưa có loại.');
   await c.query('UPDATE review_cases SET doc_type = $2, updated_at = now() WHERE id = $1', [caseId, docType]);
   const now = new Date();
-  for (const part of REQUIRED_PARTS[docType]) await repo.insertPart(c, caseId, part, docType, now);
+  await addParts(c, await repo.getCase(c, caseId), now);
   await log(c, actor.id, 'CLASSIFY', caseId, { docType });
   const fresh = await repo.getCase(c, caseId);
   await notify.toReviewers(c, fresh, await repo.partsOf(c, [caseId]), 'Phiếu rà soát mới', `Hồ sơ ${kase.code} chờ rà soát.`);

@@ -39,10 +39,11 @@ const confirmPermission = (docType) => CONFIRM[docType === 'TO_TRINH' ? 0 : 1];
 const financeRole = (docType) => (docType === 'TO_TRINH' ? 'FAD_CHECKER_1' : 'FAD_ACCOUNTANT');
 
 // Người dùng có được nhận và kết luận loại phiếu này không (chưa xét người đề xuất).
-function eligible(user, part, docType) {
+// role: vai trò của bước rà soát trong luồng; phiếu cũ không có thì Tài chính theo loại hồ sơ.
+function eligible(user, part, docType, role = null) {
   if (user.isSystem) return false;
-  if (part === 'LEGAL') return user.permissions.includes('review.legal');
-  return user.permissions.includes('review.finance') && user.roles.includes(financeRole(docType));
+  const need = role || (part === 'FINANCE' ? financeRole(docType) : null);
+  return user.permissions.includes(part === 'LEGAL' ? 'review.legal' : 'review.finance') && (!need || user.roles.includes(need));
 }
 
 // Quan hệ của người xem với một hồ sơ. Người đề xuất luôn chỉ là người đề xuất (QT03-BR-08).
@@ -53,7 +54,7 @@ function relation(user, requesterId, docType, parts, status) {
   const auditor = has('review.audit');
   // Người xác nhận bản ký chỉ cần thấy hồ sơ đã qua rà soát.
   const confirmer = has(confirmPermission(docType)) && ['DAT_YEU_CAU', 'DA_KY_DUYET', 'KHONG_DUYET'].includes(status);
-  const reviewer = !isRequester && parts.some((p) => eligible(user, p.part, docType));
+  const reviewer = !isRequester && parts.some((p) => eligible(user, p.part, docType, p.roleCode));
   return { isRequester, coordinator, auditor, reviewer, confirmer, canView: isRequester || coordinator || auditor || reviewer || confirmer };
 }
 
