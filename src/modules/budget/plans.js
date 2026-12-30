@@ -313,8 +313,10 @@ plansRouter.get(
        FROM budget_plan_versions v JOIN public_users u ON u.id = v.created_by WHERE v.plan_id = $1 ORDER BY v.version DESC`,
       [id],
     )).rows;
+    const creator = (await pool.query('SELECT full_name AS "fullName" FROM public_users WHERE id = $1', [plan.created_by])).rows[0];
     res.json({
       ...planDto(plan), versions, lines, approvals, editorIds: editors,
+      createdByName: creator ? creator.fullName.replace(/\s*\(.*\)$/, '') : null,
       canDecide: !code, blockedMessage: plan.status === 'PENDING' && code ? MESSAGES[code] : null,
       ...(await signingInfo(plan, user)),
     });
