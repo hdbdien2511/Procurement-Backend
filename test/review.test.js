@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { aggregate, canEditInWord, canRemoveFile, eligible, fileSet, relation } = require('../src/modules/review/rules');
+const { aggregate, canEditInWord, canMoveFile, canRemoveFile, eligible, fileSet, relation } = require('../src/modules/review/rules');
 const { MAX_FILE_BYTES, checkFile, checkUpload, cleanName } = require('../src/modules/review/file-policy');
 const { attachments, codeInSubject, decideInbound, isAutomatic } = require('../src/modules/review/inbound-rules');
 const { addBusinessHours, businessDaysBetween, businessHoursBetween, parseHolidays } = require('../src/modules/review/sla');
@@ -248,4 +248,13 @@ test('sửa bằng Word: chỉ người rà soát, hồ sơ còn mở, tệp Wor
   assert.ok(!canEditInWord(rel, { status: 'DAT_YEU_CAU' }, file), 'đã qua rà soát');
   assert.ok(!canEditInWord(rel, kase, { name: 'báo giá.pdf', kind: 'REQUESTER' }), 'PDF');
   assert.ok(!canEditInWord(rel, kase, { name: 'a.docx', kind: 'SIGNED' }), 'bản ký');
+});
+
+test('chuyển tệp yêu cầu và liên quan: chỉ tệp đề xuất, hồ sơ còn mở', () => {
+  const open = { status: 'DANG_REVIEW' };
+  assert.ok(canMoveFile({ isRequester: true }, open, { kind: 'REQUESTER' }));
+  assert.ok(canMoveFile({ reviewer: true }, open, { kind: 'REQUESTER' }));
+  assert.ok(!canMoveFile({ reviewer: true }, open, { kind: 'REVIEWER' }), 'bản góp ý');
+  assert.ok(!canMoveFile({ isRequester: true }, { status: 'DAT_YEU_CAU' }, { kind: 'REQUESTER' }), 'đã qua rà soát');
+  assert.ok(!canMoveFile({}, open, { kind: 'REQUESTER' }), 'người chỉ xem');
 });

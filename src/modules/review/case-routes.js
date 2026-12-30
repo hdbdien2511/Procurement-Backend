@@ -94,6 +94,14 @@ function registerCaseRoutes(router) {
     res.status(201).json({ ok: true });
   }));
 
+  router.post('/cases/:id/files/:fileId/related', requirePermission(...SUBMIT, ...REVIEWERS, 'review.coordinate'), wrap(async (req, res) => {
+    const id = idOf(req.params.id);
+    const fileId = idOf(req.params.fileId);
+    const b = z.object({ related: z.boolean() }).parse(req.body);
+    await tx((c) => cases.setRelated(c, req.user, id, fileId, b.related));
+    res.json({ ok: true });
+  }));
+
   router.post('/cases/:id/files/:fileId/remove', requirePermission(...SUBMIT, ...REVIEWERS), wrap(async (req, res) => {
     const id = idOf(req.params.id);
     const fileId = idOf(req.params.fileId);

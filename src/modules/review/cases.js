@@ -4,7 +4,7 @@ const { userProfile, usersWithPermission, userAccess } = require('../identity/in
 const approval = require('./approval');
 const notify = require('./notify');
 const repo = require('./repo');
-const { canRemoveFile, DEAD_SOURCE, OPEN_STATUSES, PART_LABELS, REQUIRED_PARTS, SLA_HOURS, confirmPermission, eligible, fileSet, relation } = require('./rules');
+const { canMoveFile, canRemoveFile, DEAD_SOURCE, OPEN_STATUSES, PART_LABELS, REQUIRED_PARTS, SLA_HOURS, confirmPermission, eligible, fileSet, relation } = require('./rules');
 const { localYear } = require('./sla');
 const uploads = require('./uploads');
 
@@ -155,6 +155,15 @@ async function addReviewFiles(c, actor, caseId, files, basedOnRound) {
   await log(c, actor.id, 'FILE_UPLOAD', caseId, { basedOnRound, files: fileMeta(files) });
 }
 
+async function setRelated(c, actor, caseId, fileId, related) {
+  const { kase, rel } = await loadRelation(c, actor, caseId);
+  const file = (await repo.filesOf(c, caseId)).find((f) => f.id === fileId);
+  if (!file) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy tệp.');
+  if (!canMoveFile(rel, kase, file)) throw forbidden('Chỉ chuyển được tệp đề xuất của hồ sơ đang rà soát.');
+  await c.query('UPDATE review_files SET related = $2 WHERE id = $1', [fileId, related]);
+  await log(c, actor.id, 'FILE_MOVE', caseId, { fileId, name: file.name, related });
+}
+
 // Xóa mềm: tệp ẩn khỏi hồ sơ, dòng dữ liệu và đối tượng lưu trữ vẫn còn.
 async function removeFile(c, actor, caseId, fileId) {
   const kase = await repo.lockCase(c, caseId);
@@ -273,5 +282,5 @@ async function merge(c, actor, sourceId, targetId) {
 }
 
 module.exports = {
-  addPart, addReviewFiles, addVersion, cancel, classify, comment, createCase, formatTime, merge, previewRoute, removeFile, reopen, withdraw,
+  addPart, addReviewFiles, addVersion, cancel, classify, comment, createCase, formatTime, merge, previewRoute, removeFile, setRelated, reopen, withdraw,
 };

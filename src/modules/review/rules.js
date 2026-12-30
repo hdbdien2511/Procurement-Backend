@@ -70,6 +70,10 @@ function fileSet(files, round) {
 const canEditInWord = (rel, kase, file) => rel.reviewer && OPEN_STATUSES.includes(kase.status)
   && file.kind !== 'SIGNED' && /\.(docx|xlsx)$/i.test(file.name);
 
+// Chuyển tệp của người đề xuất giữa "yêu cầu review" và "liên quan".
+const canMoveFile = (rel, kase, file) => file.kind === 'REQUESTER' && OPEN_STATUSES.includes(kase.status)
+  && (rel.isRequester || rel.reviewer || rel.coordinator);
+
 const versionLabel = (f) => `v${f.round}.${f.seq}`;
 
 // Người tải lên được gỡ tệp của mình khi tệp chưa được dùng để kết luận hay ký.
@@ -83,7 +87,7 @@ function canRemoveFile(userId, kase, file, decisions, requesterFiles) {
 }
 
 module.exports = {
-  canEditInWord, canRemoveFile,
+  canEditInWord, canMoveFile, canRemoveFile,
   CONFIRM, SUBMIT, confirmPermission, submitPermission, DEAD_SOURCE, DOC_CODES, DOC_TYPES, OPEN_PARTS, OPEN_STATUSES, PART_LABELS, REQUIRED_PARTS, RESULT_STATUS, SLA_HOURS,
   STATUS_LABELS, aggregate, blocksSigning, eligible, fileSet, financeRole, relation, versionLabel,
 };
