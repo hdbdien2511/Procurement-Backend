@@ -5,7 +5,7 @@ const { EXPENSE_TYPES, activeCodes, createCodes, fillBudgetLevel, knownCodes, ac
 const { assertViewDivision, assertWriteDivision, authenticate, can, requirePermission, viewDivisions } = require('../identity/index');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
-const { MESSAGES, advance, failAllowed, blockReason, assertCanDecide, startFlow, describeFlow, externalBlock, externalInfo, getPlanOptions, history, planOptions, record } = require('../workflow/index');
+const { MESSAGES, advance, failAllowed, blockReason, assertCanDecide, startFlow, describeFlow, externalBlock, externalInfo, getPlanOptions, history, planOptions, record, isNamed, namedIds } = require('../workflow/index');
 const { consolidate } = require('./consolidate');
 const { announce } = require('../platform/index');
 const { rolesWithPermission } = require('../identity/index');
@@ -130,8 +130,8 @@ plansRouter.get(
     if (q.status) { params.push(q.status); where.push(`p.status = $${params.length}`); }
     const scope = viewDivisions(user);
     if (scope) {
-      params.push(scope);
-      where.push(`p.division = ANY($${params.length})`);
+      params.push(scope, namedIds(user));
+      where.push(`(p.division = ANY($${params.length - 1}) OR EXISTS (SELECT 1 FROM jsonb_array_elements(p.flow) s WHERE (s->>'userId')::int = ANY($${params.length})))`);
     }
     const r = await pool.query(
       `SELECT p.*, COALESCE((SELECT SUM(amount) FROM budget_lines WHERE plan_id = p.id), 0)::float8 AS total
@@ -301,7 +301,7 @@ plansRouter.get(
     const user = req.user;
     const id = z.coerce.number().int().parse(req.params.id);
     const plan = await loadPlan(pool, id);
-    assertViewDivision(user, plan.division);
+    if (!isNamed(plan.flow, user)) assertViewDivision(user, plan.division);
     const lines = await loadLines(pool, id);
     const approvals = await history(pool, 'budget_plan', id);
     const editors = await editorIds(pool, id);
@@ -344,7 +344,7 @@ plansRouter.get(
   h(async (req, res) => {
     const id = z.coerce.number().int().parse(req.params.id);
     const plan = await loadPlan(pool, id);
-    assertViewDivision(req.user, plan.division);
+    if (!isNamed(plan.flow, req.user)) assertViewDivision(req.user, plan.division);
     const creatorIds = [plan.created_by, ...(await editorIds(pool, id))];
     const preview = ['DRAFT', 'RETURNED'].includes(plan.status);
     let flow = plan.flow;

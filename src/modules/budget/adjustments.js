@@ -4,7 +4,7 @@ const { audit } = require('../audit/index');
 const { assertDivision, authenticate, requirePermission, viewDivisions } = require('../identity/index');
 const { pool, tx } = require('../../shared/db');
 const { E6_MESSAGE, h, HttpError } = require('../../shared/http');
-const { advance, blockReason, assertCanDecide, startFlow, describeFlow, record } = require('../workflow/index');
+const { advance, blockReason, assertCanDecide, startFlow, describeFlow, record, isNamed, namedIds } = require('../workflow/index');
 const { adjustmentLines, flowContext } = require('./context');
 const { hasEnough, lockActiveLine } = require('./ledger');
 
@@ -80,8 +80,9 @@ adjustmentsRouter.get(
     let where = '';
     const scope = viewDivisions(user);
     if (scope) {
-      params.push(scope);
-      where = 'WHERE sp.division = ANY($1) OR tp.division = ANY($1)';
+      params.push(scope, namedIds(user));
+      where = `WHERE sp.division = ANY($1) OR tp.division = ANY($1)
+        OR EXISTS (SELECT 1 FROM jsonb_array_elements(a.flow) s WHERE (s->>'userId')::int = ANY($2))`;
     }
     const r = await pool.query(
       `SELECT a.id, a.type, a.source_line_id AS "sourceLineId", a.target_line_id AS "targetLineId",
@@ -145,7 +146,7 @@ adjustmentsRouter.get(
     )).rows[0];
     if (!a) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy đề nghị.');
     const scope = viewDivisions(req.user);
-    if (scope && !scope.includes(a.source) && !scope.includes(a.target)) assertDivision(req.user, a.source || a.target);
+    if (scope && !isNamed(a.flow, req.user) && !scope.includes(a.source) && !scope.includes(a.target)) assertDivision(req.user, a.source || a.target);
     const steps = await describeFlow(pool, a.flow, {
       status: a.status, stepIndex: a.step_index, division: a.source || a.target, creatorIds: [a.created_by], user: req.user, type: 'budget_adjustment',
     });

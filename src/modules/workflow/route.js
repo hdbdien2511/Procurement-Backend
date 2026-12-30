@@ -15,7 +15,7 @@ function stateOf(status, stepIndex, i) {
 async function describeFlow(c, flow, { status, stepIndex = 0, division = null, creatorIds = [], user, type }) {
   const roleNames = Object.fromEntries((await rolesWithPermission(c, `${type}.approve`)).map((r) => [r.code, r.name]));
   const holders = [];
-  for (const step of flow || []) holders.push((await roleHolders(c, step.role, division)).filter((id) => !creatorIds.includes(id) && (!step.userId || step.userId === id)));
+  for (const step of flow || []) holders.push((await roleHolders(c, step.role, step.userId ? null : division)).filter((id) => !creatorIds.includes(id) && (!step.userId || step.userId === id)));
   const ids = [...new Set([...holders.flat(), ...(flow || []).flatMap((s) => [s.actorId, s.onBehalfOf, s.external?.recordedBy, s.external?.confirmedBy]).filter(Boolean)])];
   const r = await c.query('SELECT id, full_name AS "fullName" FROM public_users WHERE id = ANY($1)', [ids]);
   const names = new Map(r.rows.map((u) => [u.id, u.fullName.replace(/\s*\(.*\)$/, '')]));

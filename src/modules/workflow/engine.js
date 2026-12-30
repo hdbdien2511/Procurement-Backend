@@ -186,7 +186,8 @@ function evaluate(flow, index, user, { creatorIds, division, type, amount }) {
     if (d.role === step.role && named(d.fromUserId)) candidates.push({ from: d.fromUserId, divisions: d.divisions });
   }
   const limit = user.limits && user.limits[step.role] && user.limits[step.role][type];
-  const global = (user.globalRoles || DEFAULT_GLOBAL_ROLES).includes(step.role);
+  // ADMIN đã chọn đích danh người duyệt thì không đòi gán thêm Phòng ban.
+  const global = Boolean(step.userId) || (user.globalRoles || DEFAULT_GLOBAL_ROLES).includes(step.role);
 
   let first = null;
   for (const { from, divisions } of candidates) {
@@ -201,6 +202,10 @@ function evaluate(flow, index, user, { creatorIds, division, type, amount }) {
   }
   return deny(first || 'FORBIDDEN_ROLE');
 }
+
+// Người được chỉ định trong luồng, hoặc người nhận ủy quyền của họ, được xem hồ sơ dù khác Phòng ban.
+const namedIds = (user) => [user.id, ...(user.delegations || []).map((d) => d.fromUserId)];
+const isNamed = (flow, user) => Boolean(flow?.some((s) => s.userId && namedIds(user).includes(s.userId)));
 
 // Trả về mã lỗi, hoặc null nếu người dùng được xử lý bước hiện tại.
 function blockReason(flow, index, user, ctx) {
@@ -258,5 +263,5 @@ const externalNote = (e) => `Ký ngoài hệ thống. Người ký: ${e.signer},
 
 module.exports = {
   EXTERNAL_TYPES, confirmExternal, externalBlock, externalNote, setExternal, APPROVER_ROLES, DEFAULT_SLA_DAYS, MESSAGES, REVIEW_TYPES, FAIL_MODES, failAllowed, permType, SCOPED_TYPES, SCOPE_TYPES, STEP_KINDS,
-  addWorkingDays, advance, blockReason, buildFlow, defaultSteps, evaluate, pickTemplate, planOptions, stamp, validateSteps, withKinds,
+  isNamed, namedIds, addWorkingDays, advance, blockReason, buildFlow, defaultSteps, evaluate, pickTemplate, planOptions, stamp, validateSteps, withKinds,
 };

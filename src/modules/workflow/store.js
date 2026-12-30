@@ -34,7 +34,7 @@ async function stepCount(c, type, context) {
 
 // Người giữ vai trò của một bước trong Phòng ban; bước chỉ định người thì chỉ người đó.
 async function roleStepHolders(c, step, division) {
-  return (await roleHolders(c, step.role, division)).filter((id) => !step.userId || step.userId === id);
+  return (await roleHolders(c, step.role, step.userId ? null : division)).filter((id) => !step.userId || step.userId === id);
 }
 
 // Các bước dự kiến khi chưa biết giá trị hồ sơ, kèm tên người đủ điều kiện.
@@ -79,7 +79,7 @@ async function usesRole(c, type, role) {
 async function withApprovers(c, flow, { division, creatorIds = [] }) {
   const kept = [];
   for (const step of flow) {
-    const holders = await roleHolders(c, step.role, division);
+    const holders = await roleHolders(c, step.role, step.userId ? null : division);
     if (holders.some((id) => !creatorIds.includes(id) && (!step.userId || step.userId === id))) kept.push(step);
     else if (!step.optional) {
       const where = division ? ` cho Phòng ban ${division}` : '';

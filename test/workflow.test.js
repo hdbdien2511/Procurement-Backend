@@ -72,3 +72,14 @@ test('chỉ định người: không trùng giữa các bước, chỉ cho ngân
   assert.equal(validateSteps('budget_plan', [two[0], step('b', { userId: 8 })], ['FAD_BUDGET']), null);
   assert.ok(validateSteps('supplier', [step('a', { userId: 7 })], ['FAD_BUDGET']));
 });
+
+test('người được chỉ định duyệt được hồ sơ Phòng ban chưa được gán', () => {
+  const { blockReason, isNamed } = require('../src/modules/workflow/engine');
+  const user = { id: 7, roles: ['FAD_ACCOUNTANT'], divisions: [], globalRoles: [] };
+  const ctx = { creatorIds: [1], division: 'ITD' };
+  const open = [{ role: 'FAD_ACCOUNTANT' }];
+  const named = [{ role: 'FAD_ACCOUNTANT', userId: 7 }];
+  assert.equal(blockReason(open, 0, user, ctx), 'FORBIDDEN_SCOPE');
+  assert.equal(blockReason(named, 0, user, ctx), null);
+  assert.ok(isNamed(named, user) && !isNamed(open, user));
+});
