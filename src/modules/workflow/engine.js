@@ -55,6 +55,7 @@ function validateSteps(type, steps, allowedRoles, consultGroups = [], options = 
   if (!Array.isArray(steps) || !steps.length) return 'Luồng cần ít nhất một bước.';
   if (steps.length > MAX_STEPS) return `Luồng tối đa ${MAX_STEPS} bước.`;
   const ids = new Set();
+  const assigned = new Set();
   for (const [i, s] of steps.entries()) {
     const at = `Bước ${i + 1}`;
     if (!s || typeof s.id !== 'string' || !s.id || ids.has(s.id)) return `${at}: mã bước bị trống hoặc trùng.`;
@@ -67,6 +68,15 @@ function validateSteps(type, steps, allowedRoles, consultGroups = [], options = 
       return `${at}: thời hạn xử lý từ 1 đến ${MAX_SLA_DAYS} ngày làm việc.`;
     }
     if (!SCOPED_TYPES.includes(type) && (s.onlyNew || s.consultGroup || s.optional)) return `${at}: điều kiện này chỉ dùng cho ngân sách.`;
+    if (s.userId !== undefined && s.userId !== null) {
+      if (!SCOPED_TYPES.includes(type)) return `${at}: chỉ định người duyệt chỉ dùng cho ngân sách.`;
+      if (!(Number.isInteger(s.userId) && s.userId > 0)) return `${at}: người được chỉ định không hợp lệ.`;
+      // Một người không làm hai bước; bước có điều kiện thì có thể không cùng chạy.
+      if (s.minAmount === null && !s.onlyNew && !s.consultGroup && !s.optional) {
+        if (assigned.has(s.userId)) return `${at}: người này đã được chỉ định ở bước trước, một người không duyệt hai bước.`;
+        assigned.add(s.userId);
+      }
+    }
     if (s.consultGroup && !consultGroups.includes(s.consultGroup)) return `${at}: nhóm thẩm định không hợp lệ.`;
     if (type === 'supplier_evaluation' && s.minAmount !== null) return `${at}: đánh giá NCC không có giá trị tiền, không đặt ngưỡng.`;
   }
@@ -86,7 +96,7 @@ function buildFlow(steps, context) {
       && (!s.onlyNew || hasNew)
       && (!s.consultGroup || consultGroups.includes(s.consultGroup)))
     .map((s) => ({
-      id: s.id, name: s.name, role: s.role, kind: s.kind, slaDays: s.slaDays || DEFAULT_SLA_DAYS, ...(s.optional ? { optional: true } : {}),
+      id: s.id, name: s.name, role: s.role, kind: s.kind, slaDays: s.slaDays || DEFAULT_SLA_DAYS, ...(s.optional ? { optional: true } : {}), ...(s.userId ? { userId: s.userId } : {}),
     }));
 }
 
@@ -129,9 +139,11 @@ function evaluate(flow, index, user, { creatorIds, division, type, amount }) {
   if (type && user.rolePerms && !(user.rolePerms[step.role] || []).includes(`${type}.approve`)) return deny('FORBIDDEN_ROLE');
 
   const candidates = [];
-  if (user.roles.includes(step.role)) candidates.push({ from: null, divisions: user.divisions });
+  // Bước chỉ định người: chỉ người đó, hoặc người được họ ủy quyền.
+  const named = (id) => !step.userId || step.userId === id;
+  if (user.roles.includes(step.role) && named(user.id)) candidates.push({ from: null, divisions: user.divisions });
   for (const d of user.delegations || []) {
-    if (d.role === step.role) candidates.push({ from: d.fromUserId, divisions: d.divisions });
+    if (d.role === step.role && named(d.fromUserId)) candidates.push({ from: d.fromUserId, divisions: d.divisions });
   }
   const limit = user.limits && user.limits[step.role] && user.limits[step.role][type];
   const global = (user.globalRoles || DEFAULT_GLOBAL_ROLES).includes(step.role);

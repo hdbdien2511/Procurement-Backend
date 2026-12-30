@@ -52,3 +52,23 @@ test('phiếu bị trả lại được thay bằng phiếu mới, phiếu khác
   assert.equal(planSlot({ status: 'RETURNED' }), 'replace');
   for (const status of ['DRAFT', 'PENDING', 'CHO_KY', 'APPROVED', 'ACTIVE']) assert.equal(planSlot({ status }), 'taken');
 });
+
+test('bước chỉ định người: chỉ người đó hoặc người được họ ủy quyền', () => {
+  const flow = buildFlow([step('a', { kind: 'CONTROL', userId: 7 }), step('b', { userId: 8 })], 0);
+  assert.equal(flow[0].userId, 7);
+  const { evaluate } = require('../src/modules/workflow/engine');
+  const user = (id, extra = {}) => ({ id, roles: ['FAD_BUDGET'], divisions: [], ...extra });
+  const ctx = { creatorIds: [1], division: 'ITD' };
+  assert.equal(evaluate(flow, 0, user(7), ctx).code, null);
+  assert.equal(evaluate(flow, 0, user(8), ctx).code, 'FORBIDDEN_ROLE');
+  const stand = user(9, { roles: [], delegations: [{ fromUserId: 7, role: 'FAD_BUDGET', divisions: [] }] });
+  assert.deepEqual(evaluate(flow, 0, stand, ctx), { code: null, onBehalfOf: 7 });
+  assert.equal(evaluate(flow, 1, stand, ctx).code, 'FORBIDDEN_ROLE');
+});
+
+test('chỉ định người: không trùng giữa các bước, chỉ cho ngân sách', () => {
+  const two = [step('a', { userId: 7 }), step('b', { userId: 7 })];
+  assert.ok(validateSteps('budget_plan', two, ['FAD_BUDGET']));
+  assert.equal(validateSteps('budget_plan', [two[0], step('b', { userId: 8 })], ['FAD_BUDGET']), null);
+  assert.ok(validateSteps('supplier', [step('a', { userId: 7 })], ['FAD_BUDGET']));
+});

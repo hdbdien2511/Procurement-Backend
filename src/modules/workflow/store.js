@@ -35,9 +35,11 @@ async function withApprovers(c, flow, { division, creatorIds = [] }) {
   const kept = [];
   for (const step of flow) {
     const holders = await roleHolders(c, step.role, division);
-    if (holders.some((id) => !creatorIds.includes(id))) kept.push(step);
+    if (holders.some((id) => !creatorIds.includes(id) && (!step.userId || step.userId === id))) kept.push(step);
     else if (!step.optional) {
-      throw new HttpError(409, 'NO_APPROVER', `Bước "${step.name}" chưa có người đủ điều kiện duyệt cho Phòng ban ${division}.`);
+      throw new HttpError(409, 'NO_APPROVER', step.userId
+        ? `Bước "${step.name}": người được chỉ định không đủ điều kiện duyệt cho Phòng ban ${division} (không còn giữ vai trò, hoặc là người lập). Nhờ quản trị sửa luồng.`
+        : `Bước "${step.name}" chưa có người đủ điều kiện duyệt cho Phòng ban ${division}.`);
     }
   }
   return kept;

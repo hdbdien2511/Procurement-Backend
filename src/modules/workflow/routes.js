@@ -91,6 +91,7 @@ workflowRouter.put(
           z.object({
             id: z.string(), name: z.string().trim(), role: z.string(), kind: z.enum(STEP_KINDS), minAmount: z.number().nullable(),
             slaDays: z.number().optional(), onlyNew: z.boolean().optional(), consultGroup: z.string().nullish(), optional: z.boolean().optional(),
+            userId: z.number().int().positive().nullish(),
           }),
         ),
         options: optionsSchema.optional(),
@@ -102,6 +103,11 @@ workflowRouter.put(
     if (error) throw new HttpError(400, 'BAD_WORKFLOW', error);
     await tx(async (c) => {
       await assertScope(c, type, b);
+      for (const [i, s] of b.steps.entries()) {
+        if (s.userId && !(await roleHolders(c, s.role, null)).includes(s.userId)) {
+          throw new HttpError(400, 'BAD_WORKFLOW', `Bước ${i + 1}: người được chỉ định không giữ vai trò của bước.`);
+        }
+      }
       if (options) await assertOptionRoles(c, options);
       const before = await currentSteps(c, type, b);
       await c.query(
@@ -141,7 +147,11 @@ workflowRouter.get(
     const names = new Map(users.map((u) => [u.id, u.fullName.replace(/\s*\(.*\)$/, '')]));
     const holdersIn = async (role, division) => (await roleHolders(pool, role, division)).map((id) => names.get(id)).filter(Boolean).sort();
     const holders = {};
+    // Danh sách người chọn được cho bước chỉ định.
+    const members = {};
     for (const { code } of await approverRoles(pool, type)) {
+      members[code] = (await roleHolders(pool, code, null)).filter((id) => names.has(id))
+        .map((id) => ({ id, name: names.get(id) })).sort((a, b) => a.name.localeCompare(b.name));
       holders[code] = [];
       for (const division of divisions) holders[code].push({ division, names: await holdersIn(code, division) });
     }
@@ -157,7 +167,7 @@ workflowRouter.get(
       confirmers = {};
       for (const { code } of await budgetSignerRoles(pool)) confirmers[code] = await holdersIn(code, null);
     }
-    res.json({ holders, confirmers, creators });
+    res.json({ holders, members, confirmers, creators });
   }),
 );
 
