@@ -34,6 +34,8 @@ const PERMISSIONS = [
   ['review.audit', 'Rà soát hồ sơ', 'Xem mọi hồ sơ rà soát (chỉ đọc)', true],
   ['review.confirm', 'Rà soát hồ sơ', 'Xác nhận bản ký tờ trình, giữ chỗ ngân sách', true],
   ['review.confirm_contract', 'Rà soát hồ sơ', 'Xác nhận bản ký hợp đồng, phụ lục', true],
+  ['review_case.view', 'Rà soát hồ sơ', 'Xem hồ sơ chờ mình phê duyệt', true],
+  ['review_case.approve', 'Rà soát hồ sơ', 'Phê duyệt tờ trình, hợp đồng, phụ lục trên hệ thống', true],
   ['catalog.manage', 'Danh mục', 'Quản lý danh mục', true],
   ['currency.manage', 'Danh mục', 'Quản lý loại tiền, tỷ giá', true],
   ['org.manage', 'Cấu hình', 'Thiết lập Khối, Phòng ban', false],

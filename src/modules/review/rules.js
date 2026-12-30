@@ -8,8 +8,8 @@ const DOC_CODES = DOC_TYPES.map((d) => d.code);
 const REQUIRED_PARTS = { TO_TRINH: ['FINANCE'], HOP_DONG: ['FINANCE', 'LEGAL'], PHU_LUC: ['FINANCE', 'LEGAL'] };
 const PART_LABELS = { FINANCE: 'Tài chính', LEGAL: 'Pháp chế' };
 const STATUS_LABELS = {
-  MOI_NHAN: 'Mới nhận', DANG_REVIEW: 'Đang rà soát', CHO_BO_SUNG: 'Chờ bổ sung', DAT_YEU_CAU: 'Đạt, chờ ký',
-  TU_CHOI: 'Từ chối', DA_HUY: 'Đã hủy', DA_GOP: 'Đã gộp', DA_KY_DUYET: 'Đã ký duyệt', KHONG_DUYET: 'Không được duyệt',
+  MOI_NHAN: 'Mới nhận', DANG_REVIEW: 'Đang rà soát', CHO_BO_SUNG: 'Chờ bổ sung', DAT_YEU_CAU: 'Đạt, chờ ký', CHO_DUYET: 'Chờ phê duyệt',
+  TU_CHOI: 'Từ chối', DA_HUY: 'Đã hủy', DA_GOP: 'Đã gộp', DA_KY_DUYET: 'Đã duyệt', KHONG_DUYET: 'Không được duyệt',
 };
 const OPEN_STATUSES = ['MOI_NHAN', 'DANG_REVIEW', 'CHO_BO_SUNG'];
 const OPEN_PARTS = ['CHO_NHAN', 'DANG_XEM'];

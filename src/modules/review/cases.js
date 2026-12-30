@@ -1,6 +1,7 @@
 // Vòng đời hồ sơ. Mọi hàm chạy trong giao dịch của nơi gọi.
 const { HttpError } = require('../../shared/http');
 const { userProfile, usersWithPermission } = require('../identity/index');
+const approval = require('./approval');
 const notify = require('./notify');
 const repo = require('./repo');
 const { canRemoveFile, DEAD_SOURCE, OPEN_STATUSES, PART_LABELS, REQUIRED_PARTS, SLA_HOURS, confirmPermission, fileSet, relation } = require('./rules');
@@ -69,7 +70,10 @@ async function previewRoute(c, actor, docType) {
   const parts = [];
   for (const part of REQUIRED_PARTS[docType]) parts.push({ part, people: names(await notify.eligibleUsers(c, kase, part)) });
   const confirmers = await usersWithPermission(c, confirmPermission(docType));
+  const profile = await userProfile(c, actor.id);
+  const flow = await approval.preview(c, docType, profile.department || actor.divisions?.[0] || null, actor.id);
   return {
+    approval: flow.approval, approvalSteps: flow.steps,
     docType, slaHours: SLA_HOURS[docType], dueAt: repo.dueFor(docType, new Date()), parts,
     confirmers: names(confirmers.filter((u) => u.id !== actor.id)),
     matrix: Object.entries(REQUIRED_PARTS).map(([code, list]) => ({ docType: code, parts: list, slaHours: SLA_HOURS[code] })),
@@ -169,7 +173,7 @@ async function lockForCoordinator(c, actor, caseId) {
 
 async function reopen(c, actor, caseId, reason) {
   const kase = await lockForCoordinator(c, actor, caseId);
-  if (!['DAT_YEU_CAU', 'TU_CHOI'].includes(kase.status)) throw badState('Chỉ mở lại hồ sơ đã đạt hoặc bị từ chối.');
+  if (!['DAT_YEU_CAU', 'CHO_DUYET', 'TU_CHOI'].includes(kase.status)) throw badState('Chỉ mở lại hồ sơ đã đạt hoặc bị từ chối.');
   await repo.resetParts(c, kase, new Date());
   await repo.setStatus(c, caseId, 'DANG_REVIEW');
   await repo.addMessage(c, caseId, { authorId: actor.id, body: `Mở lại hồ sơ: ${reason}`, visibility: 'SHARED' });

@@ -42,10 +42,13 @@ function assertValid(b) {
   }
 }
 
+// Luồng nào dùng quyền duyệt nào.
+const FLOW_PERMS = [...APPROVE_TYPES.map((t) => [t, t]), ...['to_trinh', 'hop_dong', 'phu_luc'].map((t) => [t, 'review_case'])];
+
 // Không cho bỏ quyền duyệt của vai trò đang nằm trong một luồng phê duyệt.
 async function assertNotInWorkflow(c, code, permissions) {
-  for (const type of APPROVE_TYPES) {
-    if (permissions.includes(`${type}.approve`)) continue;
+  for (const [type, perm] of FLOW_PERMS) {
+    if (permissions.includes(`${perm}.approve`)) continue;
     if (await usesRole(c, type, code)) {
       throw new HttpError(409, 'ROLE_IN_WORKFLOW', `Vai trò đang nằm trong luồng duyệt ${type}, hãy sửa luồng trước.`);
     }

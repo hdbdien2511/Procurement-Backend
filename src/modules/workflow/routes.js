@@ -6,26 +6,29 @@ const { APPROVE_TYPES, authenticate, budgetSignerRoles, requirePermission, roleH
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
 const { CONSULT_GROUPS } = require('../catalog/index');
-const { APPROVAL_MODES, DEFAULT_SLA_DAYS, SCOPED_TYPES, SCOPE_TYPES, STEP_KINDS, planOptions, validateSteps } = require('./engine');
-const { getPlanOptions, getSteps, listTemplates } = require('./store');
+const { APPROVAL_MODES, DEFAULT_SLA_DAYS, REVIEW_TYPES, SCOPED_TYPES, SCOPE_TYPES, STEP_KINDS, permType, planOptions, validateSteps } = require('./engine');
+const { getOptions, getSteps, listTemplates } = require('./store');
 
 const workflowRouter = Router();
 workflowRouter.use(authenticate);
 
-const approverRoles = (c, type) => rolesWithPermission(c, `${type}.approve`);
+const approverRoles = (c, type) => rolesWithPermission(c, `${permType(type)}.approve`);
+const FLOW_TYPES = [...APPROVE_TYPES, ...REVIEW_TYPES];
+// Loại có chọn cách phê duyệt: đính bản ký hoặc duyệt trên hệ thống.
+const hasOptions = (type) => type === 'budget_plan' || REVIEW_TYPES.includes(type);
 
 workflowRouter.get(
   '/workflows',
   requirePermission('workflow.configure'),
   h(async (_req, res) => {
     const items = [];
-    for (const type of APPROVE_TYPES) {
+    for (const type of FLOW_TYPES) {
       const roles = await approverRoles(pool, type);
       const isPlan = type === 'budget_plan';
       items.push({
         type,
+        ...(hasOptions(type) ? { options: await getOptions(pool, type, {}) } : {}),
         ...(isPlan ? {
-          options: await getPlanOptions(pool, {}),
           creatorRoles: await rolesWithPermission(pool, 'budget_plan.edit'),
           confirmRoles: await budgetSignerRoles(pool),
         } : {}),
@@ -35,7 +38,7 @@ workflowRouter.get(
         scoped: SCOPED_TYPES.includes(type),
         defaultSlaDays: DEFAULT_SLA_DAYS,
         templates: (await listTemplates(pool, type)).filter((t) => t.scopeType !== 'DEFAULT')
-          .map((t) => (isPlan ? { ...t, options: planOptions(t.options) } : t)),
+          .map((t) => (hasOptions(type) ? { ...t, options: planOptions(t.options) } : t)),
       });
     }
     res.json(items);
@@ -97,8 +100,8 @@ workflowRouter.put(
         options: optionsSchema.optional(),
       })
       .parse(req.body);
-    const options = type === 'budget_plan' ? b.options || null : null;
-    const allowed = APPROVE_TYPES.includes(type) ? (await approverRoles(pool, type)).map((r) => r.code) : [];
+    const options = hasOptions(type) ? b.options || null : null;
+    const allowed = FLOW_TYPES.includes(type) ? (await approverRoles(pool, type)).map((r) => r.code) : [];
     const error = validateSteps(type, b.steps, allowed, CONSULT_GROUPS.map((g) => g.code), options);
     if (error) throw new HttpError(400, 'BAD_WORKFLOW', error);
     await tx(async (c) => {
@@ -108,7 +111,7 @@ workflowRouter.put(
           throw new HttpError(400, 'BAD_WORKFLOW', `Bước ${i + 1}: người được chỉ định không giữ vai trò của bước.`);
         }
       }
-      if (options) await assertOptionRoles(c, options);
+      if (options && type === 'budget_plan') await assertOptionRoles(c, options);
       const before = await currentSteps(c, type, b);
       await c.query(
         `INSERT INTO workflows (entity_type, scope_type, scope_value, steps, updated_by, options) VALUES ($1,$2,$3,$4,$5,$6)
@@ -140,7 +143,7 @@ workflowRouter.get(
   requirePermission('workflow.configure'),
   h(async (req, res) => {
     const { type } = req.params;
-    if (!APPROVE_TYPES.includes(type)) throw new HttpError(400, 'BAD_TYPE', 'Loại hồ sơ không hợp lệ.');
+    if (!FLOW_TYPES.includes(type)) throw new HttpError(400, 'BAD_TYPE', 'Loại hồ sơ không hợp lệ.');
     const scope = scopeSchema.parse(req.query);
     const divisions = await divisionsUsing(pool, type, scope);
     const users = (await pool.query('SELECT id, full_name AS "fullName" FROM public_users')).rows;

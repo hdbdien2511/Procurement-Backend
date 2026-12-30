@@ -6,14 +6,21 @@ const APPROVER_ROLES = {
   budget_adjustment: ['BUDGET_OWNER', 'FAD_BUDGET', 'APPROVER', 'EXECUTIVE'],
   supplier: ['BMS_MANAGER', 'FAD_SUPPLIER', 'APPROVER', 'EXECUTIVE'],
   supplier_evaluation: ['BMS_MANAGER', 'APPROVER', 'EXECUTIVE'],
+  to_trinh: ['SUBMISSION_CONFIRMER', 'BUDGET_OWNER', 'GROUP_DIRECTOR', 'APPROVER', 'EXECUTIVE'],
+  hop_dong: ['CONTRACT_CONFIRMER', 'BUDGET_OWNER', 'GROUP_DIRECTOR', 'APPROVER', 'EXECUTIVE'],
+  phu_luc: ['CONTRACT_CONFIRMER', 'BUDGET_OWNER', 'GROUP_DIRECTOR', 'APPROVER', 'EXECUTIVE'],
 };
+
+// Tờ trình, hợp đồng, phụ lục dùng chung một quyền duyệt.
+const REVIEW_TYPES = ['to_trinh', 'hop_dong', 'phu_luc'];
+const permType = (type) => (REVIEW_TYPES.includes(type) ? 'review_case' : type);
 
 const MAX_STEPS = 10;
 // Bước Lập là người tạo hồ sơ, không nằm trong cấu hình.
 const STEP_KINDS = ['CONTROL', 'APPROVE'];
 
 // Loại hồ sơ gắn Phòng ban: được đặt mẫu riêng theo Khối/Phòng và điều kiện theo dòng ngân sách.
-const SCOPED_TYPES = ['budget_plan', 'budget_adjustment'];
+const SCOPED_TYPES = ['budget_plan', 'budget_adjustment', ...REVIEW_TYPES];
 const SCOPE_TYPES = ['DEFAULT', 'GROUP', 'DIVISION'];
 // Số ngày làm việc xử lý một bước khi mẫu không khai riêng.
 const DEFAULT_SLA_DAYS = 5;
@@ -39,6 +46,9 @@ function defaultSteps(type, adHocThreshold) {
       step('s2', 'Người phê duyệt', 'APPROVER', 'APPROVE', adHocThreshold),
     ],
     supplier_evaluation: [step('s1', 'Ban Mua sắm phê duyệt', 'BMS_MANAGER', 'APPROVE')],
+    to_trinh: [step('s1', 'FAD phê duyệt', 'SUBMISSION_CONFIRMER', 'APPROVE')],
+    hop_dong: [step('s1', 'FAD phê duyệt', 'CONTRACT_CONFIRMER', 'APPROVE')],
+    phu_luc: [step('s1', 'FAD phê duyệt', 'CONTRACT_CONFIRMER', 'APPROVE')],
   }[type];
 }
 
@@ -68,8 +78,9 @@ function validateSteps(type, steps, allowedRoles, consultGroups = [], options = 
       return `${at}: thời hạn xử lý từ 1 đến ${MAX_SLA_DAYS} ngày làm việc.`;
     }
     if (!SCOPED_TYPES.includes(type) && (s.onlyNew || s.consultGroup || s.optional)) return `${at}: điều kiện này chỉ dùng cho ngân sách.`;
+    if (REVIEW_TYPES.includes(type) && (s.onlyNew || s.consultGroup)) return `${at}: điều kiện này chỉ dùng cho ngân sách.`;
     if (s.userId !== undefined && s.userId !== null) {
-      if (!SCOPED_TYPES.includes(type)) return `${at}: chỉ định người duyệt chỉ dùng cho ngân sách.`;
+      if (!SCOPED_TYPES.includes(type)) return `${at}: loại hồ sơ này không chỉ định người duyệt.`;
       if (!(Number.isInteger(s.userId) && s.userId > 0)) return `${at}: người được chỉ định không hợp lệ.`;
       // Một người không làm hai bước; bước có điều kiện thì có thể không cùng chạy.
       if (s.minAmount === null && !s.onlyNew && !s.consultGroup && !s.optional) {
@@ -80,8 +91,8 @@ function validateSteps(type, steps, allowedRoles, consultGroups = [], options = 
     if (s.consultGroup && !consultGroups.includes(s.consultGroup)) return `${at}: nhóm thẩm định không hợp lệ.`;
     if (type === 'supplier_evaluation' && s.minAmount !== null) return `${at}: đánh giá NCC không có giá trị tiền, không đặt ngưỡng.`;
   }
-  // Phiếu dự toán phê duyệt bằng bản ký thì luồng chỉ cần các bước rà soát.
-  if ((type !== 'budget_plan' || planOptions(options).approval === 'SYSTEM') && !steps.some((s) => s.kind === 'APPROVE' && s.minAmount === null && !s.onlyNew && !s.consultGroup && !s.optional)) {
+  // Phê duyệt bằng bản ký thì luồng không bắt buộc bước Phê duyệt.
+  if ((!(type === 'budget_plan' || REVIEW_TYPES.includes(type)) || planOptions(options).approval === 'SYSTEM') && !steps.some((s) => s.kind === 'APPROVE' && s.minAmount === null && !s.onlyNew && !s.consultGroup && !s.optional)) {
     return 'Cần ít nhất một bước Phê duyệt không đặt điều kiện để mọi hồ sơ đều có người phê duyệt.';
   }
   return null;
@@ -184,6 +195,6 @@ function advance(flow, index, userId, onBehalfOf = null, now = new Date()) {
 }
 
 module.exports = {
-  APPROVAL_MODES, APPROVER_ROLES, DEFAULT_SLA_DAYS, MESSAGES, SCOPED_TYPES, SCOPE_TYPES, STEP_KINDS,
+  APPROVAL_MODES, APPROVER_ROLES, DEFAULT_SLA_DAYS, MESSAGES, REVIEW_TYPES, permType, SCOPED_TYPES, SCOPE_TYPES, STEP_KINDS,
   addWorkingDays, advance, blockReason, buildFlow, defaultSteps, evaluate, pickTemplate, planOptions, stamp, validateSteps, withKinds,
 };

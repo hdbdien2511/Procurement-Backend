@@ -11,13 +11,13 @@ Một ứng dụng, một PostgreSQL, chia module theo nghiệp vụ. `test/modu
 | `audit` | M0 | `audit_log` | `audit`, `actorsOf`, `hasActivity` |
 | `identity` | M0 | `users`, `roles`, `user_roles`, `user_scopes`, `role_permissions`, `approval_limits`, `delegations`, `revoked_tokens` | xác thực, quyền, phạm vi, `businessUsers`, `rolesWithPermission` |
 | `catalog` | M0 | `divisions`, `cost_codes`, `cost_centers`, `projects`, `division_cost_codes`, `division_groups`, `currencies` | `activeCodes`, `knownCodes`, `createCodes`, `fillBudgetLevel`, `activeRates`, `priceLine` |
-| `workflow` | M0 | `workflows`, `approvals` | `startFlow`, `advance`, `assertCanDecide`, `record`, `history` |
+| `workflow` | M0 | `workflows`, `approvals` | `startFlow`, `advance`, `assertCanDecide`, `record`, `history`, `getOptions`, `previewSteps` |
 | `platform` | M0 | `announcements`, `feedback`, `feedback_events`, `feedback_images` | `announce` |
 | `budget` | M1 | `budget_plans`, `budget_lines`, `budget_ledger`, `budget_adjustments`, `budget_applications`, `budget_plan_versions`, `budget_signed_files` | `cancelRecord`, `reserve` |
 | `suppliers` | M2 (gồm đánh giá NCC) | `supplier_groups`, `suppliers`, `supplier_divisions`, `supplier_evaluations`, `evaluation_raters`, `evaluation_criteria` | `assertSupplierApproved`, `cancelRecord` |
 | `review` | QT-03 tiếp nhận và rà soát hồ sơ | `review_counters`, `review_cases`, `review_parts`, `review_files`, `review_templates`, `review_decisions`, `review_messages`, `review_mail_outbox`, `review_mail_inbound`, `review_mail_settings` | `runJobs`, `pollMailIfDue` |
 
-`review` gọi `budget.reserve` để giữ chỗ ngân sách khi tờ trình được ký duyệt; `budget` không gọi `review`.
+`review` gọi `budget.reserve` để giữ chỗ ngân sách khi tờ trình được duyệt; `budget` không gọi `review`. `review` dùng `workflow` cho bước phê duyệt trên hệ thống và `catalog` để quy đổi giá trị ra VND.
 
 `src/shared/` chứa cấu hình, kết nối DB, lỗi HTTP, kho tệp (`storage.js`), quét mã độc (`scan.js`), kiểm tra tệp tải lên (`file-policy.js`, `upload.js`); không có bảng và không gọi module nào.
 `src/app.js` và `src/records.js` là lớp lắp ráp.
@@ -51,7 +51,7 @@ flowchart TD
   catalog --> identity & audit
   platform --> identity & audit
   audit --> identity
-  review --> identity & audit
+  review --> budget & workflow & catalog & identity & audit
 ```
 
 Mũi tên hai chiều (`identity` với `audit`, `workflow`) chỉ ở lớp route. Ở mức file không có vòng tròn.

@@ -5,7 +5,7 @@ const repo = require('./repo');
 
 const { CONFIRM, SUBMIT } = require('./rules');
 
-const ANY = [...SUBMIT, ...CONFIRM, 'review.finance', 'review.legal', 'review.coordinate', 'review.audit'];
+const ANY = [...SUBMIT, ...CONFIRM, 'review.finance', 'review.legal', 'review.coordinate', 'review.audit', 'review_case.approve'];
 const REVIEWERS = ['review.finance', 'review.legal'];
 
 const idOf = (value) => z.coerce.number().int().positive().parse(value);

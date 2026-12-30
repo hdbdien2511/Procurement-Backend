@@ -20,8 +20,30 @@ async function getSteps(c, type) {
 }
 
 // Cấu hình bước Lập, Phê duyệt áp dụng cho một hồ sơ; context: {division, groupName}.
-async function getPlanOptions(c, context) {
-  return planOptions(pickTemplate(await listTemplates(c, 'budget_plan'), context)?.options);
+async function getOptions(c, type, context) {
+  return planOptions(pickTemplate(await listTemplates(c, type), context)?.options);
+}
+const getPlanOptions = (c, context) => getOptions(c, 'budget_plan', context);
+
+// Người giữ vai trò của một bước trong Phòng ban; bước chỉ định người thì chỉ người đó.
+async function roleStepHolders(c, step, division) {
+  return (await roleHolders(c, step.role, division)).filter((id) => !step.userId || step.userId === id);
+}
+
+// Các bước dự kiến khi chưa biết giá trị hồ sơ, kèm tên người đủ điều kiện.
+async function previewSteps(c, type, context, requesterId) {
+  const template = pickTemplate(await listTemplates(c, type), context);
+  const flow = buildFlow(template?.steps || fallback(type), { amount: Infinity });
+  const raw = template?.steps || fallback(type);
+  const users = (await c.query('SELECT id, full_name AS "fullName" FROM public_users')).rows;
+  const names = new Map(users.map((u) => [u.id, u.fullName.replace(/\s*\(.*\)$/, '')]));
+  const out = [];
+  for (const step of flow) {
+    const people = (await roleStepHolders(c, step, context.division)).filter((id) => id !== requesterId).map((id) => names.get(id)).filter(Boolean);
+    if (!people.length && step.optional) continue;
+    out.push({ id: step.id, name: step.name, role: step.role, slaDays: step.slaDays, minAmount: raw.find((s) => s.id === step.id)?.minAmount ?? null, people });
+  }
+  return out;
 }
 
 // Vai trò có nằm trong bất kỳ mẫu nào không.
@@ -37,9 +59,10 @@ async function withApprovers(c, flow, { division, creatorIds = [] }) {
     const holders = await roleHolders(c, step.role, division);
     if (holders.some((id) => !creatorIds.includes(id) && (!step.userId || step.userId === id))) kept.push(step);
     else if (!step.optional) {
+      const where = division ? ` cho Phòng ban ${division}` : '';
       throw new HttpError(409, 'NO_APPROVER', step.userId
-        ? `Bước "${step.name}": người được chỉ định không đủ điều kiện duyệt cho Phòng ban ${division} (không còn giữ vai trò, hoặc là người lập). Nhờ quản trị sửa luồng.`
-        : `Bước "${step.name}" chưa có người đủ điều kiện duyệt cho Phòng ban ${division}.`);
+        ? `Bước "${step.name}": người được chỉ định không đủ điều kiện duyệt${where} (không còn giữ vai trò, hoặc là người lập). Nhờ quản trị sửa luồng.`
+        : `Bước "${step.name}" chưa có người đủ điều kiện duyệt${where}.`);
     }
   }
   return kept;
@@ -50,7 +73,7 @@ async function startFlow(c, type, context) {
   const ctx = typeof context === 'number' ? { amount: context } : context;
   const template = pickTemplate(await listTemplates(c, type), ctx);
   let flow = buildFlow(template?.steps || fallback(type), ctx);
-  if (ctx.division) flow = await withApprovers(c, flow, ctx);
+  if (ctx.division || ctx.requireHolders) flow = await withApprovers(c, flow, ctx);
   return stamp(flow, 0);
 }
 
@@ -61,4 +84,4 @@ function assertCanDecide(flow, index, user, ctx) {
   return onBehalfOf;
 }
 
-module.exports = { assertCanDecide, getPlanOptions, getSteps, listTemplates, startFlow, usesRole };
+module.exports = { assertCanDecide, getOptions, getPlanOptions, getSteps, listTemplates, previewSteps, roleStepHolders, startFlow, usesRole };

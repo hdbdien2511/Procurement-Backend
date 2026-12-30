@@ -1,4 +1,6 @@
 // Dữ liệu hiển thị, lọc theo quyền trên từng hồ sơ (QT03-BR-07).
+const { describeFlow, evaluate, history } = require('../workflow/index');
+const approval = require('./approval');
 const { pool } = require('../../shared/db');
 const { HttpError } = require('../../shared/http');
 const repo = require('./repo');
@@ -8,6 +10,16 @@ const { businessHoursBetween } = require('./sla');
 const PART_COUNT = new Set(Object.values(REQUIRED_PARTS).flat()).size;
 const activeCase = (k) => k.status === 'MOI_NHAN' || k.status === 'DANG_REVIEW';
 const overdue = (k, p, now) => activeCase(k) && OPEN_PARTS.includes(p.status) && p.dueAt < now;
+
+// Người duyệt: đang giữ bước hiện tại, hoặc đã xử lý một bước trước đó.
+function relate(user, kase, parts) {
+  const rel = relation(user, kase.requesterId, kase.docType, parts, kase.status);
+  const flow = rel.isRequester ? null : kase.flow;
+  const canApprove = Boolean(flow) && kase.status === 'CHO_DUYET'
+    && !evaluate(flow, kase.stepIndex, user, { creatorIds: [kase.requesterId], division: kase.division, type: 'review_case' }).code;
+  const acted = Boolean(flow?.some((s) => s.actorId === user.id || s.onBehalfOf === user.id));
+  return { ...rel, canApprove, canView: rel.canView || canApprove || acted };
+}
 
 function partFlags(user, kase, part, rel) {
   const able = !rel.isRequester && eligible(user, part.part, kase.docType);
@@ -26,6 +38,7 @@ function summary(user, kase, parts, rel, now) {
   const flags = parts.map((p) => partFlags(user, kase, p, rel));
   const needsMyAction = (rel.isRequester && kase.status === 'CHO_BO_SUNG')
     || (rel.coordinator && kase.status === 'MOI_NHAN' && !kase.docType)
+    || rel.canApprove
     || (kase.status === 'DAT_YEU_CAU' && ((rel.isRequester && !kase.signedFiles) || (rel.confirmer && kase.signedFiles > 0)))
     || flags.some((f) => f.canClaim || f.canDecide);
   return {
@@ -44,6 +57,7 @@ function summary(user, kase, parts, rel, now) {
 function inQueue(user, kase, parts, rel) {
   if (rel.isRequester) return false;
   if (kase.status === 'DAT_YEU_CAU') return rel.confirmer;
+  if (kase.status === 'CHO_DUYET') return rel.canApprove || rel.coordinator;
   if (rel.coordinator) return true;
   return parts.some((p) => eligible(user, p.part, kase.docType)
     && (p.assigneeId === user.id || (!p.assigneeId && p.status === 'CHO_NHAN')));
@@ -58,6 +72,7 @@ async function listCases(user, { scope, status, docType }) {
   const add = (sql, value) => { params.push(value); where.push(sql.replace('?', `$${params.length}`)); };
   if (scope === 'mine') add('k.requester_id = ?', user.id);
   const waiting = CONFIRM.some((p) => user.permissions.includes(p)) ? ['DAT_YEU_CAU'] : [];
+  if (['review_case.approve', 'review.coordinate'].some((p) => user.permissions.includes(p))) waiting.push('CHO_DUYET');
   if (scope === 'queue') add('k.status = ANY(?)', [...OPEN_STATUSES, ...waiting]);
   if (status) add('k.status = ?', status);
   if (docType) add('k.doc_type = ?', docType);
@@ -70,7 +85,7 @@ async function listCases(user, { scope, status, docType }) {
   const now = new Date();
   return cases.flatMap((k) => {
     const own = byCase.get(k.id) || [];
-    const rel = relation(user, k.requesterId, k.docType, own, k.status);
+    const rel = relate(user, k, own);
     if (scope === 'queue' && !inQueue(user, k, own, rel)) return [];
     return [summary(user, k, own, rel, now)];
   });
@@ -81,7 +96,7 @@ const canSee = (rel, f) => !rel.isRequester || f.kind === 'REQUESTER' || f.visib
 async function access(user, caseId) {
   const kase = await repo.getCase(pool, caseId);
   const parts = await repo.partsOf(pool, [caseId]);
-  const rel = relation(user, kase.requesterId, kase.docType, parts, kase.status);
+  const rel = relate(user, kase, parts);
   if (!rel.canView) throw repo.forbidden();
   return { kase, parts, rel };
 }
@@ -106,12 +121,23 @@ async function caseDetail(user, caseId) {
   const requesterFiles = files.filter((f) => f.kind === 'REQUESTER').length;
   const hasDecision = decisions.some((d) => d.valid);
   const submit = SUBMIT.some((p) => user.permissions.includes(p));
+  // Bước duyệt trên hệ thống chỉ hiện khi luồng còn hiệu lực cho vòng này.
+  const flowStatus = { CHO_DUYET: 'PENDING', DA_KY_DUYET: 'APPROVED', KHONG_DUYET: 'REJECTED', CHO_BO_SUNG: 'RETURNED' }[kase.status];
+  const stopped = ['CHO_BO_SUNG', 'KHONG_DUYET'].includes(kase.status);
+  const showFlow = Boolean(kase.flow && flowStatus && !kase.confirmedAt && (!stopped || kase.flow[kase.stepIndex]?.actorId));
+  const approvalSteps = showFlow
+    ? await describeFlow(pool, kase.flow, { status: flowStatus, stepIndex: kase.stepIndex, division: kase.division, creatorIds: [kase.requesterId], user, type: 'review_case' })
+    : [];
   return {
     ...summary(user, kase, parts, rel, now),
     slaHours: SLA_HOURS[kase.docType] || null, urgentReason: kase.urgentReason, neededBy: kase.neededBy, prCode: kase.prCode, budgetCode: kase.budgetCode,
     amount: kase.amount, currency: kase.currency, supplierName: kase.supplierName, mergedInto: kase.mergedInto,
     source: source && { id: source.id, code: source.code, title: source.title, status: source.status },
     sourceBlocksSigning: kase.docType !== 'TO_TRINH' && blocksSigning(source),
+    approvalSteps,
+    approvalMode: open && kase.docType ? await approval.mode(pool, kase.docType, kase.division) : null,
+    approvalHistory: await history(pool, 'review_case', caseId),
+    lastApprovalStep: kase.status === 'CHO_DUYET' && kase.stepIndex === kase.flow.length - 1,
     signing: kase.confirmedAt && {
       signer: kase.signedBy, signedDate: kase.signedDate, documentNo: kase.documentNo, amount: kase.signedAmount,
       confirmedByName: kase.confirmedByName, confirmedAt: kase.confirmedAt,
@@ -119,7 +145,8 @@ async function caseDetail(user, caseId) {
     can: {
       supplement: rel.isRequester && submit && open,
       withdraw: rel.isRequester && submit && open,
-      reopen: rel.coordinator && ['DAT_YEU_CAU', 'TU_CHOI'].includes(kase.status),
+      reopen: rel.coordinator && ['DAT_YEU_CAU', 'CHO_DUYET', 'TU_CHOI'].includes(kase.status),
+      approve: rel.canApprove,
       comment: open && (rel.isRequester || rel.reviewer || rel.coordinator),
       addPart: rel.coordinator && open && Boolean(kase.docType) && parts.length < PART_COUNT,
       merge: rel.coordinator && activeCase(kase) && !hasDecision,

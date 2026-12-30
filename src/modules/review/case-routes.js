@@ -3,6 +3,7 @@ const { requirePermission } = require('../identity/index');
 const { pool, tx } = require('../../shared/db');
 const { HttpError } = require('../../shared/http');
 const { getObject } = require('../../shared/storage');
+const approval = require('./approval');
 const cases = require('./cases');
 const { EXTENSIONS, MAX_FILE_BYTES, MAX_TOTAL_BYTES } = require('./file-policy');
 const { ANY, REVIEWERS, idOf, wrap } = require('./http');
@@ -120,6 +121,20 @@ function registerCaseRoutes(router) {
       noSourceReason: optional(500),
     }).parse(req.body);
     const status = await tx((c) => signing.confirmSigning(c, req.user, id, b));
+    res.json({ status });
+  }));
+
+  router.post('/cases/:id/approval', requirePermission('review_case.approve'), wrap(async (req, res) => {
+    const id = idOf(req.params.id);
+    const b = z.object({
+      decision: z.enum(['APPROVE', 'RETURN', 'REJECT']),
+      reason: optional(2000),
+      lineId: z.number().int().positive().nullish(),
+      reserveAmount: z.number().positive().max(1e15).nullish(),
+      noReserveReason: optional(500),
+      noSourceReason: optional(500),
+    }).parse(req.body);
+    const status = await tx((c) => approval.decide(c, req.user, id, b));
     res.json({ status });
   }));
 

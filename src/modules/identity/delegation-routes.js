@@ -10,7 +10,7 @@ const { h, HttpError } = require('../../shared/http');
 const delegationsRouter = Router();
 delegationsRouter.use(authenticate);
 
-const APPROVE = APPROVE_TYPES.map((t) => `${t}.approve`);
+const APPROVE = [...APPROVE_TYPES, 'review_case'].map((t) => `${t}.approve`);
 
 // Chỉ ủy quyền vai trò của chính mình, không ủy quyền lại vai trò được ủy quyền.
 const ownApproveRoles = (user) => user.roles.filter((r) => (user.rolePerms[r] || []).some((p) => APPROVE.includes(p)));

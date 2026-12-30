@@ -1,6 +1,7 @@
 // Phiếu rà soát: nhận, phân công, kết luận.
 const { HttpError } = require('../../shared/http');
 const { userAccess, userProfile } = require('../identity/index');
+const approval = require('./approval');
 const notify = require('./notify');
 const repo = require('./repo');
 const { DOC_TYPES, PART_LABELS, RESULT_STATUS, STATUS_LABELS, aggregate, eligible, fileSet } = require('./rules');
@@ -110,7 +111,8 @@ async function preview(c, actor, partId, b) {
   checkDecision(actor, kase, part);
   const { picked } = await chosenFiles(c, kase, b.fileIds);
   const template = await pickTemplate(c, b.templateId, b.result, kase.docType);
-  const vars = templateVars(kase, await userProfile(c, kase.requesterId), RESULT_STATUS[b.result],
+  const system = b.result === 'DAT' && await approval.mode(c, kase.docType, kase.division) === 'SYSTEM';
+  const vars = templateVars(kase, await userProfile(c, kase.requesterId), system ? 'CHO_DUYET' : RESULT_STATUS[b.result],
     summaryLine(part.part, b.reason), picked.map((f) => f.name));
   return { subject: renderTemplate(template.subject, vars), body: renderTemplate(template.body, vars) };
 }
@@ -118,7 +120,11 @@ async function preview(c, actor, partId, b) {
 // Phát hành kết quả hợp nhất: một thư, kèm chia sẻ tệp trả về (QT03-BR-06).
 async function release(c, kase, status) {
   if (status === 'TU_CHOI') await repo.closeParts(c, kase.id);
-  await repo.setStatus(c, kase.id, status);
+  const system = status === 'DAT_YEU_CAU' && await approval.mode(c, kase.docType, kase.division) === 'SYSTEM';
+  const final = system ? 'CHO_DUYET' : status;
+  await repo.setStatus(c, kase.id, final);
+  if (system) await approval.start(c, kase);
+  else if (status === 'DAT_YEU_CAU') await c.query('UPDATE review_cases SET flow = NULL, step_index = 0 WHERE id = $1', [kase.id]);
   const decisions = (await c.query(
     `UPDATE review_decisions SET published = true WHERE case_id = $1 AND valid
      RETURNING id, part, result, reason, file_ids, template_id`,
@@ -135,14 +141,17 @@ async function release(c, kase, status) {
   const names = (await repo.filesOf(c, kase.id)).filter((f) => fileIds.includes(f.id)).map((f) => f.name);
   const summary = (status === 'DAT_YEU_CAU' ? decisions : matching).map((d) => summaryLine(d.part, d.reason)).join('\n');
   const requester = await userProfile(c, kase.requesterId);
-  const vars = templateVars(kase, requester, status, summary, names);
+  const vars = templateVars(kase, requester, final, summary, names);
   const subject = renderTemplate(template.subject, vars);
-  const next = status === 'DAT_YEU_CAU' ? '\n\nBước tiếp theo: trình ký, sau đó đính bản đã ký lên cổng để FAD xác nhận.' : '';
+  let next = '';
+  if (system) next = '\n\nBước tiếp theo: hồ sơ chuyển sang phê duyệt trên cổng, bạn không cần trình ký.';
+  else if (status === 'DAT_YEU_CAU') next = '\n\nBước tiếp theo: trình ký, sau đó đính bản đã ký lên cổng để FAD xác nhận.';
   const body = renderTemplate(template.body, vars) + next;
   await notify.enqueue(c, { to: requester, kase, subject, body });
   if (status === 'TU_CHOI') {
     for (const u of await notify.coordinators(c, kase)) await notify.enqueue(c, { to: u, kase, subject, body });
   }
+  return final;
 }
 
 async function decide(c, actor, partId, b) {
@@ -161,10 +170,10 @@ async function decide(c, actor, partId, b) {
       [...new Set(b.fileIds)], template.id, actor.id, part.startedAt, new Date()],
   );
   await c.query('UPDATE review_parts SET status = $2 WHERE id = $1', [part.id, b.result]);
-  const status = aggregate(parts.map((p) => (p.id === part.id ? b.result : p.status)));
+  let status = aggregate(parts.map((p) => (p.id === part.id ? b.result : p.status)));
   await log(c, actor.id, 'DECISION', kase.id, { part: part.part, round: kase.round, result: b.result });
   if (status !== 'DANG_REVIEW') {
-    await release(c, kase, status);
+    status = await release(c, kase, status);
     await log(c, actor.id, 'RESULT', kase.id, { status, round: kase.round });
   }
   return status;
