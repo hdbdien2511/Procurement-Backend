@@ -3,7 +3,7 @@ const { HttpError } = require('../../shared/http');
 const { userProfile, usersWithPermission } = require('../identity/index');
 const notify = require('./notify');
 const repo = require('./repo');
-const { DEAD_SOURCE, OPEN_STATUSES, PART_LABELS, REQUIRED_PARTS, SLA_HOURS, confirmPermission, fileSet, relation } = require('./rules');
+const { canRemoveFile, DEAD_SOURCE, OPEN_STATUSES, PART_LABELS, REQUIRED_PARTS, SLA_HOURS, confirmPermission, fileSet, relation } = require('./rules');
 const { localYear } = require('./sla');
 const uploads = require('./uploads');
 
@@ -118,6 +118,20 @@ async function addReviewFiles(c, actor, caseId, files, basedOnRound) {
   await log(c, actor.id, 'FILE_UPLOAD', caseId, { basedOnRound, files: fileMeta(files) });
 }
 
+// Xóa mềm: tệp ẩn khỏi hồ sơ, dòng dữ liệu và đối tượng lưu trữ vẫn còn.
+async function removeFile(c, actor, caseId, fileId) {
+  const kase = await repo.lockCase(c, caseId);
+  const files = await repo.filesOf(c, caseId);
+  const file = files.find((f) => f.id === fileId);
+  if (!file) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy tệp.');
+  const requesterFiles = files.filter((f) => f.kind === 'REQUESTER').length;
+  if (!canRemoveFile(actor.id, kase, file, await repo.decisionRefs(c, caseId), requesterFiles)) {
+    throw forbidden('Chỉ người tải lên xóa được, khi tệp chưa dùng để kết luận và hồ sơ còn ít nhất một tệp đề xuất.');
+  }
+  await c.query('UPDATE review_files SET deleted_at = now(), deleted_by = $2 WHERE id = $1', [fileId, actor.id]);
+  await log(c, actor.id, 'FILE_REMOVE', caseId, { fileId, name: file.name, sha256: file.sha256 });
+}
+
 async function comment(c, actor, caseId, body, visibility) {
   const { kase, rel } = await loadRelation(c, actor, caseId);
   if (!rel.isRequester && !rel.reviewer && !rel.coordinator) throw forbidden();
@@ -220,5 +234,5 @@ async function merge(c, actor, sourceId, targetId) {
 }
 
 module.exports = {
-  addPart, addReviewFiles, addVersion, cancel, classify, comment, createCase, formatTime, merge, previewRoute, reopen, withdraw,
+  addPart, addReviewFiles, addVersion, cancel, classify, comment, createCase, formatTime, merge, previewRoute, removeFile, reopen, withdraw,
 };

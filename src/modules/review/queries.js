@@ -2,7 +2,7 @@
 const { pool } = require('../../shared/db');
 const { HttpError } = require('../../shared/http');
 const repo = require('./repo');
-const { OPEN_PARTS, OPEN_STATUSES, REQUIRED_PARTS, eligible, relation, versionLabel, SLA_HOURS, blocksSigning, CONFIRM, SUBMIT } = require('./rules');
+const { OPEN_PARTS, OPEN_STATUSES, REQUIRED_PARTS, eligible, relation, versionLabel, canRemoveFile, SLA_HOURS, blocksSigning, CONFIRM, SUBMIT } = require('./rules');
 const { businessHoursBetween } = require('./sla');
 
 const PART_COUNT = new Set(Object.values(REQUIRED_PARTS).flat()).size;
@@ -102,6 +102,8 @@ async function caseDetail(user, caseId) {
     [caseId],
   )).rows;
   const open = OPEN_STATUSES.includes(kase.status);
+  const refs = await repo.decisionRefs(pool, caseId);
+  const requesterFiles = files.filter((f) => f.kind === 'REQUESTER').length;
   const hasDecision = decisions.some((d) => d.valid);
   const submit = SUBMIT.some((p) => user.permissions.includes(p));
   return {
@@ -133,6 +135,7 @@ async function caseDetail(user, caseId) {
       id: f.id, name: f.name, kind: f.kind, versionLabel: versionLabel(f), round: f.round, seq: f.seq, sha256: f.sha256, size: f.size,
       uploadedByName: f.uploadedByName, channel: f.channel, createdAt: f.createdAt, visibility: f.visibility,
       stale: f.stale, scanStatus: f.scanStatus,
+      canRemove: canRemoveFile(user.id, kase, f, refs, requesterFiles),
     })),
     decisions: decisions.filter((d) => !rel.isRequester || d.published).map(({ published, ...d }) => d),
     messages: messages.filter((m) => !rel.isRequester || m.visibility === 'SHARED'),
@@ -144,6 +147,7 @@ async function fileForDownload(user, fileId) {
   if (!found) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy tệp.');
   const { rel } = await access(user, found.case_id);
   const file = (await repo.filesOf(pool, found.case_id)).find((f) => f.id === fileId);
+  if (!file) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy tệp.');
   if (!canSee(rel, file)) throw repo.forbidden('Tệp này là nội bộ.');
   return file;
 }

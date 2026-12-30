@@ -15,7 +15,7 @@ const CASE = `SELECT k.id, k.code, k.doc_type AS "docType", k.title, k.status, k
     k.signed_by AS "signedBy", to_char(k.signed_date, 'YYYY-MM-DD') AS "signedDate", k.document_no AS "documentNo",
     k.signed_amount::float8 AS "signedAmount", k.confirmed_at AS "confirmedAt",
     (SELECT v.full_name FROM public_users v WHERE v.id = k.confirmed_by) AS "confirmedByName",
-    (SELECT count(*)::int FROM review_files s WHERE s.case_id = k.id AND s.kind = 'SIGNED' AND s.round = k.round) AS "signedFiles",
+    (SELECT count(*)::int FROM review_files s WHERE s.case_id = k.id AND s.kind = 'SIGNED' AND s.round = k.round AND s.deleted_at IS NULL) AS "signedFiles",
     u.full_name AS "requesterName"
   FROM review_cases k JOIN public_users u ON u.id = k.requester_id`;
 
@@ -55,10 +55,14 @@ async function filesOf(c, caseId) {
     `SELECT f.id, f.case_id AS "caseId", f.name, f.round, f.seq, f.kind, f.sha256, f.size, f.mime, f.object_key AS "objectKey",
             f.scan_status AS "scanStatus", f.uploaded_by AS "uploadedBy", u.full_name AS "uploadedByName", f.channel,
             f.visibility, f.stale, f.created_at AS "createdAt"
-     FROM review_files f LEFT JOIN public_users u ON u.id = f.uploaded_by WHERE f.case_id = $1 ORDER BY f.id`,
+     FROM review_files f LEFT JOIN public_users u ON u.id = f.uploaded_by WHERE f.case_id = $1 AND f.deleted_at IS NULL ORDER BY f.id`,
     [caseId],
   );
   return r.rows;
+}
+
+async function decisionRefs(c, caseId) {
+  return (await c.query('SELECT round, valid, file_ids AS "fileIds" FROM review_decisions WHERE case_id = $1', [caseId])).rows;
 }
 
 const dueFor = (docType, now) => addBusinessHours(now, SLA_HOURS[docType], holidays());
@@ -106,6 +110,6 @@ const forbidden = (message = 'Bạn không có quyền với hồ sơ này.') =>
 const badState = (message = 'Trạng thái hồ sơ không cho phép thao tác này.') => new HttpError(409, 'BAD_STATE', message);
 
 module.exports = {
-  CASE, addMessage, badState, closeParts, filesOf, forbidden, getCase, sourceOf, holidays, insertPart, lockCase, log, partsOf,
+  CASE, addMessage, badState, closeParts, decisionRefs, filesOf, forbidden, getCase, sourceOf, holidays, insertPart, lockCase, log, partsOf,
   dueFor, resetParts, setStatus,
 };

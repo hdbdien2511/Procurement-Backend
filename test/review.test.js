@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { aggregate, eligible, fileSet, relation } = require('../src/modules/review/rules');
+const { aggregate, canRemoveFile, eligible, fileSet, relation } = require('../src/modules/review/rules');
 const { MAX_FILE_BYTES, checkFile, checkUpload, cleanName } = require('../src/modules/review/file-policy');
 const { attachments, codeInSubject, decideInbound, isAutomatic } = require('../src/modules/review/inbound-rules');
 const { addBusinessHours, businessDaysBetween, businessHoursBetween, parseHolidays } = require('../src/modules/review/sla');
@@ -219,4 +219,21 @@ test('migration 015: quyền theo vai trò đúng thỏa thuận', () => {
   assert.deepEqual(grants['review.audit'], ['INTERNAL_AUDITOR']);
   assert.equal(grants['review.submit'].length, 8);
   assert.ok(!Object.values(grants).flat().some((r) => ['ADMIN', 'SUPER_ADMIN'].includes(r)));
+});
+
+test('gỡ tệp: chỉ người tải lên, trước khi tệp được dùng', () => {
+  const kase = { status: 'DANG_REVIEW', round: 2, requesterId: 1 };
+  const mine = { id: 5, uploadedBy: 1, kind: 'REQUESTER', round: 2, visibility: 'SHARED' };
+  assert.ok(canRemoveFile(1, kase, mine, [], 2));
+  assert.ok(!canRemoveFile(2, kase, mine, [], 2), 'người khác');
+  assert.ok(!canRemoveFile(1, kase, mine, [], 1), 'tệp đề xuất cuối cùng');
+  assert.ok(!canRemoveFile(1, kase, { ...mine, round: 1 }, [], 2), 'vòng cũ');
+  assert.ok(!canRemoveFile(1, kase, mine, [{ round: 2, valid: true, fileIds: [] }], 2), 'vòng đã có kết luận');
+  assert.ok(!canRemoveFile(1, { ...kase, status: 'DA_KY_DUYET' }, mine, [], 2), 'hồ sơ đã kết thúc');
+  const note = { id: 7, uploadedBy: 3, kind: 'REVIEWER', round: 1, visibility: 'INTERNAL' };
+  assert.ok(canRemoveFile(3, kase, note, [], 2));
+  assert.ok(!canRemoveFile(3, kase, note, [{ round: 1, valid: false, fileIds: [7] }], 2), 'đã trả kèm kết luận');
+  const signed = { id: 9, uploadedBy: 1, kind: 'SIGNED', round: 2, visibility: 'SHARED' };
+  assert.ok(canRemoveFile(1, { ...kase, status: 'DAT_YEU_CAU' }, signed, [], 2));
+  assert.ok(!canRemoveFile(1, { ...kase, status: 'DA_KY_DUYET' }, signed, [], 2), 'bản ký đã xác nhận');
 });

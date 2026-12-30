@@ -67,7 +67,18 @@ function fileSet(files, round) {
 
 const versionLabel = (f) => `v${f.round}.${f.seq}`;
 
+// Người tải lên được gỡ tệp của mình khi tệp chưa được dùng để kết luận hay ký.
+function canRemoveFile(userId, kase, file, decisions, requesterFiles) {
+  if (file.uploadedBy !== userId) return false;
+  if (file.kind === 'SIGNED') return kase.status === 'DAT_YEU_CAU' && file.round === kase.round;
+  if (!OPEN_STATUSES.includes(kase.status)) return false;
+  if (file.kind === 'REVIEWER') return file.visibility === 'INTERNAL' && !decisions.some((d) => d.fileIds.includes(file.id));
+  return kase.requesterId === userId && file.round === kase.round && requesterFiles > 1
+    && !decisions.some((d) => d.valid && d.round === kase.round);
+}
+
 module.exports = {
+  canRemoveFile,
   CONFIRM, SUBMIT, confirmPermission, submitPermission, DEAD_SOURCE, DOC_CODES, DOC_TYPES, OPEN_PARTS, OPEN_STATUSES, PART_LABELS, REQUIRED_PARTS, RESULT_STATUS, SLA_HOURS,
   STATUS_LABELS, aggregate, blocksSigning, eligible, fileSet, financeRole, relation, versionLabel,
 };

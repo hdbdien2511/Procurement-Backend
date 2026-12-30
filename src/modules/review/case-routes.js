@@ -90,6 +90,13 @@ function registerCaseRoutes(router) {
     res.status(201).json({ ok: true });
   }));
 
+  router.post('/cases/:id/files/:fileId/remove', requirePermission(...SUBMIT, ...REVIEWERS), wrap(async (req, res) => {
+    const id = idOf(req.params.id);
+    const fileId = idOf(req.params.fileId);
+    await tx((c) => cases.removeFile(c, req.user, id, fileId));
+    res.json({ ok: true });
+  }));
+
   router.post('/cases/:id/signed-files', requirePermission(...SUBMIT), wrap(async (req, res) => {
     const id = idOf(req.params.id);
     const b = z.object({ files }).parse(req.body);
