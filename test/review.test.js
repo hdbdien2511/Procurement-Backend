@@ -27,6 +27,11 @@ test('người xác nhận bản ký chỉ thấy hồ sơ đã qua rà soát, k
   assert.equal(relation(fad, 2, 'TO_TRINH', [], 'DAT_YEU_CAU').confirmer, false);
 });
 
+test('xem trước luồng: mỗi loại hồ sơ có phần rà soát và SLA', () => {
+  const { DOC_CODES, REQUIRED_PARTS, SLA_HOURS } = require('../src/modules/review/rules');
+  for (const code of DOC_CODES) assert.ok(REQUIRED_PARTS[code].length && SLA_HOURS[code] > 0, code);
+});
+
 test('tổng hợp kết luận (mục 4.1, AC-07, AC-08)', () => {
   assert.equal(aggregate(['DAT', 'DANG_XEM']), 'DANG_REVIEW');
   assert.equal(aggregate(['BO_SUNG', 'CHO_NHAN']), 'DANG_REVIEW');

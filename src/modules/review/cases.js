@@ -1,9 +1,9 @@
 // Vòng đời hồ sơ. Mọi hàm chạy trong giao dịch của nơi gọi.
 const { HttpError } = require('../../shared/http');
-const { userProfile } = require('../identity/index');
+const { userProfile, usersWithPermission } = require('../identity/index');
 const notify = require('./notify');
 const repo = require('./repo');
-const { DEAD_SOURCE, OPEN_STATUSES, PART_LABELS, REQUIRED_PARTS, fileSet, relation } = require('./rules');
+const { DEAD_SOURCE, OPEN_STATUSES, PART_LABELS, REQUIRED_PARTS, SLA_HOURS, confirmPermission, fileSet, relation } = require('./rules');
 const { localYear } = require('./sla');
 const uploads = require('./uploads');
 
@@ -60,6 +60,20 @@ async function createCase(c, actor, b, files, channel = 'PORTAL') {
     await notify.enqueue(c, { to: u, kase, subject: 'Hồ sơ chờ phân loại', body: `Hồ sơ ${code} chưa có loại hồ sơ.` });
   }
   return kase;
+}
+
+// Xem trước luồng khi gửi: người đủ điều kiện ở từng bước, không gồm người đề xuất.
+async function previewRoute(c, actor, docType) {
+  const kase = { requesterId: actor.id, docType };
+  const names = (users) => users.map((u) => u.fullName.replace(/\s*\(.*\)$/, ''));
+  const parts = [];
+  for (const part of REQUIRED_PARTS[docType]) parts.push({ part, people: names(await notify.eligibleUsers(c, kase, part)) });
+  const confirmers = await usersWithPermission(c, confirmPermission(docType));
+  return {
+    docType, slaHours: SLA_HOURS[docType], dueAt: repo.dueFor(docType, new Date()), parts,
+    confirmers: names(confirmers.filter((u) => u.id !== actor.id)),
+    matrix: Object.entries(REQUIRED_PARTS).map(([code, list]) => ({ docType: code, parts: list, slaHours: SLA_HOURS[code] })),
+  };
 }
 
 // Mở vòng mới: kết luận vòng trước hết hiệu lực (QT03-BR-04).
@@ -206,5 +220,5 @@ async function merge(c, actor, sourceId, targetId) {
 }
 
 module.exports = {
-  addPart, addReviewFiles, addVersion, cancel, classify, comment, createCase, formatTime, merge, reopen, withdraw,
+  addPart, addReviewFiles, addVersion, cancel, classify, comment, createCase, formatTime, merge, previewRoute, reopen, withdraw,
 };

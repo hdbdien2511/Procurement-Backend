@@ -107,5 +107,5 @@ const badState = (message = 'Trạng thái hồ sơ không cho phép thao tác n
 
 module.exports = {
   CASE, addMessage, badState, closeParts, filesOf, forbidden, getCase, sourceOf, holidays, insertPart, lockCase, log, partsOf,
-  resetParts, setStatus,
+  dueFor, resetParts, setStatus,
 };

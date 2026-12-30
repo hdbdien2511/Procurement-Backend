@@ -42,6 +42,11 @@ function registerCaseRoutes(router) {
     });
   }));
 
+  router.get('/route-preview', requirePermission(...SUBMIT), wrap(async (req, res) => {
+    const { docType } = z.object({ docType: z.enum(DOC_CODES) }).parse(req.query);
+    res.json(await cases.previewRoute(pool, req.user, docType));
+  }));
+
   router.get('/cases', requirePermission(...ANY), wrap(async (req, res) => {
     const q = z.object({
       scope: z.enum(['mine', 'queue', 'all']).default('mine'),
