@@ -26,6 +26,12 @@ async function getOptions(c, type, context) {
 }
 const getPlanOptions = (c, context) => getOptions(c, 'budget_plan', context);
 
+// Số bước cấu hình áp dụng cho một hồ sơ; context.amount có thì xét cả ngưỡng số tiền.
+async function stepCount(c, type, context) {
+  const steps = pickTemplate(await listTemplates(c, type), context)?.steps || fallback(type);
+  return context.amount === undefined ? steps.length : buildFlow(steps, context).length;
+}
+
 // Người giữ vai trò của một bước trong Phòng ban; bước chỉ định người thì chỉ người đó.
 async function roleStepHolders(c, step, division) {
   return (await roleHolders(c, step.role, division)).filter((id) => !step.userId || step.userId === id);
@@ -101,4 +107,4 @@ function assertCanDecide(flow, index, user, ctx) {
   return onBehalfOf;
 }
 
-module.exports = { allTemplates, assertCanDecide, getOptions, getPlanOptions, getSteps, listTemplates, previewSteps, roleStepHolders, startFlow, usesRole };
+module.exports = { allTemplates, assertCanDecide, getOptions, getPlanOptions, getSteps, listTemplates, previewSteps, roleStepHolders, startFlow, stepCount, usesRole };

@@ -17,13 +17,14 @@ test('phê duyệt cần một bước Phê duyệt không điều kiện', () =
   assert.ok(check([control, { ...control, id: 'b', kind: 'APPROVE', minAmount: 100 }]));
 });
 
-test('tờ trình, hợp đồng, phụ lục: cần bước Phê duyệt', () => {
+test('tờ trình, hợp đồng, phụ lục: bước phê duyệt là tùy chọn, được để trống', () => {
   const { REVIEW_TYPES, buildFlow, defaultSteps, permType } = require('../src/modules/workflow/engine');
   for (const type of REVIEW_TYPES) {
     assert.equal(permType(type), 'review_case');
     const steps = defaultSteps(type);
     assert.equal(validateSteps(type, steps, null, []), null, type);
-    assert.ok(validateSteps(type, [{ ...steps[0], kind: 'CONTROL' }], null, []), type);
+    assert.equal(validateSteps(type, [{ ...steps[0], kind: 'CONTROL' }], null, []), null, type);
+    assert.equal(validateSteps(type, [], null, []), null, type);
     assert.ok(validateSteps(type, [{ ...steps[0], onlyNew: true }], null, []), type);
   }
   // Không rõ giá trị thì đi đủ mọi bước có ngưỡng.

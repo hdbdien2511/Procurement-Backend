@@ -76,7 +76,8 @@ function alwaysApproved(steps) {
 function validateSteps(type, steps, allowedRoles, consultGroups = []) {
   const roles = APPROVER_ROLES[type] && (allowedRoles || APPROVER_ROLES[type]);
   if (!roles) return 'Loại hồ sơ không hợp lệ.';
-  if (!Array.isArray(steps) || !steps.length) return 'Luồng cần ít nhất một bước.';
+  // Tờ trình, hợp đồng, phụ lục được để trống luồng: rà soát đạt là trình ký.
+  if (!Array.isArray(steps) || (!steps.length && !REVIEW_TYPES.includes(type))) return 'Luồng cần ít nhất một bước.';
   if (steps.length > MAX_STEPS) return `Luồng tối đa ${MAX_STEPS} bước.`;
   const ids = new Set();
   const assigned = new Set();
@@ -113,7 +114,7 @@ function validateSteps(type, steps, allowedRoles, consultGroups = []) {
     if (s.consultGroup && !consultGroups.includes(s.consultGroup)) return `${at}: nhóm thẩm định không hợp lệ.`;
     if (type === 'supplier_evaluation' && (hasMin(s) || hasMax(s))) return `${at}: đánh giá NCC không có giá trị tiền, không đặt ngưỡng.`;
   }
-  if (!alwaysApproved(steps)) {
+  if (!REVIEW_TYPES.includes(type) && !alwaysApproved(steps)) {
     return 'Cần ít nhất một bước Phê duyệt không đặt điều kiện để mọi hồ sơ đều có người phê duyệt.';
   }
   return null;

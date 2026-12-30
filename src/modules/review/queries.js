@@ -144,7 +144,7 @@ async function caseDetail(user, caseId) {
       : null,
     // Hồ sơ đã vào vòng ký giữ cách bản ký, dù cấu hình đã đổi.
     approvalMode: kase.status === 'DAT_YEU_CAU' || kase.confirmedAt ? 'SIGNED'
-      : open && kase.docType ? await approval.mode(pool, kase.docType, kase.division) : null,
+      : open && kase.docType ? await approval.mode(pool, kase.docType, kase.division, kase) : null,
     approvalHistory: await history(pool, 'review_case', caseId),
     approvalActions: kase.status === 'CHO_DUYET'
       ? ['APPROVE', 'RETURN', 'REJECT'].filter((d) => d === 'APPROVE' || failAllowed(kase.flow[kase.stepIndex], d)) : [],

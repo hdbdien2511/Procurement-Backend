@@ -1,7 +1,7 @@
 // Phê duyệt trên hệ thống: sau khi đạt rà soát, hồ sơ đi qua các bước cấu hình ở "Luồng phê duyệt".
 const { activeRates, priceLine } = require('../catalog/index');
 const { userProfile } = require('../identity/index');
-const { MESSAGES, advance, assertCanDecide, confirmExternal, externalBlock, externalNote, setExternal, failAllowed, getOptions, previewSteps, record, roleStepHolders, startFlow } = require('../workflow/index');
+const { MESSAGES, advance, assertCanDecide, confirmExternal, externalBlock, externalNote, setExternal, failAllowed, previewSteps, record, roleStepHolders, startFlow, stepCount } = require('../workflow/index');
 const { HttpError } = require('../../shared/http');
 const notify = require('./notify');
 const repo = require('./repo');
@@ -28,8 +28,11 @@ async function amountVnd(c, kase) {
   return priceLine(await activeRates(c), { amount: kase.amount, currency: kase.currency })?.amount ?? Infinity;
 }
 
-async function mode(c, docType, division) {
-  return (await getOptions(c, FLOW_TYPE[docType], await scopeOf(c, division))).approval;
+// Không có bước phê duyệt nào áp dụng thì đi đường ký: đính bản ký, FAD xác nhận.
+async function mode(c, docType, division, kase = null) {
+  const scope = await scopeOf(c, division);
+  const context = kase ? { ...scope, amount: await amountVnd(c, kase) } : scope;
+  return (await stepCount(c, FLOW_TYPE[docType], context)) ? 'SYSTEM' : 'SIGNED';
 }
 
 // Người đang giữ bước hiện tại, không gồm người đề xuất.
@@ -51,7 +54,7 @@ async function start(c, kase) {
 
 async function preview(c, docType, division, requesterId) {
   const scope = await scopeOf(c, division);
-  const approval = (await getOptions(c, FLOW_TYPE[docType], scope)).approval;
+  const approval = await mode(c, docType, division);
   return { approval, steps: approval === 'SYSTEM' ? await previewSteps(c, FLOW_TYPE[docType], scope, requesterId) : [] };
 }
 

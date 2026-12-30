@@ -111,7 +111,7 @@ async function preview(c, actor, partId, b) {
   checkDecision(actor, kase, part);
   const { picked } = await chosenFiles(c, kase, b.fileIds);
   const template = await pickTemplate(c, b.templateId, b.result, kase.docType);
-  const system = b.result === 'DAT' && await approval.mode(c, kase.docType, kase.division) === 'SYSTEM';
+  const system = b.result === 'DAT' && await approval.mode(c, kase.docType, kase.division, kase) === 'SYSTEM';
   const vars = templateVars(kase, await userProfile(c, kase.requesterId), system ? 'CHO_DUYET' : RESULT_STATUS[b.result],
     summaryLine(part.part, b.reason), picked.map((f) => f.name));
   return { subject: renderTemplate(template.subject, vars), body: renderTemplate(template.body, vars) };
@@ -120,7 +120,7 @@ async function preview(c, actor, partId, b) {
 // Phát hành kết quả hợp nhất: một thư, kèm chia sẻ tệp trả về (QT03-BR-06).
 async function release(c, kase, status) {
   if (status === 'TU_CHOI') await repo.closeParts(c, kase.id);
-  const system = status === 'DAT_YEU_CAU' && await approval.mode(c, kase.docType, kase.division) === 'SYSTEM';
+  const system = status === 'DAT_YEU_CAU' && await approval.mode(c, kase.docType, kase.division, kase) === 'SYSTEM';
   const final = system ? 'CHO_DUYET' : status;
   await repo.setStatus(c, kase.id, final);
   if (system) await approval.start(c, kase);
