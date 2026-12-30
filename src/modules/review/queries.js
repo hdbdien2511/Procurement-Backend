@@ -4,7 +4,7 @@ const approval = require('./approval');
 const { pool } = require('../../shared/db');
 const { HttpError } = require('../../shared/http');
 const repo = require('./repo');
-const { OPEN_PARTS, OPEN_STATUSES, REQUIRED_PARTS, eligible, relation, versionLabel, canRemoveFile, SLA_HOURS, blocksSigning, CONFIRM, SUBMIT } = require('./rules');
+const { OPEN_PARTS, OPEN_STATUSES, REQUIRED_PARTS, eligible, relation, versionLabel, canRemoveFile, canEditInWord, SLA_HOURS, blocksSigning, CONFIRM, SUBMIT } = require('./rules');
 const { businessHoursBetween } = require('./sla');
 
 const PART_COUNT = new Set(Object.values(REQUIRED_PARTS).flat()).size;
@@ -174,6 +174,7 @@ async function caseDetail(user, caseId) {
       uploadedByName: f.uploadedByName, channel: f.channel, createdAt: f.createdAt, visibility: f.visibility,
       stale: f.stale, scanStatus: f.scanStatus, related: f.related,
       canRemove: canRemoveFile(user.id, kase, f, refs, requesterFiles),
+      canEditWord: canEditInWord(rel, kase, f),
     })),
     decisions: decisions.filter((d) => !rel.isRequester || d.published).map(({ published, ...d }) => d),
     messages: messages.filter((m) => !rel.isRequester || m.visibility === 'SHARED'),

@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
-const { aggregate, canRemoveFile, eligible, fileSet, relation } = require('../src/modules/review/rules');
+const { aggregate, canEditInWord, canRemoveFile, eligible, fileSet, relation } = require('../src/modules/review/rules');
 const { MAX_FILE_BYTES, checkFile, checkUpload, cleanName } = require('../src/modules/review/file-policy');
 const { attachments, codeInSubject, decideInbound, isAutomatic } = require('../src/modules/review/inbound-rules');
 const { addBusinessHours, businessDaysBetween, businessHoursBetween, parseHolidays } = require('../src/modules/review/sla');
@@ -236,4 +236,16 @@ test('gỡ tệp: chỉ người tải lên, trước khi tệp được dùng',
   const signed = { id: 9, uploadedBy: 1, kind: 'SIGNED', round: 2, visibility: 'SHARED' };
   assert.ok(canRemoveFile(1, { ...kase, status: 'DAT_YEU_CAU' }, signed, [], 2));
   assert.ok(!canRemoveFile(1, { ...kase, status: 'DA_KY_DUYET' }, signed, [], 2), 'bản ký đã xác nhận');
+});
+
+test('sửa bằng Word: chỉ người rà soát, hồ sơ còn mở, tệp Word hoặc Excel chưa ký', () => {
+  const rel = { reviewer: true };
+  const kase = { status: 'DANG_REVIEW' };
+  const file = { name: 'Hợp đồng.DOCX', kind: 'REQUESTER' };
+  assert.ok(canEditInWord(rel, kase, file));
+  assert.ok(canEditInWord(rel, kase, { name: 'bảng giá.xlsx', kind: 'REVIEWER' }));
+  assert.ok(!canEditInWord({ reviewer: false }, kase, file), 'người đề xuất');
+  assert.ok(!canEditInWord(rel, { status: 'DAT_YEU_CAU' }, file), 'đã qua rà soát');
+  assert.ok(!canEditInWord(rel, kase, { name: 'báo giá.pdf', kind: 'REQUESTER' }), 'PDF');
+  assert.ok(!canEditInWord(rel, kase, { name: 'a.docx', kind: 'SIGNED' }), 'bản ký');
 });

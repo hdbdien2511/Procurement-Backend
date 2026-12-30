@@ -19,6 +19,8 @@ const app = express();
 
 app.disable('x-powered-by');
 app.use(helmet());
+// Word sửa tệp qua WebDAV: xác thực bằng liên kết riêng, đặt trước CORS để giữ được phản hồi OPTIONS.
+app.use('/api/dav', review.davRouter);
 if (config.corsOrigin) app.use(cors({ origin: config.corsOrigin.split(',') }));
 // Báo lỗi kèm ảnh cần giới hạn lớn hơn; đặt trước parser chung.
 app.use('/api/feedback', express.json({ limit: '12mb' }));

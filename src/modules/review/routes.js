@@ -3,6 +3,7 @@ const { Router } = require('express');
 const { authenticate } = require('../identity/index');
 const { registerAdminRoutes } = require('./admin-routes');
 const { registerCaseRoutes } = require('./case-routes');
+const { davRouter } = require('./dav');
 const { registerMailRoutes } = require('./mail-routes');
 const { registerPartRoutes } = require('./part-routes');
 
@@ -13,4 +14,4 @@ registerPartRoutes(reviewRouter);
 registerAdminRoutes(reviewRouter);
 registerMailRoutes(reviewRouter);
 
-module.exports = { reviewRouter };
+module.exports = { davRouter, reviewRouter };

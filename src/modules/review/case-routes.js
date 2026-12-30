@@ -3,6 +3,7 @@ const { requirePermission } = require('../identity/index');
 const { pool, tx } = require('../../shared/db');
 const { HttpError } = require('../../shared/http');
 const { getObject } = require('../../shared/storage');
+const wordSessions = require('./word-sessions');
 const approval = require('./approval');
 const cases = require('./cases');
 const { EXTENSIONS, MAX_FILE_BYTES, MAX_TOTAL_BYTES } = require('./file-policy');
@@ -176,6 +177,10 @@ function registerCaseRoutes(router) {
     }).parse(req.body);
     await tx((c) => cases.comment(c, req.user, id, b.body, b.visibility));
     res.status(201).json({ ok: true });
+  }));
+
+  router.post('/files/:fileId/word-link', requirePermission(...REVIEWERS), wrap(async (req, res) => {
+    res.status(201).json(await wordSessions.createLink(req.user, idOf(req.params.fileId)));
   }));
 
   router.get('/files/:fileId', requirePermission(...ANY), wrap(async (req, res) => {
