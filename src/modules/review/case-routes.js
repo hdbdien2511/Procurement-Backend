@@ -138,6 +138,34 @@ function registerCaseRoutes(router) {
     res.json({ status });
   }));
 
+  router.post('/cases/:id/external', requirePermission('review_case.approve'), wrap(async (req, res) => {
+    const id = idOf(req.params.id);
+    const b = z.object({
+      files,
+      signer: z.string().trim().min(1, 'Cần nhập người ký.').max(200),
+      signedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày dạng YYYY-MM-DD.'),
+      documentNo: optional(100),
+      reason: z.string().trim().min(10, 'Cần ghi lý do tối thiểu 10 ký tự.').max(1000),
+    }).parse(req.body);
+    const prepared = await uploads.prepare(b.files);
+    await tx((c) => approval.recordExternal(c, req.user, id, b, prepared));
+    res.status(201).json({ ok: true });
+  }));
+
+  router.post('/cases/:id/external/decision', requirePermission('review_case.approve'), wrap(async (req, res) => {
+    const id = idOf(req.params.id);
+    const b = z.object({
+      decision: z.enum(['CONFIRM', 'REJECT']),
+      reason: optional(2000),
+      lineId: z.number().int().positive().nullish(),
+      reserveAmount: z.number().positive().max(1e15).nullish(),
+      noReserveReason: optional(500),
+      noSourceReason: optional(500),
+    }).parse(req.body);
+    const status = await tx((c) => approval.decideExternal(c, req.user, id, b));
+    res.json({ status });
+  }));
+
   router.post('/cases/:id/comments', requirePermission(...SUBMIT, ...REVIEWERS, 'review.coordinate'), wrap(async (req, res) => {
     const id = idOf(req.params.id);
     const b = z.object({

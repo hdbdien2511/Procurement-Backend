@@ -1,6 +1,6 @@
 // Lưu đồ của một hồ sơ: từng bước ai xử lý, hạn nào, đã xong chưa.
 const { roleHolders, rolesWithPermission } = require('../identity/index');
-const { DEFAULT_SLA_DAYS, blockReason } = require('./engine');
+const { DEFAULT_SLA_DAYS, blockReason, externalBlock } = require('./engine');
 
 const DONE = ['APPROVED', 'ACTIVE'];
 const STOPPED = { RETURNED: 'returned', REJECTED: 'rejected', CANCELLED: 'cancelled' };
@@ -16,7 +16,7 @@ async function describeFlow(c, flow, { status, stepIndex = 0, division = null, c
   const roleNames = Object.fromEntries((await rolesWithPermission(c, `${type}.approve`)).map((r) => [r.code, r.name]));
   const holders = [];
   for (const step of flow || []) holders.push((await roleHolders(c, step.role, division)).filter((id) => !creatorIds.includes(id) && (!step.userId || step.userId === id)));
-  const ids = [...new Set([...holders.flat(), ...(flow || []).flatMap((s) => [s.actorId, s.onBehalfOf]).filter(Boolean)])];
+  const ids = [...new Set([...holders.flat(), ...(flow || []).flatMap((s) => [s.actorId, s.onBehalfOf, s.external?.recordedBy, s.external?.confirmedBy]).filter(Boolean)])];
   const r = await c.query('SELECT id, full_name AS "fullName" FROM public_users WHERE id = ANY($1)', [ids]);
   const names = new Map(r.rows.map((u) => [u.id, u.fullName.replace(/\s*\(.*\)$/, '')]));
 
@@ -28,11 +28,28 @@ async function describeFlow(c, flow, { status, stepIndex = 0, division = null, c
     return {
       id: s.id, name: s.name, kind: s.kind, role: s.role, onFail: s.onFail || 'BOTH', roleName: roleNames[s.role] || null,
       slaDays: s.slaDays || DEFAULT_SLA_DAYS, dueAt: s.dueAt || null, actedAt: s.at || null, state, mine,
-      actorName: s.actorId ? names.get(s.actorId) || null : null,
+      // Ký ngoài: hiện người ký trên bằng chứng, không ghi người xác nhận là người duyệt.
+      actorName: s.external?.confirmedBy
+        ? `${s.external.signer} (ký ngoài; ${names.get(s.external.recordedBy)} ghi nhận, ${names.get(s.external.confirmedBy)} xác nhận)`
+        : s.actorId ? names.get(s.actorId) || null : null,
+      externalRole: s.externalRole || null,
       onBehalfName: s.onBehalfOf ? names.get(s.onBehalfOf) || null : null,
       people: holders[i].map((id) => names.get(id)).filter(Boolean),
     };
   });
 }
 
-module.exports = { describeFlow };
+// Phần ký ngoài của bước đang chờ, theo người đang xem.
+async function externalInfo(c, flow, index, user, ctx) {
+  const step = flow?.[index];
+  if (!step?.externalRole) return null;
+  const can = (phase) => !externalBlock(flow, index, user, { ...ctx, phase });
+  let pending = null;
+  if (step.external) {
+    const r = await c.query('SELECT full_name AS "fullName" FROM public_users WHERE id = $1', [step.external.recordedBy]);
+    pending = { ...step.external, recordedByName: r.rows[0]?.fullName.replace(/\s*\(.*\)$/, '') || null };
+  }
+  return { stepName: step.name, canRecord: can('record'), canConfirm: can('confirm'), pending };
+}
+
+module.exports = { describeFlow, externalInfo };

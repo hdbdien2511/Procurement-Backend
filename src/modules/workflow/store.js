@@ -21,7 +21,8 @@ async function getSteps(c, type) {
 
 // Cấu hình bước Lập, Phê duyệt áp dụng cho một hồ sơ; context: {division, groupName}.
 async function getOptions(c, type, context) {
-  return planOptions(pickTemplate(await listTemplates(c, type), context)?.options);
+  // Hồ sơ gửi mới luôn phê duyệt trên hệ thống; ký ngoài ghi nhận theo từng bước.
+  return { ...planOptions(pickTemplate(await listTemplates(c, type), context)?.options), approval: 'SYSTEM', confirmRole: null };
 }
 const getPlanOptions = (c, context) => getOptions(c, 'budget_plan', context);
 
@@ -58,7 +59,7 @@ async function allTemplates(c, types) {
   return types.flatMap((type) => {
     const own = rows.filter((r) => r.type === type);
     const missing = own.some((r) => r.scopeType === 'DEFAULT') ? [] : [{ type, scopeType: 'DEFAULT', scopeValue: '', steps: fallback(type) }];
-    return [...missing, ...own].map((r) => ({ ...r, steps: withKinds(r.steps), approval: planOptions(r.options).approval }));
+    return [...missing, ...own].map((r) => ({ ...r, steps: withKinds(r.steps) }));
   });
 }
 

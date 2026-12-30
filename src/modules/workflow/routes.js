@@ -6,7 +6,7 @@ const { APPROVE_TYPES, authenticate, budgetSignerRoles, businessRoles, grantAppr
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
 const { CONSULT_GROUPS } = require('../catalog/index');
-const { APPROVAL_MODES, DEFAULT_SLA_DAYS, FAIL_MODES, REVIEW_TYPES, SCOPED_TYPES, SCOPE_TYPES, STEP_KINDS, permType, planOptions, validateSteps } = require('./engine');
+const { DEFAULT_SLA_DAYS, FAIL_MODES, REVIEW_TYPES, SCOPED_TYPES, SCOPE_TYPES, STEP_KINDS, permType, planOptions, validateSteps } = require('./engine');
 const { getOptions, getSteps, listTemplates } = require('./store');
 
 const workflowRouter = Router();
@@ -70,7 +70,6 @@ const optionsSchema = z.object({
   prepareName: stepName,
   creatorRole: z.string().nullable().default(null),
   approveName: stepName,
-  approval: z.enum(APPROVAL_MODES).default('SYSTEM'),
   confirmRole: z.string().nullable().default(null),
 });
 
@@ -97,7 +96,7 @@ workflowRouter.put(
             id: z.string(), name: z.string().trim(), role: z.string(), kind: z.enum(STEP_KINDS), minAmount: z.number().nullable(),
             slaDays: z.number().optional(), onlyNew: z.boolean().optional(), consultGroup: z.string().nullish(), optional: z.boolean().optional(),
             userId: z.number().int().positive().nullish(),
-            maxAmount: z.number().nullish(), onFail: z.enum(FAIL_MODES).optional(),
+            maxAmount: z.number().nullish(), onFail: z.enum(FAIL_MODES).optional(), externalRole: z.string().nullish(),
           }),
         ),
         options: optionsSchema.optional(),
@@ -105,7 +104,7 @@ workflowRouter.put(
       .parse(req.body);
     const options = hasOptions(type) ? b.options || null : null;
     const allowed = FLOW_TYPES.includes(type) ? (await businessRoles(pool)).map((r) => r.code) : [];
-    const error = validateSteps(type, b.steps, allowed, CONSULT_GROUPS.map((g) => g.code), options);
+    const error = validateSteps(type, b.steps, allowed, CONSULT_GROUPS.map((g) => g.code));
     if (error) throw new HttpError(400, 'BAD_WORKFLOW', error);
     await tx(async (c) => {
       await assertScope(c, type, b);

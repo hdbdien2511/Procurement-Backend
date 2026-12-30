@@ -5,7 +5,7 @@ const { EXPENSE_TYPES, activeCodes, createCodes, fillBudgetLevel, knownCodes, ac
 const { assertViewDivision, assertWriteDivision, authenticate, can, requirePermission, viewDivisions } = require('../identity/index');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
-const { MESSAGES, advance, failAllowed, blockReason, assertCanDecide, startFlow, describeFlow, getPlanOptions, history, planOptions, record } = require('../workflow/index');
+const { MESSAGES, advance, failAllowed, blockReason, assertCanDecide, startFlow, describeFlow, externalBlock, externalInfo, getPlanOptions, history, planOptions, record } = require('../workflow/index');
 const { consolidate } = require('./consolidate');
 const { announce } = require('../platform/index');
 const { rolesWithPermission } = require('../identity/index');
@@ -14,6 +14,7 @@ const { assertLines } = require('./lines');
 const { codeErrors, lineKey, missingCodes, sumMonths, planSlot } = require('./validate');
 const { replaceReturned } = require('./records');
 const { registerSigning, signerInfo, signingInfo } = require('./signing');
+const { registerExternal } = require('./external');
 
 const plansRouter = Router();
 plansRouter.use(authenticate);
@@ -142,7 +143,8 @@ plansRouter.get(
     for (const p of r.rows) {
       // Chờ bạn xử lý: đến lượt rà soát, hoặc chờ bạn đính bản ký.
       const signing = p.status === 'CHO_KY' && (await signingInfo(p, user)).canUploadSigned;
-      const canDecide = signing || (p.status === 'PENDING' && !blockReason(p.flow, p.step_index, user, {
+      const confirming = p.status === 'PENDING' && !externalBlock(p.flow, p.step_index, user, { creatorIds: [p.created_by], division: p.division, phase: 'confirm' });
+      const canDecide = confirming || signing || (p.status === 'PENDING' && !blockReason(p.flow, p.step_index, user, {
         creatorIds: [p.created_by, ...(await editorIds(pool, p.id))], division: p.division, type: 'budget_plan',
       }));
       items.push({ ...planDto(p), total: p.total, canDecide });
@@ -320,6 +322,9 @@ plansRouter.get(
       canDecide: !code,
       failActions: code ? [] : ['RETURN', 'REJECT'].filter((d) => failAllowed(plan.flow[plan.step_index], d)),
       blockedMessage: plan.status === 'PENDING' && code ? MESSAGES[code] : null,
+      external: plan.status === 'PENDING'
+        ? await externalInfo(pool, plan.flow, plan.step_index, user, { creatorIds: [plan.created_by, ...editors], division: plan.division })
+        : null,
       ...(await signingInfo(plan, user)),
     });
   }),
@@ -603,6 +608,7 @@ plansRouter.post(
   }),
 );
 
+registerExternal(plansRouter, { loadPlan, editorIds });
 registerSigning(plansRouter, { loadPlan, snapshot });
 
 module.exports = { plansRouter };

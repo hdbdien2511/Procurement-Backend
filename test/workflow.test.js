@@ -32,8 +32,6 @@ test('phải còn một bước Phê duyệt không điều kiện', () => {
   assert.ok(check([step('a'), step('b', { consultGroup: 'XX' })]));
   assert.ok(check([step('a', { slaDays: 0 })]));
   assert.ok(validateSteps('supplier', [step('a'), step('b', { onlyNew: true })], ['FAD_BUDGET']));
-  // Bật bản ký thì luồng phiếu dự toán chỉ có bước rà soát vẫn hợp lệ.
-  assert.equal(validateSteps('budget_plan', [step('a', { kind: 'CONTROL' })], ['FAD_BUDGET'], [], { approval: 'SIGNED' }), null);
   assert.ok(validateSteps('budget_plan', [step('a', { kind: 'CONTROL' })], ['FAD_BUDGET']));
 });
 

@@ -1,10 +1,11 @@
 // Phê duyệt trên hệ thống: sau khi đạt rà soát, hồ sơ đi qua các bước cấu hình ở "Luồng phê duyệt".
 const { activeRates, priceLine } = require('../catalog/index');
 const { userProfile } = require('../identity/index');
-const { advance, assertCanDecide, failAllowed, getOptions, previewSteps, record, roleStepHolders, startFlow } = require('../workflow/index');
+const { MESSAGES, advance, assertCanDecide, confirmExternal, externalBlock, externalNote, setExternal, failAllowed, getOptions, previewSteps, record, roleStepHolders, startFlow } = require('../workflow/index');
 const { HttpError } = require('../../shared/http');
 const notify = require('./notify');
 const repo = require('./repo');
+const uploads = require('./uploads');
 const { holdBudget, reasonOf, sourceException } = require('./signing');
 
 const FLOW_TYPE = { TO_TRINH: 'to_trinh', HOP_DONG: 'hop_dong', PHU_LUC: 'phu_luc' };
@@ -70,10 +71,7 @@ async function decide(c, actor, caseId, b) {
   let note = reason;
   if (approving) {
     ({ flow, done } = advance(kase.flow, index, actor.id, onBehalfOf));
-    if (done) {
-      const exception = await sourceException(c, kase, b);
-      note = [await holdBudget(c, actor, kase, b), exception, reason].filter(Boolean).join('\n');
-    }
+    if (done) note = await finalNote(c, actor, kase, b, reason);
     await c.query('UPDATE review_cases SET flow = $2, step_index = $3, updated_at = now() WHERE id = $1', [caseId, JSON.stringify(flow), index + 1]);
   } else {
     // Ghi người xử lý vào bước để họ còn xem được hồ sơ.
@@ -88,11 +86,72 @@ async function decide(c, actor, caseId, b) {
     await notifyStep(c, kase, flow[index + 1]);
     return WAITING;
   }
-  const { status, title } = OUTCOMES[b.decision];
-  await repo.setStatus(c, caseId, status);
-  await repo.addMessage(c, caseId, { authorId: actor.id, body: [`${title}.`, note].filter(Boolean).join('\n'), visibility: 'SHARED' });
+  return finish(c, actor, kase, b.decision, note);
+}
+
+// Bước cuối: giữ chỗ ngân sách, ngoại lệ tờ trình, rồi mới đến lý do.
+async function finalNote(c, actor, kase, b, reason) {
+  const exception = await sourceException(c, kase, b);
+  return [await holdBudget(c, actor, kase, b), exception, reason].filter(Boolean).join('\n');
+}
+
+async function finish(c, actor, kase, decision, note) {
+  const { status, title } = OUTCOMES[decision];
+  await repo.setStatus(c, kase.id, status);
+  await repo.addMessage(c, kase.id, { authorId: actor.id, body: [`${title}.`, note].filter(Boolean).join('\n'), visibility: 'SHARED' });
   await notify.toRequester(c, kase, title, [`${title}: ${kase.code}.`, note].filter(Boolean).join('\n'));
   return status;
 }
 
-module.exports = { FLOW_TYPE, decide, mode, preview, start };
+async function openExternal(c, actor, caseId, phase) {
+  const kase = await repo.lockCase(c, caseId);
+  if (kase.status !== WAITING) throw repo.badState('Hồ sơ không ở trạng thái chờ phê duyệt.');
+  const code = externalBlock(kase.flow, kase.stepIndex, actor, { creatorIds: [kase.requesterId], division: kase.division, phase });
+  if (code) throw new HttpError(code.startsWith('FORBIDDEN') || ['SELF_APPROVAL', 'SAME_PERSON'].includes(code) ? 403 : 409, code, MESSAGES[code]);
+  return kase;
+}
+
+// Ghi nhận bản đã ký ngoài hệ thống; bước chưa xong cho đến khi người thứ hai xác nhận.
+async function recordExternal(c, actor, caseId, b, files) {
+  const kase = await openExternal(c, actor, caseId, 'record');
+  if (new Date(`${b.signedDate}T00:00:00+07:00`) > new Date()) throw new HttpError(400, 'VALIDATION', 'Ngày ký không được ở tương lai.');
+  const before = new Set((await repo.filesOf(c, caseId)).map((f) => f.id));
+  await uploads.saveSignedFiles(c, kase, files, actor.id);
+  const saved = (await repo.filesOf(c, caseId)).filter((f) => !before.has(f.id)).map((f) => ({ id: f.id, name: f.name, sha256: f.sha256 }));
+  const step = kase.flow[kase.stepIndex];
+  const external = {
+    signer: b.signer, signedDate: b.signedDate, documentNo: b.documentNo || null, reason: b.reason,
+    files: saved, recordedBy: actor.id, recordedAt: new Date().toISOString(),
+  };
+  await c.query('UPDATE review_cases SET flow = $2, updated_at = now() WHERE id = $1', [caseId, JSON.stringify(setExternal(kase.flow, kase.stepIndex, external))]);
+  await record(c, { type: 'review_case', id: caseId, step: step.role, actorId: actor.id, decision: 'EXTERNAL_RECORD', comment: externalNote(external), kind: step.kind });
+  await repo.log(c, actor.id, 'EXTERNAL_RECORD', caseId, { round: kase.round, files: saved });
+  for (const id of await roleStepHolders(c, { role: step.externalRole }, kase.division)) {
+    if (id === actor.id || id === kase.requesterId) continue;
+    await notify.enqueue(c, { to: await userProfile(c, id), kase, subject: 'Bằng chứng ký ngoài chờ xác nhận', body: `Hồ sơ ${kase.code}, bước "${step.name}" chờ xác nhận bằng chứng.` });
+  }
+}
+
+async function decideExternal(c, actor, caseId, b) {
+  const kase = await openExternal(c, actor, caseId, 'confirm');
+  const index = kase.stepIndex;
+  const step = kase.flow[index];
+  const confirming = b.decision === 'CONFIRM';
+  const reason = confirming ? (b.reason || '').trim() : reasonOf(b.reason, 'Cần ghi lý do tối thiểu 10 ký tự.');
+  let flow = setExternal(kase.flow, index, null);
+  let done = false;
+  let stepIndex = index;
+  if (confirming) ({ flow, done, stepIndex } = confirmExternal(kase.flow, index, actor.id));
+  const note = [confirming ? externalNote(step.external) : null, done ? await finalNote(c, actor, kase, b, reason) : reason].filter(Boolean).join('\n');
+  await c.query('UPDATE review_cases SET flow = $2, step_index = $3, updated_at = now() WHERE id = $1', [caseId, JSON.stringify(flow), stepIndex]);
+  await record(c, { type: 'review_case', id: caseId, step: step.role, actorId: actor.id, decision: `EXTERNAL_${b.decision}`, comment: note || null, kind: step.kind });
+  await repo.log(c, actor.id, `EXTERNAL_${b.decision}`, caseId, { round: kase.round, step: index + 1 });
+  if (!confirming) return WAITING;
+  if (!done) {
+    await notifyStep(c, kase, flow[stepIndex]);
+    return WAITING;
+  }
+  return finish(c, actor, kase, 'APPROVE', note);
+}
+
+module.exports = { FLOW_TYPE, decide, decideExternal, recordExternal, mode, preview, start };

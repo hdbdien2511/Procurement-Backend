@@ -52,8 +52,7 @@ function defaultSteps(type, adHocThreshold) {
 }
 
 // Bước Lập và Phê duyệt của phiếu dự toán, ADMIN tùy chỉnh theo từng phạm vi.
-// creatorRole null: ai có quyền lập đều gửi được. SYSTEM (mặc định): bước Phê duyệt trên hệ thống là bước cuối. SIGNED: chỉ khi ADMIN bật, đính bản ký, confirmRole xác nhận.
-const APPROVAL_MODES = ['SIGNED', 'SYSTEM'];
+// creatorRole null: ai có quyền lập đều gửi được. approval SIGNED chỉ còn ở phiếu đã gửi theo vòng ký cũ.
 const DEFAULT_PLAN_OPTIONS = { prepareName: '', creatorRole: null, approveName: '', approval: 'SYSTEM', confirmRole: null };
 const planOptions = (options) => ({ ...DEFAULT_PLAN_OPTIONS, ...(options || {}) });
 
@@ -74,7 +73,7 @@ function alwaysApproved(steps) {
 }
 
 // Trả về thông báo lỗi, hoặc null nếu cấu hình hợp lệ.
-function validateSteps(type, steps, allowedRoles, consultGroups = [], options = null) {
+function validateSteps(type, steps, allowedRoles, consultGroups = []) {
   const roles = APPROVER_ROLES[type] && (allowedRoles || APPROVER_ROLES[type]);
   if (!roles) return 'Loại hồ sơ không hợp lệ.';
   if (!Array.isArray(steps) || !steps.length) return 'Luồng cần ít nhất một bước.';
@@ -94,6 +93,9 @@ function validateSteps(type, steps, allowedRoles, consultGroups = [], options = 
     if (s.onFail && s.onFail !== 'BOTH' && !(FAIL_TYPES.includes(type) && FAIL_MODES.includes(s.onFail))) {
       return `${at}: loại hồ sơ này chỉ có Từ chối.`;
     }
+    if (s.externalRole && !(EXTERNAL_TYPES.includes(type) && s.kind === 'APPROVE' && roles.includes(s.externalRole))) {
+      return `${at}: vai trò ghi nhận ký ngoài không hợp lệ, chỉ đặt cho bước Phê duyệt.`;
+    }
     if (s.slaDays !== undefined && !(Number.isInteger(s.slaDays) && s.slaDays >= 1 && s.slaDays <= MAX_SLA_DAYS)) {
       return `${at}: thời hạn xử lý từ 1 đến ${MAX_SLA_DAYS} ngày làm việc.`;
     }
@@ -111,8 +113,7 @@ function validateSteps(type, steps, allowedRoles, consultGroups = [], options = 
     if (s.consultGroup && !consultGroups.includes(s.consultGroup)) return `${at}: nhóm thẩm định không hợp lệ.`;
     if (type === 'supplier_evaluation' && (hasMin(s) || hasMax(s))) return `${at}: đánh giá NCC không có giá trị tiền, không đặt ngưỡng.`;
   }
-  // Phê duyệt bằng bản ký thì luồng không bắt buộc bước Phê duyệt.
-  if ((!(type === 'budget_plan' || REVIEW_TYPES.includes(type)) || planOptions(options).approval === 'SYSTEM') && !alwaysApproved(steps)) {
+  if (!alwaysApproved(steps)) {
     return 'Cần ít nhất một bước Phê duyệt không đặt điều kiện để mọi hồ sơ đều có người phê duyệt.';
   }
   return null;
@@ -129,6 +130,7 @@ function buildFlow(steps, context) {
       && (!s.consultGroup || consultGroups.includes(s.consultGroup)))
     .map((s) => ({
       id: s.id, name: s.name, role: s.role, kind: s.kind, slaDays: s.slaDays || DEFAULT_SLA_DAYS, ...(s.optional ? { optional: true } : {}), ...(s.userId ? { userId: s.userId } : {}),
+      ...(s.externalRole ? { externalRole: s.externalRole } : {}),
       ...(s.onFail && s.onFail !== 'BOTH' ? { onFail: s.onFail } : {}),
     }));
 }
@@ -156,6 +158,9 @@ function stamp(flow, index, now = new Date()) {
   return flow.map((s, i) => (i === index ? { ...s, dueAt: addWorkingDays(now, s.slaDays || DEFAULT_SLA_DAYS).toISOString() } : s));
 }
 
+// Ký ngoài hệ thống: một người ghi nhận kèm bằng chứng, người thứ hai xác nhận thì bước mới xong.
+const EXTERNAL_TYPES = ['budget_plan', ...REVIEW_TYPES];
+
 // Vai trò xem mọi Phòng ban, dùng khi người gọi không truyền user.globalRoles.
 const DEFAULT_GLOBAL_ROLES = ['FAD_BUDGET', 'APPROVER', 'EXECUTIVE'];
 
@@ -169,6 +174,7 @@ function evaluate(flow, index, user, { creatorIds, division, type, amount }) {
   const deny = (code) => ({ code, onBehalfOf: null });
   if (!step) return deny('BAD_STATE');
   if (user.isSystem) return deny('FORBIDDEN_ROLE');
+  if (step.external && !step.external.confirmedBy) return deny('PENDING_EVIDENCE');
   if (type && user.rolePerms && !(user.rolePerms[step.role] || []).includes(`${type}.approve`)) return deny('FORBIDDEN_ROLE');
 
   const candidates = [];
@@ -207,6 +213,10 @@ const MESSAGES = {
   SELF_APPROVAL: 'Không được tự duyệt hồ sơ do chính mình lập hoặc sửa.',
   ALREADY_APPROVED: 'Bạn đã duyệt một bước trước của hồ sơ này.',
   OVER_LIMIT: 'Giá trị hồ sơ vượt hạn mức phê duyệt của bạn.',
+  PENDING_EVIDENCE: 'Bước này đang chờ xác nhận bằng chứng ký ngoài hệ thống.',
+  NO_EVIDENCE: 'Bước này không có bằng chứng nào đang chờ xác nhận.',
+  EXTERNAL_OFF: 'Bước này không cho ghi nhận phê duyệt bên ngoài.',
+  SAME_PERSON: 'Người ghi nhận không tự xác nhận. Cần một người khác.',
 };
 
 // Duyệt bước hiện tại: trả về flow mới, vị trí kế tiếp và cờ hoàn tất.
@@ -216,7 +226,36 @@ function advance(flow, index, userId, onBehalfOf = null, now = new Date()) {
   return { flow: next, stepIndex: index + 1, done: index + 1 >= next.length };
 }
 
+// phase 'record' hoặc 'confirm'. Trả về mã lỗi, hoặc null nếu người dùng được làm.
+function externalBlock(flow, index, user, { creatorIds, division, phase }) {
+  const step = flow && flow[index];
+  if (!step) return 'BAD_STATE';
+  if (!step.externalRole) return 'EXTERNAL_OFF';
+  if (user.isSystem || !user.roles.includes(step.externalRole)) return 'FORBIDDEN_ROLE';
+  const global = (user.globalRoles || DEFAULT_GLOBAL_ROLES).includes(step.externalRole);
+  if (division && !global && !user.divisions.includes(division)) return 'FORBIDDEN_SCOPE';
+  if (creatorIds.includes(user.id)) return 'SELF_APPROVAL';
+  if (phase === 'record') return step.external ? 'PENDING_EVIDENCE' : null;
+  if (!step.external) return 'NO_EVIDENCE';
+  return step.external.recordedBy === user.id ? 'SAME_PERSON' : null;
+}
+
+// data null: bỏ bằng chứng đã ghi.
+const setExternal = (flow, index, data) => flow.map((s, i) => {
+  if (i !== index) return s;
+  const { external, ...rest } = s;
+  return data ? { ...rest, external: data } : rest;
+});
+
+// Người xác nhận hoàn tất bước; người ký chỉ nằm trong bằng chứng, không bị ghi là đã bấm duyệt.
+function confirmExternal(flow, index, userId, now = new Date()) {
+  const external = { ...flow[index].external, confirmedBy: userId, confirmedAt: now.toISOString() };
+  return advance(setExternal(flow, index, external), index, userId, null, now);
+}
+
+const externalNote = (e) => `Ký ngoài hệ thống. Người ký: ${e.signer}, ngày ${e.signedDate}${e.documentNo ? `, số ${e.documentNo}` : ''}. Lý do: ${e.reason}`;
+
 module.exports = {
-  APPROVAL_MODES, APPROVER_ROLES, DEFAULT_SLA_DAYS, MESSAGES, REVIEW_TYPES, FAIL_MODES, failAllowed, permType, SCOPED_TYPES, SCOPE_TYPES, STEP_KINDS,
+  EXTERNAL_TYPES, confirmExternal, externalBlock, externalNote, setExternal, APPROVER_ROLES, DEFAULT_SLA_DAYS, MESSAGES, REVIEW_TYPES, FAIL_MODES, failAllowed, permType, SCOPED_TYPES, SCOPE_TYPES, STEP_KINDS,
   addWorkingDays, advance, blockReason, buildFlow, defaultSteps, evaluate, pickTemplate, planOptions, stamp, validateSteps, withKinds,
 };

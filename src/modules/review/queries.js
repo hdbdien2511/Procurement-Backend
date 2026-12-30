@@ -1,5 +1,5 @@
 // Dữ liệu hiển thị, lọc theo quyền trên từng hồ sơ (QT03-BR-07).
-const { describeFlow, evaluate, failAllowed, history } = require('../workflow/index');
+const { describeFlow, evaluate, externalBlock, externalInfo, failAllowed, history } = require('../workflow/index');
 const approval = require('./approval');
 const { pool } = require('../../shared/db');
 const { HttpError } = require('../../shared/http');
@@ -18,7 +18,11 @@ function relate(user, kase, parts) {
   const canApprove = Boolean(flow) && kase.status === 'CHO_DUYET'
     && !evaluate(flow, kase.stepIndex, user, { creatorIds: [kase.requesterId], division: kase.division, type: 'review_case' }).code;
   const acted = Boolean(flow?.some((s) => s.actorId === user.id || s.onBehalfOf === user.id));
-  return { ...rel, canApprove, canView: rel.canView || canApprove || acted };
+  const external = (phase) => Boolean(flow) && kase.status === 'CHO_DUYET'
+    && !externalBlock(flow, kase.stepIndex, user, { creatorIds: [kase.requesterId], division: kase.division, phase });
+  const canRecord = external('record');
+  const canConfirm = external('confirm');
+  return { ...rel, canApprove, canRecord, canConfirm, canView: rel.canView || canApprove || canRecord || canConfirm || acted };
 }
 
 function partFlags(user, kase, part, rel) {
@@ -38,7 +42,7 @@ function summary(user, kase, parts, rel, now) {
   const flags = parts.map((p) => partFlags(user, kase, p, rel));
   const needsMyAction = (rel.isRequester && kase.status === 'CHO_BO_SUNG')
     || (rel.coordinator && kase.status === 'MOI_NHAN' && !kase.docType)
-    || rel.canApprove
+    || rel.canApprove || rel.canConfirm
     || (kase.status === 'DAT_YEU_CAU' && ((rel.isRequester && !kase.signedFiles) || (rel.confirmer && kase.signedFiles > 0)))
     || flags.some((f) => f.canClaim || f.canDecide);
   return {
@@ -57,7 +61,7 @@ function summary(user, kase, parts, rel, now) {
 function inQueue(user, kase, parts, rel) {
   if (rel.isRequester) return false;
   if (kase.status === 'DAT_YEU_CAU') return rel.confirmer;
-  if (kase.status === 'CHO_DUYET') return rel.canApprove || rel.coordinator;
+  if (kase.status === 'CHO_DUYET') return rel.canApprove || rel.canRecord || rel.canConfirm || rel.coordinator;
   if (rel.coordinator) return true;
   return parts.some((p) => eligible(user, p.part, kase.docType)
     && (p.assigneeId === user.id || (!p.assigneeId && p.status === 'CHO_NHAN')));
@@ -135,6 +139,9 @@ async function caseDetail(user, caseId) {
     source: source && { id: source.id, code: source.code, title: source.title, status: source.status },
     sourceBlocksSigning: kase.docType !== 'TO_TRINH' && blocksSigning(source),
     approvalSteps,
+    external: kase.status === 'CHO_DUYET' && !rel.isRequester
+      ? await externalInfo(pool, kase.flow, kase.stepIndex, user, { creatorIds: [kase.requesterId], division: kase.division })
+      : null,
     // Hồ sơ đã vào vòng ký giữ cách bản ký, dù cấu hình đã đổi.
     approvalMode: kase.status === 'DAT_YEU_CAU' || kase.confirmedAt ? 'SIGNED'
       : open && kase.docType ? await approval.mode(pool, kase.docType, kase.division) : null,

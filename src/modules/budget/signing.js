@@ -68,6 +68,22 @@ async function signingInfo(plan, user) {
   };
 }
 
+// Lưu tệp vào vòng hiện tại của phiếu.
+async function saveFiles(c, plan, prepared, userId) {
+  const saved = [];
+  for (const f of prepared) {
+    const objectKey = randomUUID();
+    await putObject(objectKey, f.data, f.mime);
+    const r = await c.query(
+      `INSERT INTO budget_signed_files (plan_id, round, name, sha256, size, mime, object_key, scan_status, uploaded_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id`,
+      [plan.id, plan.signed_round, f.name, f.sha256, f.size, f.mime, objectKey, f.scanStatus, userId],
+    );
+    saved.push({ id: r.rows[0].id, name: f.name, sha256: f.sha256 });
+  }
+  return saved;
+}
+
 // deps lấy từ plans.js để không require vòng.
 function registerSigning(router, { loadPlan, snapshot }) {
   router.post('/:id/signed-files', requirePermission('budget_plan.edit', 'budget_plan.apply'), h(async (req, res) => {
@@ -78,15 +94,7 @@ function registerSigning(router, { loadPlan, snapshot }) {
       const plan = await loadPlan(c, id, true);
       const imported = await isImportedDraft(c, plan);
       assertMayAttach(plan, user, imported);
-      for (const f of prepared) {
-        const objectKey = randomUUID();
-        await putObject(objectKey, f.data, f.mime);
-        await c.query(
-          `INSERT INTO budget_signed_files (plan_id, round, name, sha256, size, mime, object_key, scan_status, uploaded_by)
-           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
-          [id, plan.signed_round, f.name, f.sha256, f.size, f.mime, objectKey, f.scanStatus, user.id],
-        );
-      }
+      await saveFiles(c, plan, prepared, user.id);
       await c.query(
         `UPDATE budget_plans SET status = 'APPROVED', approved_at = now(), confirmed_by = $2, flow = COALESCE(flow, '[]') WHERE id = $1`,
         [id, user.id],
@@ -130,4 +138,4 @@ function registerSigning(router, { loadPlan, snapshot }) {
   }));
 }
 
-module.exports = { registerSigning, signerInfo, signingInfo };
+module.exports = { files, registerSigning, saveFiles, signerInfo, signingInfo };
