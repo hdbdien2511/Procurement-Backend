@@ -21,7 +21,7 @@ async function cancelRecord(c, type, id, reason) {
 // Phiếu chưa hủy của Phòng ban trong năm. empty: phiếu trống do phát hành kỳ tạo ra, chưa giao việc, chưa có tệp.
 async function planInSlot(c, year, division, forUpdate = false) {
   return (await c.query(
-    `SELECT p.id, p.status, (p.from_cycle AND p.status = 'DRAFT'
+    `SELECT p.id, p.status, (p.from_cycle AND NOT p.fad_draft AND p.status = 'DRAFT'
         AND NOT EXISTS (SELECT 1 FROM budget_lines WHERE plan_id = p.id)
         AND NOT EXISTS (SELECT 1 FROM budget_assignments WHERE plan_id = p.id)
         AND NOT EXISTS (SELECT 1 FROM budget_attachments WHERE plan_id = p.id)) AS empty

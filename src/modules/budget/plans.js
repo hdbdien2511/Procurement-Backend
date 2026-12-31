@@ -17,12 +17,18 @@ const { registerSigning, signerInfo, signingInfo } = require('./signing');
 const { registerExternal } = require('./external');
 const { registerAssignments } = require('./assignments');
 const { leadersOf, mail, notifyAdjusted, notifyPlan } = require('./notify');
-const { EDITABLE, assertNotPackaged, snapshotPlan, assertNotes, assignmentsOf, comparison, creatorsOf, editorIds, loadLines, loadPlan } = require('./repo');
+const { EDITABLE, assertNotPackaged, snapshotPlan, assertNotes, assignmentsOf, comparison, creatorsOf, editorIds, loadLines, loadPlan, assertVisible, seesDrafts } = require('./repo');
 const { inScope, restrictionOf } = require('./scope');
 const { referenceOf } = require('./reference');
 
 const plansRouter = Router();
 plansRouter.use(authenticate);
+// Mọi đường dẫn theo mã phiếu đều chặn người không được xem bản nháp của FAD.
+plansRouter.use((req, _res, next) => {
+  const id = String(req.path || '').match(/^\/(\d{1,9})(\/|$)/)?.[1];
+  if (!id) next();
+  else assertVisible(pool, req.user, Number(id)).then(() => next(), next);
+});
 
 // Mẫu ngân sách dùng mã có dấu chấm, ví dụ SW_1.1.
 const CODE_PATTERN = /^[A-Z0-9][A-Z0-9_.-]{0,29}$/;
@@ -83,6 +89,7 @@ function planDto(p) {
     createdAt: p.created_at,
     submittedAt: p.submitted_at,
     approvedAt: p.approved_at,
+    fadDraft: p.fad_draft,
   };
 }
 
@@ -103,6 +110,7 @@ plansRouter.get(
     if (q.year) { params.push(q.year); where.push(`p.year = $${params.length}`); }
     if (q.division) { params.push(q.division); where.push(`p.division = $${params.length}`); }
     if (q.status) { params.push(q.status); where.push(`p.status = $${params.length}`); }
+    if (!seesDrafts(user)) where.push('NOT p.fad_draft');
     const scope = viewDivisions(user);
     if (scope) {
       params.push(scope, namedIds(user));
@@ -193,14 +201,14 @@ plansRouter.get(
     const codes = divisions.map((d) => d.code);
     const plans = (await pool.query(
       `SELECT p.id, p.division, p.status, COALESCE((SELECT SUM(amount) FROM budget_lines WHERE plan_id = p.id), 0)::float8 AS total
-       FROM budget_plans p WHERE p.year = $1 AND p.status NOT IN ('CANCELLED','REJECTED') AND p.division = ANY($2)`,
-      [year, codes],
+       FROM budget_plans p WHERE p.year = $1 AND p.status NOT IN ('CANCELLED','REJECTED') AND p.division = ANY($2) AND ($3 OR NOT p.fad_draft)`,
+      [year, codes, seesDrafts(req.user)],
     )).rows;
     const lines = (await pool.query(
       `SELECT p.division, l.cost_code AS "costCode", l.amount::float8 AS amount
        FROM budget_lines l JOIN budget_plans p ON p.id = l.plan_id
-       WHERE p.year = $1 AND p.status NOT IN ('CANCELLED','REJECTED') AND p.division = ANY($2)`,
-      [year, codes],
+       WHERE p.year = $1 AND p.status NOT IN ('CANCELLED','REJECTED') AND p.division = ANY($2) AND ($3 OR NOT p.fad_draft)`,
+      [year, codes, seesDrafts(req.user)],
     )).rows;
     const applications = (await pool.query(
       `SELECT a.id, a.reference, a.plan_count AS "planCount", a.total::float8 AS total, a.applied_at AS "appliedAt", u.full_name AS "appliedBy"
@@ -454,7 +462,8 @@ plansRouter.put(
         await c.query('UPDATE budget_plans SET note = $2 WHERE id = $1', [id, body.note || null]);
       }
       await c.query('UPDATE budget_plans SET revision = revision + 1 WHERE id = $1', [id]);
-      await audit(c, user.id, 'PLAN_UPDATE', 'budget_plan', id, { lines: before }, { note: body.note, lines: await loadLines(c, id) });
+      // Sửa bản nháp của FAD không tính là lập phiếu, để FAD còn rà soát được.
+      await audit(c, user.id, plan.fad_draft ? 'PLAN_DRAFT_UPDATE' : 'PLAN_UPDATE', 'budget_plan', id, { lines: before }, { note: body.note, lines: await loadLines(c, id) });
     });
     res.json({ ok: true });
   }),
@@ -494,6 +503,7 @@ plansRouter.post(
     const id = z.coerce.number().int().parse(req.params.id);
     await tx(async (c) => {
       const plan = await loadPlan(c, id, true);
+      if (plan.fad_draft) throw new HttpError(409, 'NOT_PUBLISHED', 'Phiếu còn là bản nháp của FAD. Phát hành ở màn Kỳ ngân sách trước.');
       assertWriteDivision(user, plan.division);
       if (!['DRAFT', 'RETURNED'].includes(plan.status)) {
         throw new HttpError(409, 'BAD_STATE', 'Phiếu không ở trạng thái có thể gửi duyệt.');

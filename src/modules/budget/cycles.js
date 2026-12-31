@@ -66,21 +66,68 @@ cyclesRouter.put('/:id', requirePermission('budget_cycle.manage'), h(async (req,
   res.json({ id });
 }));
 
-// Phát hành: mỗi Phòng ban trong phạm vi có một phiếu nháp để lập. Phát hành lại chỉ thêm phiếu còn thiếu.
+const codesSchema = z.array(z.string().min(1).max(50)).min(1).max(500);
+
+async function openCycle(c, id) {
+  const cycle = (await c.query('SELECT year, status, deadlines FROM budget_cycles WHERE id = $1 FOR UPDATE', [id])).rows[0];
+  if (!cycle) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy kỳ ngân sách.');
+  if (cycle.status === 'CLOSED') throw new HttpError(409, 'BAD_STATE', 'Kỳ đã khóa.');
+  return cycle;
+}
+
+// Tạo phiếu còn thiếu. divisions: null là mọi Phòng ban trong phạm vi.
+const createPlans = async (c, cycle, userId, divisions, draft) => (await c.query(
+  `INSERT INTO budget_plans (year, division, note, created_by, from_cycle, fad_draft)
+   SELECT $1, d.code, $3, $2, true, $5 FROM public_divisions d
+   WHERE d.active AND d.budget_control AND ($4::text[] IS NULL OR d.code = ANY($4))
+     AND NOT EXISTS (SELECT 1 FROM budget_plans p WHERE p.year = $1 AND p.division = d.code AND p.status <> 'CANCELLED')
+   RETURNING id, division`,
+  [cycle.year, userId, `Phát hành kỳ ${cycle.year}`, divisions, draft],
+)).rows;
+
+// Phòng ban trong phạm vi và tình trạng phiếu của năm, để chọn khi tạo bản nháp hoặc phát hành.
+cyclesRouter.get('/:id/divisions', requirePermission('budget_cycle.manage'), h(async (req, res) => {
+  const id = z.coerce.number().int().parse(req.params.id);
+  const r = await pool.query(
+    `SELECT d.code, d.name, d.group_name AS "groupName", p.id AS "planId", p.status, p.fad_draft AS "fadDraft",
+            (SELECT count(*)::int FROM budget_lines l WHERE l.plan_id = p.id) AS "lineCount"
+     FROM public_divisions d
+     LEFT JOIN budget_plans p ON p.division = d.code AND p.status <> 'CANCELLED'
+       AND p.year = (SELECT year FROM budget_cycles WHERE id = $1)
+     WHERE d.active AND d.budget_control
+     ORDER BY d.group_name NULLS LAST, d.code`,
+    [id],
+  );
+  res.json(r.rows);
+}));
+
+// FAD tạo bản nháp để chuẩn bị số trước khi phát hành. Phòng ban chưa thấy, kỳ chưa đổi trạng thái.
+cyclesRouter.post('/:id/draft', requirePermission('budget_cycle.manage'), h(async (req, res) => {
+  const id = z.coerce.number().int().parse(req.params.id);
+  const { divisions } = z.object({ divisions: codesSchema }).parse(req.body);
+  const created = await tx(async (c) => {
+    const cycle = await openCycle(c, id);
+    const plans = await createPlans(c, cycle, req.user.id, divisions, true);
+    await audit(c, req.user.id, 'CYCLE_DRAFT', 'budget_cycle', String(id), null, { plans });
+    return plans.length;
+  });
+  res.json({ created });
+}));
+
+// Phát hành cho Phòng ban được chọn (bỏ trống là tất cả): tạo phiếu còn thiếu và mở bản nháp của FAD.
 cyclesRouter.post('/:id/publish', requirePermission('budget_cycle.manage'), h(async (req, res) => {
   const id = z.coerce.number().int().parse(req.params.id);
+  const divisions = z.object({ divisions: codesSchema.optional() }).parse(req.body || {}).divisions || null;
   const created = await tx(async (c) => {
-    const cycle = (await c.query('SELECT year, status, deadlines FROM budget_cycles WHERE id = $1 FOR UPDATE', [id])).rows[0];
-    if (!cycle) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy kỳ ngân sách.');
-    if (cycle.status === 'CLOSED') throw new HttpError(409, 'BAD_STATE', 'Kỳ đã khóa.');
-    const plans = (await c.query(
-      `INSERT INTO budget_plans (year, division, note, created_by, from_cycle)
-       SELECT $1, d.code, $3, $2, true FROM public_divisions d
-       WHERE d.active AND d.budget_control
-         AND NOT EXISTS (SELECT 1 FROM budget_plans p WHERE p.year = $1 AND p.division = d.code AND p.status <> 'CANCELLED')
+    const cycle = await openCycle(c, id);
+    const released = (await c.query(
+      `UPDATE budget_plans SET fad_draft = false
+       WHERE year = $1 AND fad_draft AND status <> 'CANCELLED' AND ($2::text[] IS NULL OR division = ANY($2))
        RETURNING id, division`,
-      [cycle.year, req.user.id, `Phát hành kỳ ${cycle.year}`],
+      [cycle.year, divisions],
     )).rows;
+    const plans = [...released, ...await createPlans(c, cycle, req.user.id, divisions, false)];
+    if (!plans.length) return 0;
     if (cycle.status === 'DRAFT') await c.query("UPDATE budget_cycles SET status = 'OPEN' WHERE id = $1", [id]);
     await audit(c, req.user.id, 'CYCLE_PUBLISH', 'budget_cycle', String(id), { status: cycle.status }, { status: 'OPEN', plans });
     const due = cycle.deadlines.departmentSubmit;

@@ -5,6 +5,7 @@ const { authenticate, can, requirePermission, viewDivisions } = require('../iden
 const { pool } = require('../../shared/db');
 const { h } = require('../../shared/http');
 const { approversOf } = require('./notify');
+const { seesDrafts } = require('./repo');
 
 const dashboardRouter = express.Router();
 dashboardRouter.use(authenticate);
@@ -16,8 +17,8 @@ dashboardRouter.get('/', requirePermission('budget_plan.view'), h(async (req, re
   const cycle = (await pool.query('SELECT status, deadlines FROM budget_cycles WHERE year = $1', [year])).rows[0] || null;
   const plans = (await pool.query(
     `SELECT id, division, status, flow, step_index FROM budget_plans
-     WHERE year = $1 AND status <> 'CANCELLED' AND ($2::text[] IS NULL OR division = ANY($2)) ORDER BY division`,
-    [year, scope],
+     WHERE year = $1 AND status <> 'CANCELLED' AND ($2::text[] IS NULL OR division = ANY($2)) AND ($3 OR NOT fad_draft) ORDER BY division`,
+    [year, scope, seesDrafts(user)],
   )).rows;
   const divisions = (await pool.query(
     'SELECT code FROM public_divisions WHERE active AND budget_control AND ($1::text[] IS NULL OR code = ANY($1))', [scope],

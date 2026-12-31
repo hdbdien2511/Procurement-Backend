@@ -19,7 +19,7 @@ async function runReminders(now = new Date()) {
       for (const { year, deadlines } of cycles) {
         const plans = (await c.query(
           `SELECT id, year, division, status, flow, step_index, created_by, from_cycle FROM budget_plans
-           WHERE year = $1 AND status IN ('DRAFT','RETURNED','PENDING')`, [year],
+           WHERE year = $1 AND status IN ('DRAFT','RETURNED','PENDING') AND NOT fad_draft`, [year],
         )).rows;
         for (const plan of plans) {
           const deadline = deadlines[deadlineKey({ ...plan, stepIndex: plan.step_index })];

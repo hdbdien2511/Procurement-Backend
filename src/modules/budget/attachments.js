@@ -9,7 +9,7 @@ const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
 const { getObject, putObject } = require('../../shared/storage');
 const { prepare } = require('../../shared/upload');
-const { EDITABLE, assignmentsOf, loadPlan } = require('./repo');
+const { EDITABLE, assertVisible, assignmentsOf, loadPlan } = require('./repo');
 const { inScope, restrictionOf } = require('./scope');
 
 const attachmentsRouter = express.Router();
@@ -31,6 +31,7 @@ async function assertCode(c, plan, user, costCode, writing) {
 
 async function viewablePlan(c, id, user) {
   const plan = await loadPlan(c, id);
+  await assertVisible(c, user, id);
   if (!isNamed(plan.flow, user)) assertViewDivision(user, plan.division);
   return plan;
 }
@@ -88,6 +89,7 @@ attachmentsRouter.post('/', requirePermission('budget_plan.edit', 'budget_cycle.
     } else {
       const plan = await loadPlan(c, body.planId, true);
       assertWriteDivision(user, plan.division);
+      await assertVisible(c, user, plan.id);
       if (!EDITABLE.includes(plan.status)) throw new HttpError(409, 'LOCKED', 'Phiếu đã gửi duyệt hoặc đang hiệu lực, không thêm tệp được.');
       costCode = body.costCode || null;
       await assertCode(c, plan, user, costCode, true);

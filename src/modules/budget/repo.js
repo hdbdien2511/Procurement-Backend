@@ -1,5 +1,6 @@
 // Truy vấn dùng chung trong module ngân sách.
 const { actorsOf } = require('../audit/index');
+const { can } = require('../identity/index');
 const { HttpError } = require('../../shared/http');
 const { compare, missingNotes } = require('./scope');
 
@@ -45,6 +46,14 @@ async function assertNotPackaged(c, planId) {
   if (found) throw new HttpError(409, 'IN_PACKAGE', `Phiếu đang nằm trong gói trình v${found.version}, không sửa được.`);
 }
 
+// Bản nháp của FAD chỉ người quản lý kỳ ngân sách thấy, cho đến khi phát hành.
+const seesDrafts = (user) => can(user, 'budget_cycle.manage');
+
+async function assertVisible(c, user, planId) {
+  const r = await c.query('SELECT fad_draft FROM budget_plans WHERE id = $1', [planId]);
+  if (r.rows[0]?.fad_draft && !seesDrafts(user)) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy phiếu dự toán.');
+}
+
 const editorIds = (c, planId) => actorsOf(c, 'budget_plan', planId, EDIT_ACTIONS);
 
 // Người không được tự duyệt. Phiếu do phát hành kỳ tạo ra thì người phát hành không tính là người lập.
@@ -86,4 +95,4 @@ async function assertNotes(c, plan, lines, only) {
   }
 }
 
-module.exports = { EDITABLE, assertNotPackaged, snapshotPlan, assertNotes, assignmentsOf, comparison, creatorsOf, editorIds, loadLines, loadPlan };
+module.exports = { assertVisible, seesDrafts, EDITABLE, assertNotPackaged, snapshotPlan, assertNotes, assignmentsOf, comparison, creatorsOf, editorIds, loadLines, loadPlan };
