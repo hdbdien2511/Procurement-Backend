@@ -26,12 +26,20 @@ const PART_LABELS = { FINANCE: 'Tài chính', LEGAL: 'Pháp chế' };
 const STATUS_LABELS = {
   MOI_NHAN: 'Mới nhận', DANG_REVIEW: 'Đang rà soát', CHO_BO_SUNG: 'Chờ bổ sung', DAT_YEU_CAU: 'Đạt, chờ ký', CHO_DUYET: 'Chờ phê duyệt',
   TU_CHOI: 'Từ chối', DA_HUY: 'Đã hủy', DA_GOP: 'Đã gộp', DA_KY_DUYET: 'Đã duyệt', KHONG_DUYET: 'Không được duyệt',
+  HOAN_TAT: 'Hoàn tất',
 };
 const OPEN_STATUSES = ['MOI_NHAN', 'DANG_REVIEW', 'CHO_BO_SUNG'];
 const OPEN_PARTS = ['CHO_NHAN', 'DANG_XEM'];
 const RESULT_STATUS = { DAT: 'DAT_YEU_CAU', BO_SUNG: 'CHO_BO_SUNG', TU_CHOI: 'TU_CHOI' };
-// Giả định, chờ FAD/Legal xác nhận (QT03-Q-01). Đơn vị: giờ làm việc.
-const SLA_HOURS = { TO_TRINH: 16, HOP_DONG: 40, PHU_LUC: 24 };
+// L-04: hạn 3-5 ngày làm việc. Đơn vị: giờ làm việc (8 giờ một ngày).
+const SLA_HOURS = { TO_TRINH: 24, HOP_DONG: 40, PHU_LUC: 24 };
+// Còn trao đổi được: hồ sơ chưa kết thúc.
+const TALK_STATUSES = [...OPEN_STATUSES, 'DAT_YEU_CAU', 'CHO_DUYET'];
+
+// Hợp đồng, phụ lục đã duyệt còn chờ bản ký cuối.
+const awaitsFinalCopy = (kase) => CONTRACT_DOCS.includes(kase.docType) && kase.status === 'DA_KY_DUYET';
+// Đang ở bước đính bản ký và chờ FAD xác nhận.
+const signingOpen = (kase) => kase.status === 'DAT_YEU_CAU' || awaitsFinalCopy(kase);
 
 // Mục 4.1. Nhận trạng thái các phiếu, trả trạng thái hồ sơ.
 function aggregate(statuses) {
@@ -69,7 +77,7 @@ function relation(user, requesterId, docType, parts, status) {
   const coordinator = has('review.coordinate');
   const auditor = has('review.audit');
   // Người xác nhận bản ký chỉ cần thấy hồ sơ đã qua rà soát.
-  const confirmer = has(confirmPermission(docType)) && ['DAT_YEU_CAU', 'DA_KY_DUYET', 'KHONG_DUYET'].includes(status);
+  const confirmer = has(confirmPermission(docType)) && ['DAT_YEU_CAU', 'DA_KY_DUYET', 'KHONG_DUYET', 'HOAN_TAT'].includes(status);
   const reviewer = !isRequester && parts.some((p) => eligible(user, p.part, docType, p.roleCode));
   return { isRequester, coordinator, auditor, reviewer, confirmer, canView: isRequester || coordinator || auditor || reviewer || confirmer };
 }
@@ -95,7 +103,7 @@ const versionLabel = (f) => `v${f.round}.${f.seq}`;
 // Người tải lên được gỡ tệp của mình khi tệp chưa được dùng để kết luận hay ký.
 function canRemoveFile(userId, kase, file, decisions, requesterFiles) {
   if (file.uploadedBy !== userId) return false;
-  if (file.kind === 'SIGNED') return kase.status === 'DAT_YEU_CAU' && file.round === kase.round;
+  if (file.kind === 'SIGNED') return signingOpen(kase) && file.round === kase.round;
   if (!OPEN_STATUSES.includes(kase.status)) return false;
   if (file.kind === 'REVIEWER') return file.visibility === 'INTERNAL' && !decisions.some((d) => d.fileIds.includes(file.id));
   return kase.requesterId === userId && file.round === kase.round && requesterFiles > 1
@@ -106,5 +114,5 @@ module.exports = {
   canEditInWord, canMoveFile, canRemoveFile,
   CONTRACT_DOCS, CONTRACT_KINDS, KIND_CODES,
   CONFIRM, SUBMIT, confirmPermission, submitPermission, DEAD_SOURCE, DOC_CODES, DOC_TYPES, OPEN_PARTS, OPEN_STATUSES, PART_LABELS, REQUIRED_PARTS, RESULT_STATUS, SLA_HOURS,
-  STATUS_LABELS, aggregate, blocksSigning, eligible, fileSet, financeRole, relation, versionLabel,
+  STATUS_LABELS, TALK_STATUSES, aggregate, awaitsFinalCopy, signingOpen, blocksSigning, eligible, fileSet, financeRole, relation, versionLabel,
 };

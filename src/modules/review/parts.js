@@ -96,6 +96,17 @@ function templateVars(kase, requester, status, summary, fileNames) {
 
 const summaryLine = (part, reason) => `- ${PART_LABELS[part]}: ${reason || 'Đạt'}`;
 
+// Người này có tệp góp ý của vòng hiện tại lưu sau dòng tóm tắt gần nhất.
+async function needsSummary(c, kase, userId) {
+  const r = await c.query(
+    `SELECT 1 FROM review_files f WHERE f.case_id = $1 AND f.uploaded_by = $2 AND f.kind = 'REVIEWER' AND f.round = $3 AND f.deleted_at IS NULL
+       AND f.created_at > COALESCE((SELECT max(m.created_at) FROM review_messages m WHERE m.case_id = $1 AND m.author_id = $2 AND m.kind = 'SUMMARY'), '-infinity')
+     LIMIT 1`,
+    [kase.id, userId, kase.round],
+  );
+  return r.rowCount > 0;
+}
+
 // round: undefined khi chỉ xem trước.
 function checkDecision(user, kase, part, round) {
   assertReviewer(user, kase, part);
@@ -163,6 +174,12 @@ async function decide(c, actor, partId, b) {
   }
   const { files } = await chosenFiles(c, kase, b.fileIds);
   const template = await pickTemplate(c, b.templateId, b.result, kase.docType);
+  // Tệp lưu thẳng từ Office chưa có tóm tắt: ghi trước khi kết luận.
+  const summary = (b.summary || '').trim();
+  if (summary) await repo.addMessage(c, kase.id, { authorId: actor.id, body: summary, visibility: 'INTERNAL', kind: 'SUMMARY' });
+  else if (await needsSummary(c, kase, actor.id)) {
+    throw new HttpError(400, 'SUMMARY_REQUIRED', 'Ghi một dòng tóm tắt đã sửa gì trong tệp bạn vừa lưu.');
+  }
   await c.query(
     `INSERT INTO review_decisions (case_id, part_id, part, round, result, reason, file_hashes, file_ids, template_id, decided_by, started_at, decided_at)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
@@ -179,4 +196,4 @@ async function decide(c, actor, partId, b) {
   return status;
 }
 
-module.exports = { assign, assignees, claim, decide, preview };
+module.exports = { assign, assignees, claim, decide, needsSummary, preview };

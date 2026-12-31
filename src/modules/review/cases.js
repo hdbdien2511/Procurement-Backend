@@ -180,14 +180,6 @@ async function removeFile(c, actor, caseId, fileId) {
   await log(c, actor.id, 'FILE_REMOVE', caseId, { fileId, name: file.name, sha256: file.sha256 });
 }
 
-async function comment(c, actor, caseId, body, visibility) {
-  const { kase, rel } = await loadRelation(c, actor, caseId);
-  if (!rel.isRequester && !rel.reviewer && !rel.coordinator) throw forbidden();
-  if (!OPEN_STATUSES.includes(kase.status)) throw badState('Hồ sơ đã kết thúc.');
-  await repo.addMessage(c, caseId, { authorId: actor.id, body, visibility: rel.isRequester ? 'SHARED' : visibility });
-  await log(c, actor.id, 'COMMENT', caseId);
-}
-
 // actorId null: hệ thống tự hủy.
 async function cancel(c, kase, actorId, reason) {
   const parts = await repo.partsOf(c, [kase.id]);
@@ -284,5 +276,5 @@ async function merge(c, actor, sourceId, targetId) {
 }
 
 module.exports = {
-  addPart, addReviewFiles, addVersion, cancel, classify, comment, createCase, formatTime, merge, previewRoute, removeFile, setRelated, reopen, withdraw,
+  addPart, addReviewFiles, addVersion, cancel, classify, createCase, formatTime, merge, previewRoute, removeFile, setRelated, reopen, withdraw,
 };

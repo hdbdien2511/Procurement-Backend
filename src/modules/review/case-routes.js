@@ -7,6 +7,7 @@ const wordSessions = require('./word-sessions');
 const approval = require('./approval');
 const cases = require('./cases');
 const changes = require('./changes');
+const discussion = require('./discussion');
 const { EXTENSIONS, MAX_FILE_BYTES, MAX_TOTAL_BYTES } = require('./file-policy');
 const { ANY, REVIEWERS, idOf, wrap } = require('./http');
 const { load } = require('./mail-store');
@@ -20,6 +21,8 @@ const files = z.array(z.object({ name: z.string().min(1).max(255), contentBase64
 // related: chứng từ kèm theo, không phải văn bản cần rà soát.
 const withRelated = (prepared, input) => prepared.map((f, i) => ({ ...f, related: Boolean(input[i].related) }));
 const optional = (max) => z.string().trim().max(max).nullish();
+const summaryText = z.string().trim().min(5, 'Ghi một dòng đã sửa gì, còn lưu ý gì (từ 5 ký tự).').max(2000);
+const resolveIds = z.array(z.number().int().positive()).max(50).optional();
 const reasonBody = z.object({ reason: z.string().trim().min(1, 'Cần ghi lý do.').max(2000) });
 
 const newCase = z.object({
@@ -96,17 +99,24 @@ function registerCaseRoutes(router) {
 
   router.post('/cases/:id/versions', requirePermission(...SUBMIT), wrap(async (req, res) => {
     const id = idOf(req.params.id);
-    const b = z.object({ files, note: optional(5000) }).parse(req.body);
+    const b = z.object({ files, note: summaryText, resolveIds }).parse(req.body);
     const prepared = withRelated(await uploads.prepare(b.files), b.files);
-    const round = await tx((c) => cases.addVersion(c, req.user, id, prepared, b.note));
+    const round = await tx(async (c) => {
+      const n = await cases.addVersion(c, req.user, id, prepared, null);
+      await discussion.summarize(c, req.user, id, b.note, 'SHARED', b.resolveIds);
+      return n;
+    });
     res.status(201).json({ round });
   }));
 
   router.post('/cases/:id/review-files', requirePermission(...REVIEWERS), wrap(async (req, res) => {
     const id = idOf(req.params.id);
-    const b = z.object({ files, basedOnRound: z.number().int().min(1) }).parse(req.body);
+    const b = z.object({ files, basedOnRound: z.number().int().min(1), note: summaryText, resolveIds }).parse(req.body);
     const prepared = await uploads.prepare(b.files);
-    await tx((c) => cases.addReviewFiles(c, req.user, id, prepared, b.basedOnRound));
+    await tx(async (c) => {
+      await cases.addReviewFiles(c, req.user, id, prepared, b.basedOnRound);
+      await discussion.summarize(c, req.user, id, b.note, 'INTERNAL', b.resolveIds);
+    });
     res.status(201).json({ ok: true });
   }));
 
@@ -198,9 +208,20 @@ function registerCaseRoutes(router) {
     const b = z.object({
       body: z.string().trim().min(1).max(5000),
       visibility: z.enum(['INTERNAL', 'SHARED']).default('INTERNAL'),
+      status: z.enum(['NOTE', 'OPEN']).default('NOTE'),
+      parentId: z.number().int().positive().nullish(),
+      mentions: z.array(z.number().int().positive()).max(20).optional(),
     }).parse(req.body);
-    await tx((c) => cases.comment(c, req.user, id, b.body, b.visibility));
+    await tx((c) => discussion.post(c, req.user, id, b));
     res.status(201).json({ ok: true });
+  }));
+
+  router.post('/cases/:id/comments/:messageId/status', requirePermission(...SUBMIT, ...REVIEWERS, 'review.coordinate'), wrap(async (req, res) => {
+    const id = idOf(req.params.id);
+    const messageId = idOf(req.params.messageId);
+    const b = z.object({ status: z.enum(['OPEN', 'RESOLVED']) }).parse(req.body);
+    await tx((c) => discussion.setStatus(c, req.user, id, messageId, b.status));
+    res.json({ ok: true });
   }));
 
   router.post('/files/:fileId/word-link', requirePermission(...REVIEWERS), wrap(async (req, res) => {

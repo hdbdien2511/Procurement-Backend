@@ -9,6 +9,7 @@ const draft = z.object({
   reason: z.string().max(5000).nullish(),
   templateId: z.number().int().nullish(),
   fileIds: z.array(z.number().int()).max(50).default([]),
+  summary: z.string().trim().max(2000).nullish(),
 });
 
 function registerPartRoutes(router) {

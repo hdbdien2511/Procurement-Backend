@@ -4,7 +4,7 @@ const { userProfile, usersWithPermission } = require('../identity/index');
 const { HttpError } = require('../../shared/http');
 const notify = require('./notify');
 const repo = require('./repo');
-const { blocksSigning, confirmPermission } = require('./rules');
+const { awaitsFinalCopy, blocksSigning, confirmPermission, CONTRACT_DOCS, signingOpen } = require('./rules');
 const uploads = require('./uploads');
 
 const { badState, forbidden, log } = repo;
@@ -13,7 +13,7 @@ const WAITING = 'DAT_YEU_CAU';
 async function addSignedFiles(c, actor, caseId, files) {
   const kase = await repo.lockCase(c, caseId);
   if (kase.requesterId !== actor.id) throw forbidden('Chỉ người đề xuất đính được bản đã ký.');
-  if (kase.status !== WAITING) throw badState('Chỉ đính bản ký khi hồ sơ đã đạt rà soát và đang chờ ký.');
+  if (!signingOpen(kase)) throw badState('Chỉ đính bản ký khi hồ sơ đang chờ ký, hoặc hợp đồng đã duyệt chờ bản ký cuối.');
   await uploads.saveSignedFiles(c, kase, files, actor.id);
   await log(c, actor.id, 'SIGNED_UPLOAD', caseId, { files: files.map((f) => ({ name: f.name, sha256: f.sha256 })) });
   for (const u of await usersWithPermission(c, confirmPermission(kase.docType))) {
@@ -57,9 +57,11 @@ async function approve(c, actor, kase, b) {
     throw new HttpError(400, 'VALIDATION', 'Cần nhập người ký, ngày ký và số văn bản.');
   }
   if (new Date(`${b.signedDate}T00:00:00+07:00`) > new Date()) throw new HttpError(400, 'VALIDATION', 'Ngày ký không được ở tương lai.');
-  if (!kase.signedFiles) throw new HttpError(409, 'NO_SIGNED_FILE', 'Chưa có bản đã ký của vòng này.');
-  const exception = await sourceException(c, kase, b);
-  const hold = await holdBudget(c, actor, kase, b);
+  // Bản ký cuối sau khi đã duyệt trên hệ thống: ngân sách và tờ trình nguồn đã xét ở bước duyệt.
+  const final = awaitsFinalCopy(kase);
+  if (!(final ? kase.requesterSigned : kase.signedFiles)) throw new HttpError(409, 'NO_SIGNED_FILE', 'Chưa có bản đã ký của vòng này.');
+  const exception = final ? null : await sourceException(c, kase, b);
+  const hold = final ? null : await holdBudget(c, actor, kase, b);
   await c.query(
     `UPDATE review_cases SET signed_by = $2, signed_date = $3, document_no = $4, signed_amount = $5,
        confirmed_by = $6, confirmed_at = now() WHERE id = $1`,
@@ -79,8 +81,11 @@ async function confirmSigning(c, actor, caseId, b) {
   if (!actor.permissions.includes(confirmPermission(kase.docType)) || kase.requesterId === actor.id) {
     throw forbidden('Không xác nhận bản ký của hồ sơ do chính mình đề xuất.');
   }
-  if (kase.status !== WAITING) throw badState('Hồ sơ không ở trạng thái chờ ký.');
-  const { status, title } = OUTCOMES[b.decision];
+  if (!signingOpen(kase)) throw badState('Hồ sơ không ở trạng thái chờ ký.');
+  if (awaitsFinalCopy(kase) && b.decision !== 'APPROVE') throw badState('Hồ sơ đã được duyệt, chỉ xác nhận bản ký cuối.');
+  // Hợp đồng, phụ lục có bản ký được xác nhận là hoàn tất.
+  const contract = CONTRACT_DOCS.includes(kase.docType);
+  const { status, title } = b.decision === 'APPROVE' && contract ? { status: 'HOAN_TAT', title: 'Hồ sơ hoàn tất, đã lưu bản ký' } : OUTCOMES[b.decision];
   const note = b.decision === 'APPROVE'
     ? await approve(c, actor, kase, b)
     : reasonOf(b.reason, 'Cần ghi lý do tối thiểu 10 ký tự.');

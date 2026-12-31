@@ -1,7 +1,7 @@
 // Bảng review_outcomes, review_rule_dismissed và số liệu rà soát của hợp đồng đã ký.
 const { pool } = require('../../shared/db');
 
-const SIGNED = `k.status = 'DA_KY_DUYET' AND k.doc_type IN ('HOP_DONG','PHU_LUC')`;
+const SIGNED = `k.status IN ('DA_KY_DUYET','HOAN_TAT') AND k.doc_type IN ('HOP_DONG','PHU_LUC')`;
 
 const missing = async (limit) => (await pool.query(
   `SELECT k.id, k.doc_type AS "docType", k.contract_kind AS "contractKind" FROM review_cases k

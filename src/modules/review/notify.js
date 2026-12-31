@@ -10,6 +10,10 @@ const { mailSubject } = require('./templates');
 const AUTO_LIMIT_PER_HOUR = 10;
 
 async function enqueue(c, { to, subject, body, kase = null, auto = false, inReplyTo = null }) {
+  // Thông báo trong app không phụ thuộc cấu hình thư.
+  if (to?.id) {
+    await c.query('INSERT INTO review_notifications (user_id, case_id, title, body) VALUES ($1,$2,$3,$4)', [to.id, kase?.id ?? null, subject, body]);
+  }
   if (!to?.email) return;
   // Đang tắt thư: ghi vết nhưng không xếp hàng, tránh gửi dồn thư cũ khi bật thư.
   let status = (await load(c)).mode === 'off' ? 'SUPPRESSED' : 'QUEUED';

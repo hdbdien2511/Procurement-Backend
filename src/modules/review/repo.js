@@ -16,6 +16,7 @@ const CASE = `SELECT k.id, k.code, k.doc_type AS "docType", k.title, k.status, k
     k.signed_amount::float8 AS "signedAmount", k.confirmed_at AS "confirmedAt",
     (SELECT v.full_name FROM public_users v WHERE v.id = k.confirmed_by) AS "confirmedByName",
     (SELECT count(*)::int FROM review_files s WHERE s.case_id = k.id AND s.kind = 'SIGNED' AND s.round = k.round AND s.deleted_at IS NULL) AS "signedFiles",
+    (SELECT count(*)::int FROM review_files s WHERE s.case_id = k.id AND s.kind = 'SIGNED' AND s.round = k.round AND s.deleted_at IS NULL AND s.uploaded_by = k.requester_id) AS "requesterSigned",
     u.full_name AS "requesterName"
   FROM review_cases k JOIN public_users u ON u.id = k.requester_id`;
 
@@ -102,10 +103,11 @@ async function setStatus(c, caseId, status) {
   );
 }
 
-async function addMessage(c, caseId, { channel = 'PORTAL', authorId = null, body, visibility, messageId = null, inReplyTo = null }) {
+async function addMessage(c, caseId, { channel = 'PORTAL', authorId = null, body, visibility, messageId = null, inReplyTo = null, parentId = null, status = 'NOTE', kind = 'CHAT', mentions = [] }) {
   await c.query(
-    'INSERT INTO review_messages (case_id, channel, author_id, body, visibility, message_id, in_reply_to) VALUES ($1,$2,$3,$4,$5,$6,$7)',
-    [caseId, channel, authorId, body, visibility, messageId, inReplyTo],
+    `INSERT INTO review_messages (case_id, channel, author_id, body, visibility, message_id, in_reply_to, parent_id, status, kind, mentions)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
+    [caseId, channel, authorId, body, visibility, messageId, inReplyTo, parentId, status, kind, mentions],
   );
 }
 
