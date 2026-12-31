@@ -77,4 +77,4 @@ function checkDocument(rules, docType, lines, kind = null) {
     });
 }
 
-module.exports = { changeFlags, checkDocument };
+module.exports = { changeFlags, checkDocument, norm };

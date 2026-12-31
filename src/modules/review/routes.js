@@ -7,6 +7,7 @@ const { davRouter } = require('./dav');
 const { registerMailRoutes } = require('./mail-routes');
 const { registerPartRoutes } = require('./part-routes');
 const { registerRuleRoutes } = require('./rule-routes');
+const { registerValueRoutes } = require('./value-routes');
 
 const reviewRouter = Router();
 reviewRouter.use(authenticate);
@@ -15,5 +16,6 @@ registerPartRoutes(reviewRouter);
 registerAdminRoutes(reviewRouter);
 registerMailRoutes(reviewRouter);
 registerRuleRoutes(reviewRouter);
+registerValueRoutes(reviewRouter);
 
 module.exports = { davRouter, reviewRouter };

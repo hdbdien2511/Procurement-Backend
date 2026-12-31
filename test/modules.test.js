@@ -30,7 +30,8 @@ const OWNS = {
   suppliers: ['supplier_groups', 'suppliers', 'supplier_divisions', 'supplier_evaluations', 'evaluation_raters', 'evaluation_criteria'],
   review: ['review_counters', 'review_cases', 'review_parts', 'review_files', 'review_templates', 'review_decisions',
     'review_messages', 'review_mail_outbox', 'review_mail_inbound', 'review_mail_settings',
-    'review_edit_sessions', 'review_rules'],
+    'review_edit_sessions', 'review_rules',
+    'review_outcomes', 'review_rule_dismissed'],
 };
 const BUSINESS = ['budget', 'suppliers', 'review'];
 // Script vận hành chạy ngoài ứng dụng, được ghi thẳng để nạp dữ liệu ban đầu.
