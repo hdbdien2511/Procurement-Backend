@@ -15,6 +15,7 @@ Một ứng dụng, một PostgreSQL, chia module theo nghiệp vụ. `test/modu
 | `platform` | M0 | `announcements`, `notice_mails`, `feedback`, `feedback_events`, `feedback_images`, `roadmap_marks`, `roadmap_file` | `announce` |
 | `budget` | M1 | `budget_plans`, `budget_lines`, `budget_ledger`, `budget_adjustments`, `budget_applications`, `budget_plan_versions`, `budget_signed_files`, `budget_cycles`, `budget_actual_batches`, `budget_actuals`, `budget_assignments`, `budget_attachments`, `budget_packages`, `budget_package_decisions` | `cancelRecord`, `reserve` |
 | `suppliers` | M2 (gồm đánh giá NCC) | `supplier_groups`, `suppliers`, `supplier_divisions`, `supplier_evaluations`, `evaluation_raters`, `evaluation_criteria` | `assertSupplierApproved`, `cancelRecord` |
+| `contracts` | Theo dõi hợp đồng (N15, một phần M5); đọc hồ sơ rà soát qua view `public_review_contracts` | `contract_records`, `contract_milestones` | - |
 | `review` | QT-03 tiếp nhận và rà soát hồ sơ | `review_counters`, `review_cases`, `review_parts`, `review_files`, `review_templates`, `review_decisions`, `review_messages`, `review_mail_outbox`, `review_mail_inbound`, `review_mail_settings`, `review_rules`, `review_outcomes`, `review_rule_dismissed`, `review_negotiations`, `review_notifications`, `review_exports`, `review_settings` | `runJobs`, `pollMailIfDue` |
 
 `review` gọi `budget.reserve` để giữ chỗ ngân sách khi tờ trình được duyệt; `budget` không gọi `review`. `review` dùng `workflow` cho bước phê duyệt trên hệ thống và `catalog` để quy đổi giá trị ra VND.
