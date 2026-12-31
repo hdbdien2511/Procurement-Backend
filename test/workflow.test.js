@@ -94,3 +94,14 @@ test('số bước đúng theo luồng: bước rà soát cấu hình được, 
   assert.ok(validateSteps('hop_dong', [finance, { ...finance, id: 'x' }], [finance.role]));
   assert.ok(validateSteps('supplier', [finance], [finance.role]));
 });
+
+test('trả về bước trước: bỏ kết quả từ bước đó, người cũ duyệt lại được', () => {
+  const { sendBack, advance } = require('../src/modules/workflow/engine');
+  const flow = [{ role: 'A', actorId: 1, at: 'x' }, { role: 'B', actorId: 2, at: 'x', onBehalfOf: 3 }, { role: 'C' }];
+  const back = sendBack(flow, 1);
+  assert.equal(back[0].actorId, 1);
+  assert.equal(back[1].actorId, undefined);
+  assert.equal(back[1].onBehalfOf, undefined);
+  assert.ok(back[1].dueAt);
+  assert.equal(advance(back, 1, 2).flow[1].actorId, 2);
+});

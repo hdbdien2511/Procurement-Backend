@@ -45,12 +45,12 @@ const readPlan = async (c, id) => (await c.query(
 )).rows[0];
 
 // Gọi sau mỗi lần phiếu đổi trạng thái hoặc sang bước mới.
-async function notifyPlan(c, id, comment = null) {
+async function notifyPlan(c, id, comment = null, sentBack = false) {
   const plan = await readPlan(c, id);
   const label = `ngân sách ${plan.division} năm ${plan.year}`;
   const path = `/plans/${plan.id}`;
   if (plan.status === 'PENDING') {
-    await mail(c, await approversOf(c, plan), { subject: `Chờ bạn duyệt ${label}`, body: `Phiếu #${plan.id} đang chờ bạn xử lý.`, path });
+    await mail(c, await approversOf(c, plan), { subject: `Chờ bạn duyệt ${label}`, body: `Phiếu #${plan.id} đang chờ bạn xử lý.${sentBack ? ` Được trả về từ bước sau, lý do: ${comment}` : ''}`, path });
   } else if (['RETURNED', 'REJECTED'].includes(plan.status)) {
     const verb = plan.status === 'RETURNED' ? 'trả lại' : 'từ chối';
     await mail(c, await creatorsOf(c, plan), { subject: `Đã ${verb} ${label}`, body: `Phiếu #${plan.id} bị ${verb}.${comment ? ` Lý do: ${comment}` : ''}`, path });

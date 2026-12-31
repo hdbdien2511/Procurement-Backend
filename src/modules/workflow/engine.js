@@ -251,6 +251,16 @@ function advance(flow, index, userId, onBehalfOf = null, now = new Date()) {
   return { flow: next, stepIndex: index + 1, done: index + 1 >= next.length };
 }
 
+// Trả về một bước trước: bỏ kết quả từ bước đó trở đi để duyệt lại, người đã duyệt được duyệt lại.
+function sendBack(flow, to, now = new Date()) {
+  const cleared = flow.map((s, i) => {
+    if (i < to) return s;
+    const { actorId, at, onBehalfOf, external, dueAt, ...rest } = s;
+    return rest;
+  });
+  return stamp(cleared, to, now);
+}
+
 // phase 'record' hoặc 'confirm'. Trả về mã lỗi, hoặc null nếu người dùng được làm.
 function externalBlock(flow, index, user, { creatorIds, division, phase }) {
   const step = flow && flow[index];
@@ -282,5 +292,5 @@ const externalNote = (e) => `Ký ngoài hệ thống. Người ký: ${e.signer},
 
 module.exports = {
   EXTERNAL_TYPES, confirmExternal, externalBlock, externalNote, setExternal, APPROVER_ROLES, DEFAULT_SLA_DAYS, MESSAGES, REVIEW_TYPES, FAIL_MODES, failAllowed, permType, SCOPED_TYPES, SCOPE_TYPES, STEP_KINDS,
-  REVIEW_PARTS, isNamed, namedIds, addWorkingDays, advance, blockReason, buildFlow, defaultSteps, evaluate, pickTemplate, planOptions, selfAllowed, stamp, validateSteps, withKinds,
+  REVIEW_PARTS, isNamed, namedIds, addWorkingDays, advance, blockReason, buildFlow, defaultSteps, evaluate, pickTemplate, planOptions, selfAllowed, sendBack, stamp, validateSteps, withKinds,
 };
