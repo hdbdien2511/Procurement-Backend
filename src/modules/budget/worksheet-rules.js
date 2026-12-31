@@ -2,7 +2,7 @@
 const { writeXlsx } = require('../../shared/xlsx');
 
 /*
- * reference: kết quả referenceOf. prepared: Map(mã chi phí -> số FAD chuẩn bị sẵn), rỗng thì không thêm cột.
+ * reference: kết quả referenceOf. prepared: Map(`mã chi phí|BAU hoặc NEW` -> số FAD chuẩn bị sẵn), rỗng thì không thêm cột.
  * Cột ngân sách năm lập để trống cho Phòng ban điền.
  */
 function buildWorksheet({ year, division }, reference, prepared) {
@@ -25,7 +25,7 @@ function buildWorksheet({ year, division }, reference, prepared) {
     r.expenseType === 'NEW' ? `${division}_New` : division,
     r.budgetLevel || '', r.costCode, r.costName, r.expenseType,
     r.actual, r.adjust, r.original, r.original + r.adjust,
-    ...(withPrepared ? [prepared.get(r.costCode) || 0] : []),
+    ...(withPrepared ? [prepared.get(`${r.costCode}|${r.expenseType}`) || 0] : []),
     '', '',
   ]);
   return { name: `ngan-sach-${division}-${year}.xlsx`, data: writeXlsx(`${division} ${year}`, columns, rows) };

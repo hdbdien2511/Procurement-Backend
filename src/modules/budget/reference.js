@@ -19,14 +19,14 @@ async function referenceOf(c, plan) {
     [year, plan.division],
   )).rows[0];
   const prior = (await c.query(
-    `SELECT l.cost_code AS "costCode",
+    `SELECT l.cost_code AS "costCode", l.expense_type AS "expenseType",
             COALESCE(SUM(CASE WHEN g.type = 'APPROVE' THEN g.amount END), 0)::float8 AS original,
             COALESCE(SUM(CASE g.type WHEN 'ADJUST_IN' THEN g.amount WHEN 'ADJUST_OUT' THEN -g.amount END), 0)::float8 AS adjust
      FROM budget_lines l
      JOIN budget_plans p ON p.id = l.plan_id AND p.status = 'ACTIVE'
      JOIN budget_ledger g ON g.line_id = l.id
      WHERE p.year = $1 AND p.division = $2
-     GROUP BY l.cost_code`,
+     GROUP BY l.cost_code, l.expense_type`,
     [year, plan.division],
   )).rows;
   return { months, rows: buildReference(codes, allowed.get(plan.division), actuals, prior) };
