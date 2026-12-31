@@ -30,8 +30,8 @@ function unzipEntry(buffer, wanted) {
 }
 
 // Mỗi đoạn văn một dòng; mỗi hàng bảng một dòng. Cùng cách đọc với apps/user/src/readers.js.
-function docxLines(buffer) {
-  const xml = unzipEntry(buffer, 'word/document.xml');
+function docxLines(buffer, entry = 'word/document.xml') {
+  const xml = unzipEntry(buffer, entry);
   if (!xml) return null;
   const lines = [];
   const tables = [];

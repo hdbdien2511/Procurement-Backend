@@ -77,15 +77,21 @@ function registerRuleRoutes(router) {
     const id = idOf(req.params.id);
     const files = await queries.visibleFiles(req.user, id);
     const kase = await repo.getCase(pool, id);
-    const docs = fileSet(files, kase.round).filter((f) => !f.related && /\.docx$/i.test(f.name));
     const lines = [];
     const read = [];
-    for (const f of docs) {
-      // Một tệp hỏng không làm hỏng cả lượt kiểm.
-      const own = await getObject(f.objectKey).then(docxLines).catch(() => null);
-      if (own) { lines.push(...own); read.push(f.name); }
+    const unread = [];
+    // Tệp không đọc được phải nêu tên, để không tưởng nhầm là đã kiểm.
+    for (const f of fileSet(files, kase.round)) {
+      let own = null;
+      if (!f.related && /\.docx$/i.test(f.name)) {
+        // Một tệp hỏng không làm hỏng cả lượt kiểm.
+        own = await getObject(f.objectKey)
+          .then((b) => docxLines(b) && [...docxLines(b), ...(docxLines(b, 'word/footnotes.xml') || [])])
+          .catch(() => null);
+      }
+      if (own) { lines.push(...own); read.push(f.name); } else unread.push(f.name);
     }
-    res.json({ files: read, results: checkDocument(await store.active(), kase.docType, lines) });
+    res.json({ files: read, unread, results: checkDocument(await store.active(), kase.docType, lines) });
   }));
 }
 
