@@ -19,8 +19,9 @@ const save = (caseId, data) => pool.query(
 const signed = async () => (await pool.query(
   `SELECT k.id AS "caseId", k.code, k.title, k.division, k.contract_kind AS "contractKind", k.round AS rounds,
      k.amount::float8 AS amount, k.signed_amount::float8 AS "signedAmount", k.currency,
-     COALESCE(k.confirmed_at, k.updated_at) AS "signedAt", o.data
-   FROM review_cases k JOIN review_outcomes o ON o.case_id = k.id WHERE ${SIGNED} ORDER BY "signedAt" DESC`,
+     COALESCE(k.confirmed_at, k.updated_at) AS "signedAt", o.data, n.data AS negotiation
+   FROM review_cases k JOIN review_outcomes o ON o.case_id = k.id
+   LEFT JOIN review_negotiations n ON n.case_id = k.id WHERE ${SIGNED} ORDER BY "signedAt" DESC`,
 )).rows;
 
 const byPart = async () => (await pool.query(
@@ -35,4 +36,11 @@ const dismiss = (c, key, userId) => c.query(
   'INSERT INTO review_rule_dismissed (key, dismissed_by) VALUES ($1,$2) ON CONFLICT (key) DO NOTHING', [key, userId],
 );
 
-module.exports = { byPart, countMissing, dismiss, dismissed, missing, save, signed };
+const negotiationOf = async (caseId) => (await pool.query('SELECT data FROM review_negotiations WHERE case_id = $1', [caseId])).rows[0]?.data || null;
+
+const saveNegotiation = (c, caseId, data, userId) => c.query(
+  `INSERT INTO review_negotiations (case_id, data, updated_by) VALUES ($1,$2,$3)
+   ON CONFLICT (case_id) DO UPDATE SET data = $2, updated_by = $3, updated_at = now()`, [caseId, JSON.stringify(data), userId],
+);
+
+module.exports = { negotiationOf, saveNegotiation, byPart, countMissing, dismiss, dismissed, missing, save, signed };

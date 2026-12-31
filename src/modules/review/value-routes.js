@@ -10,6 +10,7 @@ const repo = require('./repo');
 const ruleStore = require('./rule-store');
 const store = require('./value-store');
 const { finalPairs, outcomeOf, suggest, totals } = require('./value');
+const { benefitOf } = require('./negotiation');
 
 // Mỗi lần mở chỉ tính thêm một ít để trang không treo khi còn tồn nhiều.
 const BATCH = 20;
@@ -56,7 +57,7 @@ function registerValueRoutes(router) {
       pending,
       totals: totals(rows),
       parts: await store.byPart(),
-      rows: rows.map(({ data, ...r }) => ({ ...r, total: data.total, resolved: data.resolved || [], remaining: data.remaining || [], note: data.note })),
+      rows: rows.map(({ data, negotiation, ...r }) => ({ ...r, benefit: negotiation && benefitOf(negotiation), total: data.total, resolved: data.resolved || [], remaining: data.remaining || [], note: data.note })),
     });
   }));
 

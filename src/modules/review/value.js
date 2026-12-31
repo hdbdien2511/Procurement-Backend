@@ -1,5 +1,6 @@
 // Thay đổi từ bản đầu đến bản ký và đề xuất quy tắc từ các thay đổi đó. Thuần logic.
 const { changedRows } = require('./compare');
+const { benefitOf } = require('./negotiation');
 const { changeFlags, checkDocument, norm } = require('./rule-engine');
 
 const ROWS_KEPT = 200;
@@ -131,7 +132,18 @@ function totals(rows) {
     a.proposed += r.amount;
     a.signed += r.signedAmount;
   }
+  const deals = new Map();
+  for (const r of rows) {
+    if (!r.negotiation) continue;
+    const currency = r.currency || 'VND';
+    if (!deals.has(currency)) deals.set(currency, { currency, contracts: 0, capital: 0, warranty: 0, priceHold: 0, riskReduced: 0, total: 0 });
+    const d = deals.get(currency);
+    const b = benefitOf(r.negotiation);
+    d.contracts += 1;
+    for (const k of Object.keys(b)) d[k] += b[k];
+  }
   return {
+    deals: [...deals.values()],
     contracts: rows.length,
     changed: rows.filter((r) => r.data.total > 0).length,
     notCompared: rows.filter((r) => r.data.total === null).length,
