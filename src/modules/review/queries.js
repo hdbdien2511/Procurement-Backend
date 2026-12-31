@@ -182,6 +182,12 @@ async function caseDetail(user, caseId) {
   };
 }
 
+// Tệp người này được xem trong hồ sơ, bỏ tệp có mã độc.
+async function visibleFiles(user, caseId) {
+  const { rel } = await access(user, caseId);
+  return (await repo.filesOf(pool, caseId)).filter((f) => canSee(rel, f) && f.scanStatus !== 'INFECTED');
+}
+
 async function fileForDownload(user, fileId) {
   const found = (await pool.query('SELECT case_id FROM review_files WHERE id = $1', [fileId])).rows[0];
   if (!found) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy tệp.');
@@ -217,4 +223,4 @@ async function report() {
   };
 }
 
-module.exports = { caseDetail, fileForDownload, listCases, report };
+module.exports = { caseDetail, fileForDownload, listCases, report, visibleFiles };

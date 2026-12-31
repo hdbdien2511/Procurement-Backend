@@ -6,6 +6,7 @@ const { getObject } = require('../../shared/storage');
 const wordSessions = require('./word-sessions');
 const approval = require('./approval');
 const cases = require('./cases');
+const changes = require('./changes');
 const { EXTENSIONS, MAX_FILE_BYTES, MAX_TOTAL_BYTES } = require('./file-policy');
 const { ANY, REVIEWERS, idOf, wrap } = require('./http');
 const { load } = require('./mail-store');
@@ -58,6 +59,19 @@ function registerCaseRoutes(router) {
       docType: z.string().max(20).optional(),
     }).parse(req.query);
     res.json(await queries.listCases(req.user, q));
+  }));
+
+  router.get('/changes', requirePermission(...ANY), wrap(async (req, res) => {
+    const ids = z.string().regex(/^\d+(,\d+){0,49}$/).parse(req.query.ids).split(',').map(Number);
+    res.json(await changes.summaries(req.user, ids));
+  }));
+
+  // Xem nội dung thay đổi được ghi nhật ký (QT03-BR-12).
+  router.get('/cases/:id/changes', requirePermission(...ANY), wrap(async (req, res) => {
+    const id = idOf(req.params.id);
+    const result = await changes.changesOf(req.user, id);
+    if (result) await repo.log(pool, req.user.id, 'VIEW_CHANGES', id);
+    res.json(result);
   }));
 
   router.post('/cases', requirePermission(...SUBMIT), wrap(async (req, res) => {
