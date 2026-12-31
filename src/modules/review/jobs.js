@@ -55,6 +55,12 @@ async function each(ids, fn) {
   for (const id of ids) await fn(id).catch((e) => console.error('Review job failed for case', id, e));
 }
 
+// Kênh gửi theo cấu hình đã lưu, cho hàng đợi thư của module khác (server.js nối).
+async function currentMailer() {
+  const { settings } = await loadForUse();
+  return createMailer(settings.mode, settings);
+}
+
 // Cấu hình thư sai không làm hỏng việc nền; thư vẫn nằm trong hàng đợi.
 async function sendQueued() {
   try {
@@ -87,4 +93,4 @@ async function runJobs(now = new Date()) {
   }
 }
 
-module.exports = { runJobs };
+module.exports = { currentMailer, runJobs };

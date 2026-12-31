@@ -1,4 +1,5 @@
 // Cấp phê duyệt ký ngoài hệ thống: một người ghi nhận kèm bằng chứng, người thứ hai xác nhận.
+const { notifyPlan } = require('./notify');
 const { creatorsOf, loadPlan } = require('./repo');
 const { z } = require('zod');
 const { audit } = require('../audit/index');
@@ -76,6 +77,7 @@ function registerExternal(router) {
         comment: [confirming ? externalNote(step.external) : null, body.reason].filter(Boolean).join('\n') || null, kind: step.kind,
       });
       await audit(c, user.id, `PLAN_EXTERNAL_${body.decision}`, 'budget_plan', id, step.external, { status: next });
+      if (confirming) await notifyPlan(c, id);
       return next;
     });
     res.json({ status });

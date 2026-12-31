@@ -57,6 +57,7 @@ app.use('/api/budget-cycles', budget.cyclesRouter);
 app.use('/api/budget-actuals', budget.actualsRouter);
 app.use('/api/budget-attachments', budget.attachmentsRouter);
 app.use('/api/budget-packages', budget.packagesRouter);
+app.use('/api/budget-dashboard', budget.dashboardRouter);
 app.use('/api/suppliers', suppliers.suppliersRouter);
 app.use('/api/records', recordsRouter);
 app.use('/api/flow-monitor', flowMonitorRouter);

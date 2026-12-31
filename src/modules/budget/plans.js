@@ -16,6 +16,7 @@ const { planInSlot, replaceReturned } = require('./records');
 const { registerSigning, signerInfo, signingInfo } = require('./signing');
 const { registerExternal } = require('./external');
 const { registerAssignments } = require('./assignments');
+const { leadersOf, mail, notifyAdjusted, notifyPlan } = require('./notify');
 const { EDITABLE, assertNotPackaged, snapshotPlan, assertNotes, assignmentsOf, comparison, creatorsOf, editorIds, loadLines, loadPlan } = require('./repo');
 const { inScope, restrictionOf } = require('./scope');
 
@@ -249,6 +250,10 @@ plansRouter.post(
       }
       await c.query("UPDATE budget_cycles SET status = 'CLOSED' WHERE year = $1", [body.year]);
       await announce(c, `Ngân sách năm ${body.year} đã áp dụng`, `${plans.length} phiếu đã vào Budget Control. Văn bản: ${reference}`, user.id);
+      const applied = (await c.query('SELECT DISTINCT division FROM budget_plans WHERE id = ANY($1)', [plans])).rows.map((r) => r.division);
+      await mail(c, await leadersOf(c, applied), {
+        subject: `Ngân sách năm ${body.year} đã ban hành`, body: `Đã áp dụng vào Budget Control. Văn bản: ${reference}.`, path: '/plans',
+      });
       return plans.length;
     });
     res.json({ count });
@@ -285,6 +290,7 @@ plansRouter.post(
       await record(c, { type: 'budget_plan', id, step: 'FAD_BUDGET', actorId: user.id, decision: 'ADJUST', comment: body.note });
       await audit(c, user.id, 'PLAN_FAD_ADJUST', 'budget_plan', id, { lines: before }, { note: body.note, lines: await loadLines(c, id) });
       await announce(c, `FAD điều chỉnh ngân sách ${plan.division} năm ${plan.year}`, body.note, user.id);
+      await notifyAdjusted(c, id, body.note);
     });
     res.json({ ok: true });
   }),
@@ -513,6 +519,7 @@ plansRouter.post(
         [id, JSON.stringify(flow), JSON.stringify(options)],
       );
       await audit(c, user.id, 'PLAN_SUBMIT', 'budget_plan', id, { status: plan.status }, { status: 'PENDING', flow });
+      await notifyPlan(c, id);
     });
     res.json({ ok: true });
   }),
@@ -573,6 +580,7 @@ plansRouter.post(
         await c.query('UPDATE budget_assignments SET submitted_at = NULL WHERE plan_id = $1', [id]);
       }
       await audit(c, user.id, `PLAN_${body.decision}`, 'budget_plan', id, { status: plan.status }, { status: next, step, onBehalfOf });
+      await notifyPlan(c, id, body.comment?.trim());
       return next;
     });
     res.json({ status });

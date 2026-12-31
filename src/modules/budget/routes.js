@@ -6,4 +6,5 @@ module.exports = {
   ...require('./cycles'),
   ...require('./attachments'),
   ...require('./packages'),
+  ...require('./dashboard'),
 };

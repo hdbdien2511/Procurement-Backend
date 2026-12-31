@@ -10,6 +10,7 @@ const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
 const { putObject } = require('../../shared/storage');
 const { prepare } = require('../../shared/upload');
+const { leadersOf, mail, withPermission } = require('./notify');
 const { LEVELS, LEVEL_LABEL, decide } = require('./package-rules');
 const { loadLines, snapshotPlan } = require('./repo');
 
@@ -90,6 +91,9 @@ packagesRouter.post('/', requirePermission('budget_package.manage'), h(async (re
     await audit(c, req.user.id, 'PACKAGE_CREATE', 'budget_package', String(packageId), null,
       { year: body.year, total, plans: snapshot.map((p) => p.planId), missing, missingReason: body.missingReason || null });
     await announce(c, `Gói ngân sách năm ${body.year} đã lập`, `Chờ CEO phê duyệt, ${snapshot.length} Phòng ban.`, req.user.id);
+    await mail(c, await withPermission(c, 'budget_package.decide'), {
+      subject: `Gói ngân sách năm ${body.year} chờ phê duyệt`, body: `Gói gồm ${snapshot.length} Phòng ban, chờ ghi nhận quyết định của CEO.`, path: '/consolidation',
+    });
     return packageId;
   });
   res.status(201).json({ id });
@@ -180,6 +184,13 @@ packagesRouter.post('/:id/decisions', requirePermission('budget_package.decide')
       { ...next, documentNo: body.documentNo, documentDate: body.documentDate, reason: body.reason || null, returnTo, divisions });
     await announce(c, `Gói ngân sách năm ${pack.year} v${pack.version}: ${LEVEL_LABEL[body.level]} ${reject ? 'từ chối' : 'đã duyệt'}`,
       reject ? body.reason : `Văn bản ${body.documentNo}.`, user.id);
+    await mail(c, [
+      ...await withPermission(c, 'budget_package.manage'),
+      ...(divisions ? await leadersOf(c, divisions) : []),
+    ], {
+      subject: `Gói ngân sách năm ${pack.year} v${pack.version}: ${LEVEL_LABEL[body.level]} ${reject ? 'từ chối' : 'đã duyệt'}`,
+      body: reject ? `Lý do: ${body.reason}` : `Văn bản ${body.documentNo}.`, path: '/consolidation',
+    });
     return next;
   });
   res.json(result);

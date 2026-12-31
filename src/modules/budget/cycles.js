@@ -7,6 +7,8 @@ const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
 const { checkActuals, parseDeadlines } = require('./cycle-rules');
 
+const { leadersOf, mail } = require('./notify');
+
 const cyclesRouter = express.Router();
 cyclesRouter.use(authenticate);
 const actualsRouter = express.Router();
@@ -84,6 +86,13 @@ cyclesRouter.post('/:id/publish', requirePermission('budget_cycle.manage'), h(as
     const due = cycle.deadlines.departmentSubmit;
     await announce(c, `Phát hành ngân sách năm ${cycle.year}`,
       `Phòng ban bắt đầu lập dự toán${due ? `, hạn nộp ${due.split('-').reverse().join('/')}` : ''}.`, req.user.id);
+    for (const plan of plans) {
+      await mail(c, await leadersOf(c, [plan.division]), {
+        subject: `Phát hành ngân sách năm ${cycle.year}: ${plan.division}`,
+        body: `Phân công và lập dự toán${due ? `, hạn nộp ${due.split('-').reverse().join('/')}` : ''}.`,
+        path: `/plans/${plan.id}`,
+      });
+    }
     return plans.length;
   });
   res.json({ created });
