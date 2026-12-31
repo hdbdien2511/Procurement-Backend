@@ -2,6 +2,7 @@
 const { roleHolders, userProfile, usersWithPermission } = require('../identity/index');
 const { queueNotice } = require('../platform/index');
 const { config } = require('../../shared/config');
+const { LEVELS } = require('./package-rules');
 const { creatorsOf } = require('./repo');
 
 async function mail(c, userIds, { subject, body, path, key }) {
@@ -17,6 +18,13 @@ async function mail(c, userIds, { subject, body, path, key }) {
 }
 
 const withPermission = async (c, permission) => (await usersWithPermission(c, permission)).map((u) => u.id);
+
+// Người ghi được quyết định của một cấp.
+async function decidersFor(c, level) {
+  return (await usersWithPermission(c, 'budget_package.decide'))
+    .filter((u) => u.roles.includes(level) || !u.roles.some((r) => LEVELS.includes(r)))
+    .map((u) => u.id);
+}
 
 // GĐNV, TPNV của các Phòng ban.
 async function leadersOf(c, divisions) {
@@ -61,4 +69,4 @@ async function notifyAdjusted(c, id, note) {
   });
 }
 
-module.exports = { approversOf, leadersOf, mail, notifyAdjusted, notifyPlan, withPermission };
+module.exports = { approversOf, decidersFor, leadersOf, mail, notifyAdjusted, notifyPlan, withPermission };

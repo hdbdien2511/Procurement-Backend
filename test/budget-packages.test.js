@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { decide } = require('../src/modules/budget/package-rules');
+const { decide, mayDecide } = require('../src/modules/budget/package-rules');
 const { routes, allows } = require('./harness');
 
 const pack = (level, status = 'PENDING') => ({ level, status });
@@ -28,4 +28,12 @@ test('chỉ người được phân quyền mới lập gói, ghi quyết địn
   assert.ok(!allows(route('/api/budget-packages'), user(['budget_package.decide'])));
   assert.ok(allows(route('/api/budget-packages/:id/decisions'), user(['budget_package.decide'])));
   assert.ok(!allows(route('/api/budget-packages/:id/decisions'), user(['budget_package.manage', 'budget_plan.apply'])));
+});
+
+test('CEO, HĐQT, ĐHĐCĐ chỉ ghi quyết định của cấp mình; FAD ghi được mọi cấp', () => {
+  const user = (...roles) => ({ roles, rolePerms: Object.fromEntries(roles.map((r) => [r, ['budget_package.decide']])) });
+  assert.ok(mayDecide(user('CEO'), 'CEO'));
+  assert.ok(!mayDecide(user('CEO'), 'BOARD'));
+  assert.ok(mayDecide(user('FAD_BUDGET'), 'AGM'));
+  assert.ok(mayDecide(user('CEO', 'FAD_BUDGET'), 'AGM'));
 });

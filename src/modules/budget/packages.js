@@ -10,8 +10,8 @@ const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
 const { putObject } = require('../../shared/storage');
 const { prepare } = require('../../shared/upload');
-const { leadersOf, mail, withPermission } = require('./notify');
-const { LEVELS, LEVEL_LABEL, decide } = require('./package-rules');
+const { decidersFor, leadersOf, mail, withPermission } = require('./notify');
+const { LEVELS, LEVEL_LABEL, decide, mayDecide } = require('./package-rules');
 const { loadLines, snapshotPlan } = require('./repo');
 
 const packagesRouter = express.Router();
@@ -91,7 +91,7 @@ packagesRouter.post('/', requirePermission('budget_package.manage'), h(async (re
     await audit(c, req.user.id, 'PACKAGE_CREATE', 'budget_package', String(packageId), null,
       { year: body.year, total, plans: snapshot.map((p) => p.planId), missing, missingReason: body.missingReason || null });
     await announce(c, `Gói ngân sách năm ${body.year} đã lập`, `Chờ CEO phê duyệt, ${snapshot.length} Phòng ban.`, req.user.id);
-    await mail(c, await withPermission(c, 'budget_package.decide'), {
+    await mail(c, await decidersFor(c, 'CEO'), {
       subject: `Gói ngân sách năm ${body.year} chờ phê duyệt`, body: `Gói gồm ${snapshot.length} Phòng ban, chờ ghi nhận quyết định của CEO.`, path: '/consolidation',
     });
     return packageId;
@@ -154,6 +154,7 @@ packagesRouter.post('/:id/decisions', requirePermission('budget_package.decide')
   const prepared = await prepare(body.files);
   const result = await tx(async (c) => {
     const pack = await lockPackage(c, idOf(req.params.id));
+    if (!mayDecide(user, body.level)) throw new HttpError(403, 'FORBIDDEN_ROLE', `Vai trò của bạn không ghi được quyết định của ${LEVEL_LABEL[body.level]}.`);
     const next = decide(pack, body);
     if (next.error) throw new HttpError(next.error.code.endsWith('REQUIRED') ? 400 : 409, next.error.code, next.error.message);
     const reject = body.decision === 'REJECT';
@@ -191,6 +192,12 @@ packagesRouter.post('/:id/decisions', requirePermission('budget_package.decide')
       subject: `Gói ngân sách năm ${pack.year} v${pack.version}: ${LEVEL_LABEL[body.level]} ${reject ? 'từ chối' : 'đã duyệt'}`,
       body: reject ? `Lý do: ${body.reason}` : `Văn bản ${body.documentNo}.`, path: '/consolidation',
     });
+    if (next.status === 'PENDING') {
+      await mail(c, await decidersFor(c, next.level), {
+        subject: `Gói ngân sách năm ${pack.year} v${pack.version} chờ ${LEVEL_LABEL[next.level]}`,
+        body: `Cấp trước đã duyệt theo văn bản ${body.documentNo}.`, path: '/consolidation',
+      });
+    }
     return next;
   });
   res.json(result);

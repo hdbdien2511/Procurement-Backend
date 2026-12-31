@@ -16,4 +16,10 @@ function decide(pack, input) {
   return next ? { status: 'PENDING', level: next } : { status: 'APPROVED', level: pack.level };
 }
 
-module.exports = { LEVELS, LEVEL_LABEL, decide };
+// Vai trò cấp cao (mã trùng mã cấp) chỉ ghi được cấp mình. Người có quyền qua vai trò khác (FAD) ghi được mọi cấp.
+function mayDecide({ roles = [], rolePerms = {} }, level) {
+  const other = roles.some((r) => !LEVELS.includes(r) && (rolePerms[r] || []).includes('budget_package.decide'));
+  return other || roles.includes(level);
+}
+
+module.exports = { LEVELS, LEVEL_LABEL, decide, mayDecide };
