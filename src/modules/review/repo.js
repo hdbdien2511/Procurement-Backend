@@ -1,17 +1,17 @@
 // Đọc, ghi các bảng review_* dùng chung trong module.
-const { config } = require('../../shared/config');
 const { HttpError } = require('../../shared/http');
 const { audit } = require('../audit/index');
-const { OPEN_PARTS, SLA_HOURS } = require('./rules');
-const { addBusinessHours, parseHolidays } = require('./sla');
+const { OPEN_PARTS } = require('./rules');
+const settings = require('./settings');
+const { addBusinessHours } = require('./sla');
 
-const holidays = () => parseHolidays(config.reviewHolidays);
+const { holidays, slaHours } = settings;
 
 const CASE = `SELECT k.id, k.code, k.doc_type AS "docType", k.title, k.status, k.round, k.urgent, k.urgent_reason AS "urgentReason",
     to_char(k.needed_by, 'YYYY-MM-DD') AS "neededBy", k.pr_code AS "prCode", k.budget_code AS "budgetCode",
     k.amount::float8 AS amount, k.currency, k.contract_kind AS "contractKind", k.contract_kind_by AS "contractKindBy", k.supplier_name AS "supplierName", k.requester_id AS "requesterId",
     k.division, k.channel, k.merged_into AS "mergedInto", k.source_case_id AS "sourceCaseId", k.waiting_since AS "waitingSince", k.reminded_at AS "remindedAt",
-    k.cancel_warned_at AS "cancelWarnedAt", k.flow, k.step_index AS "stepIndex", k.created_at AS "createdAt", k.updated_at AS "updatedAt",
+    k.cancel_warned_at AS "cancelWarnedAt", k.flow, k.step_index AS "stepIndex", k.created_at AS "createdAt", k.updated_at AS "updatedAt", k.baseline_file_id AS "baselineFileId", k.summary,
     k.signed_by AS "signedBy", to_char(k.signed_date, 'YYYY-MM-DD') AS "signedDate", k.document_no AS "documentNo",
     k.signed_amount::float8 AS "signedAmount", k.confirmed_at AS "confirmedAt",
     (SELECT v.full_name FROM public_users v WHERE v.id = k.confirmed_by) AS "confirmedByName",
@@ -44,7 +44,7 @@ async function lockCase(c, id) {
 }
 
 const PART = `SELECT p.id, p.case_id AS "caseId", p.part, p.status, p.assignee_id AS "assigneeId", p.role_code AS "roleCode", p.sla_hours AS "slaHours", p.started_at AS "startedAt",
-    p.due_at AS "dueAt", p.warned_at AS "warnedAt", p.overdue_at AS "overdueAt", u.full_name AS "assigneeName"
+    p.due_at AS "dueAt", p.warned_at AS "warnedAt", p.overdue_at AS "overdueAt", p.baseline_confirmed AS "baselineConfirmed", u.full_name AS "assigneeName"
   FROM review_parts p LEFT JOIN public_users u ON u.id = p.assignee_id`;
 
 async function partsOf(c, caseIds) {
@@ -66,11 +66,12 @@ async function decisionRefs(c, caseId) {
   return (await c.query('SELECT round, valid, file_ids AS "fileIds" FROM review_decisions WHERE case_id = $1', [caseId])).rows;
 }
 
-const dueFor = (docType, now, hours) => addBusinessHours(now, hours || SLA_HOURS[docType], holidays());
+const dueFor = (docType, now, hours) => addBusinessHours(now, hours || slaHours(docType), holidays());
 
 // step: bước rà soát trong luồng {role, slaDays, userId}; phiếu có người chỉ định thì giao luôn.
 async function insertPart(c, caseId, part, docType, now, step = null) {
-  const hours = step?.slaDays ? step.slaDays * 8 : SLA_HOURS[docType];
+  await settings.refresh(c);
+  const hours = step?.slaDays ? step.slaDays * 8 : slaHours(docType);
   await c.query(
     `INSERT INTO review_parts (case_id, part, started_at, due_at, role_code, sla_hours, assignee_id, status)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`,
@@ -78,10 +79,18 @@ async function insertPart(c, caseId, part, docType, now, step = null) {
   );
 }
 
+// Bản chốt và các xác nhận theo nó hết hiệu lực.
+async function clearBaseline(c, caseId) {
+  await c.query('UPDATE review_cases SET baseline_file_id = NULL, baseline_by = NULL, baseline_at = NULL WHERE id = $1', [caseId]);
+  await c.query('UPDATE review_parts SET baseline_confirmed = false WHERE case_id = $1', [caseId]);
+}
+
 // Vòng mới hoặc mở lại: kết luận cũ hết hiệu lực, phiếu quay về chờ, hạn tính lại.
 async function resetParts(c, kase, now) {
+  await clearBaseline(c, kase.id);
   await c.query('UPDATE review_decisions SET valid = false WHERE case_id = $1 AND valid', [kase.id]);
   if (!kase.docType) return;
+  await settings.refresh(c);
   for (const p of await partsOf(c, [kase.id])) {
     await c.query(
       `UPDATE review_parts SET status = CASE WHEN assignee_id IS NULL THEN 'CHO_NHAN' ELSE 'DANG_XEM' END,
@@ -98,7 +107,7 @@ async function closeParts(c, caseId) {
 async function setStatus(c, caseId, status) {
   await c.query(
     `UPDATE review_cases SET status = $2::text, updated_at = now(), reminded_at = NULL, cancel_warned_at = NULL,
-       waiting_since = CASE WHEN $2::text = 'CHO_BO_SUNG' THEN now() ELSE NULL END WHERE id = $1`,
+       waiting_since = CASE WHEN $2::text IN ('CHO_BO_SUNG','CHO_VENDOR') THEN now() ELSE NULL END WHERE id = $1`,
     [caseId, status],
   );
 }
@@ -118,6 +127,6 @@ const forbidden = (message = 'Bạn không có quyền với hồ sơ này.') =>
 const badState = (message = 'Trạng thái hồ sơ không cho phép thao tác này.') => new HttpError(409, 'BAD_STATE', message);
 
 module.exports = {
-  CASE, addMessage, badState, closeParts, decisionRefs, filesOf, forbidden, getCase, sourceOf, holidays, insertPart, lockCase, log, partsOf,
-  dueFor, resetParts, setStatus,
+  CASE, addMessage, badState, clearBaseline, closeParts, decisionRefs, filesOf, forbidden, getCase, sourceOf, holidays, insertPart, lockCase, log, partsOf,
+  dueFor, resetParts, setStatus, slaHours,
 };

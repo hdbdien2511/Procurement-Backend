@@ -4,7 +4,7 @@ const { userProfile, usersWithPermission, userAccess } = require('../identity/in
 const approval = require('./approval');
 const notify = require('./notify');
 const repo = require('./repo');
-const { CONTRACT_DOCS, canMoveFile, canRemoveFile, DEAD_SOURCE, OPEN_STATUSES, PART_LABELS, REQUIRED_PARTS, SLA_HOURS, confirmPermission, eligible, fileSet, relation } = require('./rules');
+const { CONTRACT_DOCS, canMoveFile, canRemoveFile, DEAD_SOURCE, OPEN_STATUSES, PART_LABELS, REQUIRED_PARTS, confirmPermission, eligible, fileSet, relation } = require('./rules');
 const { localYear } = require('./sla');
 const uploads = require('./uploads');
 
@@ -100,7 +100,7 @@ async function previewRoute(c, actor, docType) {
     const userId = await namedReviewer(c, kase, step);
     const users = await notify.eligibleUsers(c, kase, step.part, step.role);
     parts.push({
-      part: step.part, role: step.role, slaHours: step.slaDays ? step.slaDays * 8 : SLA_HOURS[docType],
+      part: step.part, role: step.role, slaHours: step.slaDays ? step.slaDays * 8 : repo.slaHours(docType),
       people: names(userId ? users.filter((u) => u.id === userId) : users),
     });
   }
@@ -110,7 +110,7 @@ async function previewRoute(c, actor, docType) {
     approval: flow.approval, approvalSteps: flow.steps,
     docType, slaHours, dueAt: parts.length ? repo.dueFor(docType, new Date(), slaHours) : null, parts,
     confirmers: names(confirmers.filter((u) => u.id !== actor.id)),
-    matrix: Object.entries(REQUIRED_PARTS).map(([code, list]) => ({ docType: code, parts: list, slaHours: SLA_HOURS[code] })),
+    matrix: Object.entries(REQUIRED_PARTS).map(([code, list]) => ({ docType: code, parts: list, slaHours: repo.slaHours(code) })),
   };
 }
 
@@ -119,7 +119,7 @@ async function openRound(c, kase) {
   const round = kase.round + 1;
   await c.query('UPDATE review_cases SET round = $2, updated_at = now() WHERE id = $1', [kase.id, round]);
   await repo.resetParts(c, kase, new Date());
-  if (kase.status === 'CHO_BO_SUNG') await repo.setStatus(c, kase.id, 'DANG_REVIEW');
+  if (['CHO_BO_SUNG', 'CHO_CHOT', 'CHO_VENDOR'].includes(kase.status)) await repo.setStatus(c, kase.id, 'DANG_REVIEW');
   if (kase.docType && !(await repo.partsOf(c, [kase.id])).length) await approval.skipReview(c, kase);
   return round;
 }
@@ -172,6 +172,7 @@ async function removeFile(c, actor, caseId, fileId) {
   const files = await repo.filesOf(c, caseId);
   const file = files.find((f) => f.id === fileId);
   if (!file) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy tệp.');
+  if (file.id === kase.baselineFileId) throw badState('Tệp đang là bản chốt, không xóa được.');
   const requesterFiles = files.filter((f) => f.kind === 'REQUESTER').length;
   if (!canRemoveFile(actor.id, kase, file, await repo.decisionRefs(c, caseId), requesterFiles)) {
     throw forbidden('Chỉ người tải lên xóa được, khi tệp chưa dùng để kết luận và hồ sơ còn ít nhất một tệp đề xuất.');
@@ -209,7 +210,7 @@ async function lockForCoordinator(c, actor, caseId) {
 
 async function reopen(c, actor, caseId, reason) {
   const kase = await lockForCoordinator(c, actor, caseId);
-  if (!['DAT_YEU_CAU', 'CHO_DUYET', 'TU_CHOI'].includes(kase.status)) throw badState('Chỉ mở lại hồ sơ đã đạt hoặc bị từ chối.');
+  if (!['CHO_CHOT', 'CHO_VENDOR', 'DAT_YEU_CAU', 'CHO_DUYET', 'TU_CHOI'].includes(kase.status)) throw badState('Chỉ mở lại hồ sơ đã đạt hoặc bị từ chối.');
   await repo.resetParts(c, kase, new Date());
   await repo.setStatus(c, caseId, 'DANG_REVIEW');
   await repo.addMessage(c, caseId, { authorId: actor.id, body: `Mở lại hồ sơ: ${reason}`, visibility: 'SHARED' });
@@ -225,6 +226,7 @@ async function addPart(c, actor, caseId, part, reason) {
   if ((await repo.partsOf(c, [caseId])).some((p) => p.part === part)) throw new HttpError(409, 'DUPLICATE', 'Hồ sơ đã có phiếu này.');
   const step = (await approval.reviewPlan(c, kase.docType, kase.division)).find((s) => s.part === part);
   await repo.insertPart(c, caseId, part, kase.docType, new Date(), step && { ...step, userId: null });
+  if (['CHO_CHOT', 'CHO_VENDOR'].includes(kase.status)) await repo.setStatus(c, caseId, 'DANG_REVIEW');
   await repo.addMessage(c, caseId, { authorId: actor.id, body: `Thêm phiếu ${PART_LABELS[part]}: ${reason}`, visibility: 'INTERNAL' });
   await log(c, actor.id, 'ADD_PART', caseId, { part });
   await notify.toReviewers(c, kase, [{ part, assigneeId: null, roleCode: step?.role }], 'Phiếu rà soát mới', `Hồ sơ ${kase.code} chờ rà soát.`);

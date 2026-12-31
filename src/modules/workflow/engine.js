@@ -53,7 +53,7 @@ function defaultSteps(type, adHocThreshold) {
       step('s2', 'Người phê duyệt', 'APPROVER', 'APPROVE', adHocThreshold),
     ],
     supplier_evaluation: [step('s1', 'Ban Mua sắm phê duyệt', 'BMS_MANAGER', 'APPROVE')],
-    to_trinh: [reviewStep('FINANCE', 'FAD_CHECKER_1', 2), step('s1', 'FAD phê duyệt', 'SUBMISSION_CONFIRMER', 'APPROVE')],
+    to_trinh: [reviewStep('FINANCE', 'FAD_CHECKER_1', 3), step('s1', 'FAD phê duyệt', 'SUBMISSION_CONFIRMER', 'APPROVE')],
     hop_dong: [reviewStep('FINANCE', 'FAD_ACCOUNTANT', 5), reviewStep('LEGAL', 'LEGAL_REVIEWER', 5), step('s1', 'FAD phê duyệt', 'CONTRACT_CONFIRMER', 'APPROVE')],
     phu_luc: [reviewStep('FINANCE', 'FAD_ACCOUNTANT', 3), reviewStep('LEGAL', 'LEGAL_REVIEWER', 3), step('s1', 'FAD phê duyệt', 'CONTRACT_CONFIRMER', 'APPROVE')],
   }[type];

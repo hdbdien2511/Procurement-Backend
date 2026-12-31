@@ -7,7 +7,7 @@ async function runningFlows(c) {
             (SELECT min(p.due_at) FROM review_parts p WHERE p.case_id = k.id AND p.status IN ('CHO_NHAN','DANG_XEM')
                AND k.status IN ('MOI_NHAN','DANG_REVIEW')) AS "dueAt"
      FROM review_cases k
-     WHERE k.status IN ('MOI_NHAN','DANG_REVIEW','CHO_BO_SUNG','DAT_YEU_CAU','CHO_DUYET')`,
+     WHERE k.status IN ('MOI_NHAN','DANG_REVIEW','CHO_BO_SUNG','CHO_CHOT','CHO_VENDOR','DAT_YEU_CAU','CHO_DUYET')`,
   );
   return r.rows.map((k) => ({ ...k, type: TYPE[k.docType] || 'to_trinh' }));
 }

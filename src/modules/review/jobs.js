@@ -8,6 +8,7 @@ const notify = require('./notify');
 const { flushOutbox } = require('./outbox');
 const repo = require('./repo');
 const { OPEN_PARTS, PART_LABELS } = require('./rules');
+const settings = require('./settings');
 const { businessDaysBetween, businessHoursBetween } = require('./sla');
 
 const DAY = 86400000;
@@ -17,6 +18,11 @@ const WARN_BEFORE_DAYS = 5;
 
 const followUp = (id, now) => tx(async (c) => {
   const kase = await repo.lockCase(c, id);
+  // Chờ nhà cung cấp: chỉ nhắc đầu mối, không tự hủy.
+  if (kase.status === 'CHO_VENDOR' && kase.waitingSince && !kase.remindedAt && businessDaysBetween(kase.waitingSince, now, repo.holidays()) >= REMIND_AFTER_WORKDAYS) {
+    await notify.toRequester(c, kase, 'Chờ nhà cung cấp phản hồi', `Hồ sơ ${kase.code} đã gửi nhà cung cấp quá ${REMIND_AFTER_WORKDAYS} ngày làm việc.`);
+    await c.query('UPDATE review_cases SET reminded_at = $2 WHERE id = $1', [id, now]);
+  }
   if (kase.status !== 'CHO_BO_SUNG' || !kase.waitingSince) return;
   const waited = now - kase.waitingSince;
   if (waited >= CANCEL_AFTER_DAYS * DAY && kase.cancelWarnedAt && now - kase.cancelWarnedAt >= WARN_BEFORE_DAYS * DAY) {
@@ -37,7 +43,10 @@ const slaCheck = (caseId, now) => tx(async (c) => {
   for (const p of await repo.partsOf(c, [caseId])) {
     if (!OPEN_PARTS.includes(p.status)) continue;
     const late = now >= p.dueAt;
-    const skip = late ? p.overdueAt : p.warnedAt || businessHoursBetween(now, p.dueAt, repo.holidays()) > 2;
+    // Sắp quá hạn: đã chờ đủ số ngày cấu hình, hoặc còn không quá 2 giờ làm việc. Chỉ nhắc một lần (warned_at).
+    const skip = late ? p.overdueAt : p.warnedAt
+      || (businessDaysBetween(p.startedAt, now, repo.holidays()) < settings.current().remindAfterDays
+        && businessHoursBetween(now, p.dueAt, repo.holidays()) > 2);
     if (skip) continue;
     const subject = late ? 'Phiếu rà soát quá hạn' : 'Phiếu rà soát sắp quá hạn';
     const body = `Hồ sơ ${kase.code}, phiếu ${PART_LABELS[p.part]}, hạn ${cases.formatTime(p.dueAt)}.`;
@@ -77,14 +86,15 @@ async function runJobs(now = new Date()) {
   if (running) return;
   running = true;
   try {
-    const waiting = await pool.query(`SELECT id FROM review_cases WHERE status = 'CHO_BO_SUNG'`);
+    // Đọc lỗi thì giữ cấu hình đang có, các việc khác vẫn chạy.
+    await settings.refresh().catch((e) => console.error('Review settings not loaded:', e.message));
+    const waiting = await pool.query(`SELECT id FROM review_cases WHERE status IN ('CHO_BO_SUNG','CHO_VENDOR')`);
     await each(waiting.rows.map((r) => r.id), (id) => followUp(id, now));
-    // Lọc thô 14 ngày tới (đủ cho kỳ nghỉ dài), giờ làm việc được tính lại cho từng phiếu.
+    // Mọi phiếu mở chưa báo quá hạn: nhắc theo số ngày chờ không phụ thuộc hạn còn xa hay gần.
     const due = await pool.query(
       `SELECT DISTINCT p.case_id FROM review_parts p JOIN review_cases k ON k.id = p.case_id
        WHERE k.status IN ('MOI_NHAN','DANG_REVIEW') AND p.status IN ('CHO_NHAN','DANG_XEM')
-         AND p.overdue_at IS NULL AND p.due_at <= $1`,
-      [new Date(now.getTime() + 14 * DAY)],
+         AND p.overdue_at IS NULL`,
     );
     await each(due.rows.map((r) => r.case_id), (id) => slaCheck(id, now));
     await sendQueued();

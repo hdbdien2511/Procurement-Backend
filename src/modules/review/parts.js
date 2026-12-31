@@ -122,8 +122,7 @@ async function preview(c, actor, partId, b) {
   checkDecision(actor, kase, part);
   const { picked } = await chosenFiles(c, kase, b.fileIds);
   const template = await pickTemplate(c, b.templateId, b.result, kase.docType);
-  const system = b.result === 'DAT' && await approval.mode(c, kase.docType, kase.division, kase) === 'SYSTEM';
-  const vars = templateVars(kase, await userProfile(c, kase.requesterId), system ? 'CHO_DUYET' : RESULT_STATUS[b.result],
+  const vars = templateVars(kase, await userProfile(c, kase.requesterId), b.result === 'DAT' ? 'CHO_CHOT' : RESULT_STATUS[b.result],
     summaryLine(part.part, b.reason), picked.map((f) => f.name));
   return { subject: renderTemplate(template.subject, vars), body: renderTemplate(template.body, vars) };
 }
@@ -131,11 +130,10 @@ async function preview(c, actor, partId, b) {
 // Phát hành kết quả hợp nhất: một thư, kèm chia sẻ tệp trả về (QT03-BR-06).
 async function release(c, kase, status) {
   if (status === 'TU_CHOI') await repo.closeParts(c, kase.id);
-  const system = status === 'DAT_YEU_CAU' && await approval.mode(c, kase.docType, kase.division, kase) === 'SYSTEM';
-  const final = system ? 'CHO_DUYET' : status;
+  // Đạt rà soát thì đầu mối chốt bản rồi bấm trình (P-13), hệ thống không tự trình.
+  const final = status === 'DAT_YEU_CAU' ? 'CHO_CHOT' : status;
   await repo.setStatus(c, kase.id, final);
-  if (system) await approval.start(c, kase);
-  else if (status === 'DAT_YEU_CAU') await c.query('UPDATE review_cases SET flow = NULL, step_index = 0 WHERE id = $1', [kase.id]);
+  if (final === 'CHO_CHOT') await c.query('UPDATE review_cases SET flow = NULL, step_index = 0, summary = NULL WHERE id = $1', [kase.id]);
   const decisions = (await c.query(
     `UPDATE review_decisions SET published = true WHERE case_id = $1 AND valid
      RETURNING id, part, result, reason, file_ids, template_id`,
@@ -155,8 +153,7 @@ async function release(c, kase, status) {
   const vars = templateVars(kase, requester, final, summary, names);
   const subject = renderTemplate(template.subject, vars);
   let next = '';
-  if (system) next = '\n\nBước tiếp theo: hồ sơ chuyển sang phê duyệt trên cổng, bạn không cần trình ký.';
-  else if (status === 'DAT_YEU_CAU') next = '\n\nBước tiếp theo: trình ký, sau đó đính bản đã ký lên cổng để FAD xác nhận.';
+  if (final === 'CHO_CHOT') next = '\n\nBước tiếp theo: kiểm tra trên cổng rồi bấm Trình duyệt.';
   const body = renderTemplate(template.body, vars) + next;
   await notify.enqueue(c, { to: requester, kase, subject, body });
   if (status === 'TU_CHOI') {

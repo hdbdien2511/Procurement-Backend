@@ -156,4 +156,4 @@ function latestPair(files) {
   return null;
 }
 
-module.exports = { changedRows, docxLines, latestPair };
+module.exports = { changedRows, diff, docxLines, latestPair, pair };

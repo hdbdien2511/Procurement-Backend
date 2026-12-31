@@ -1,12 +1,13 @@
 // Dữ liệu hiển thị, lọc theo quyền trên từng hồ sơ (QT03-BR-07).
 const { describeFlow, evaluate, externalBlock, externalInfo, failAllowed, history } = require('../workflow/index');
 const approval = require('./approval');
+const { closingView } = require('./closing-view');
 const discussion = require('./discussion');
 const { needsSummary } = require('./parts');
 const { pool } = require('../../shared/db');
 const { HttpError } = require('../../shared/http');
 const repo = require('./repo');
-const { OPEN_PARTS, OPEN_STATUSES, REQUIRED_PARTS, eligible, relation, versionLabel, canRemoveFile, canEditInWord, canMoveFile, SLA_HOURS, TALK_STATUSES, awaitsFinalCopy, signingOpen, blocksSigning, CONFIRM, SUBMIT } = require('./rules');
+const { OPEN_PARTS, OPEN_STATUSES, REQUIRED_PARTS, eligible, relation, versionLabel, canRemoveFile, canEditInWord, canMoveFile, TALK_STATUSES, awaitsFinalCopy, signingOpen, blocksSigning, CONFIRM, SUBMIT } = require('./rules');
 const { businessHoursBetween } = require('./sla');
 
 const PART_COUNT = new Set(Object.values(REQUIRED_PARTS).flat()).size;
@@ -45,6 +46,9 @@ function summary(user, kase, parts, rel, now) {
   const needsMyAction = (rel.isRequester && kase.status === 'CHO_BO_SUNG')
     || (rel.coordinator && kase.status === 'MOI_NHAN' && !kase.docType)
     || rel.canApprove || rel.canConfirm
+    || (rel.isRequester && kase.status === 'CHO_CHOT')
+    || (kase.baselineFileId && ['CHO_CHOT', 'CHO_BO_SUNG'].includes(kase.status)
+      && parts.some((p) => p.assigneeId === user.id && p.status === 'DAT' && !p.baselineConfirmed))
     || (kase.status === 'DAT_YEU_CAU' && ((rel.isRequester && !kase.signedFiles) || (rel.confirmer && kase.signedFiles > 0)))
     || (awaitsFinalCopy(kase) && ((rel.isRequester && !kase.requesterSigned) || (rel.confirmer && kase.requesterSigned > 0)))
     || flags.some((f) => f.canClaim || f.canDecide);
@@ -142,7 +146,7 @@ async function caseDetail(user, caseId) {
     : [];
   return {
     ...summary(user, kase, parts, rel, now),
-    slaHours: SLA_HOURS[kase.docType] || null, urgentReason: kase.urgentReason, neededBy: kase.neededBy, prCode: kase.prCode, budgetCode: kase.budgetCode,
+    slaHours: repo.slaHours(kase.docType) || null, urgentReason: kase.urgentReason, neededBy: kase.neededBy, prCode: kase.prCode, budgetCode: kase.budgetCode,
     amount: kase.amount, currency: kase.currency, supplierName: kase.supplierName, mergedInto: kase.mergedInto,
     source: source && { id: source.id, code: source.code, title: source.title, status: source.status },
     sourceBlocksSigning: kase.docType !== 'TO_TRINH' && blocksSigning(source),
@@ -165,7 +169,7 @@ async function caseDetail(user, caseId) {
     can: {
       supplement: rel.isRequester && submit && open,
       withdraw: rel.isRequester && submit && open,
-      reopen: rel.coordinator && ['DAT_YEU_CAU', 'CHO_DUYET', 'TU_CHOI'].includes(kase.status),
+      reopen: rel.coordinator && ['CHO_CHOT', 'CHO_VENDOR', 'DAT_YEU_CAU', 'CHO_DUYET', 'TU_CHOI'].includes(kase.status),
       approve: rel.canApprove,
       comment: talking,
       addPart: rel.coordinator && open && Boolean(kase.docType) && parts.length < PART_COUNT,
@@ -191,6 +195,7 @@ async function caseDetail(user, caseId) {
       .map((m) => ({ ...m, canResolve: talking && discussion.canResolve(user.id, rel, m) })),
     mentionable: talking ? await discussion.mentionable(pool, kase, parts) : [],
     finalCopy: awaitsFinalCopy(kase),
+    closing: await closingView(pool, user, kase, parts, files.filter((f) => canSee(rel, f)), messages.filter((m) => !m.parentId && m.status === 'OPEN').length),
     needsSummary: rel.reviewer && open && await needsSummary(pool, kase, user.id),
   };
 }
