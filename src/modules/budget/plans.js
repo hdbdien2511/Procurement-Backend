@@ -19,6 +19,7 @@ const { registerAssignments } = require('./assignments');
 const { leadersOf, mail, notifyAdjusted, notifyPlan } = require('./notify');
 const { EDITABLE, assertNotPackaged, snapshotPlan, assertNotes, assignmentsOf, comparison, creatorsOf, editorIds, loadLines, loadPlan } = require('./repo');
 const { inScope, restrictionOf } = require('./scope');
+const { referenceOf } = require('./reference');
 
 const plansRouter = Router();
 plansRouter.use(authenticate);
@@ -350,6 +351,7 @@ plansRouter.get(
       // null: được sửa cả phiếu; ngược lại là danh sách việc của chính người xem.
       myAssignments: mine,
       comparison: await comparison(pool, plan, lines),
+      reference: await referenceOf(pool, plan),
       canDecide: !code,
       failActions: code ? [] : ['RETURN', 'REJECT'].filter((d) => failAllowed(plan.flow[plan.step_index], d)),
       blockedMessage: plan.status === 'PENDING' && code ? MESSAGES[code] : null,
