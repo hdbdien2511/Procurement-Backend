@@ -2,19 +2,21 @@ const express = require('express');
 const { z } = require('zod');
 const { audit } = require('../audit/index');
 const { announce } = require('../platform/index');
-const { authenticate, requirePermission, roleHolders } = require('../identity/index');
+const { authenticate, holdersOf, requirePermission, roleHolders } = require('../identity/index');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
 const { checkActuals, parseDeadlines } = require('./cycle-rules');
 
-const { leadersOf, mail } = require('./notify');
+const { leadersOf, mail, withPermission } = require('./notify');
+const { decisionError } = require('./cycle-rules');
+const { worksheetOf } = require('./worksheet');
 
 const cyclesRouter = express.Router();
 cyclesRouter.use(authenticate);
 const actualsRouter = express.Router();
 actualsRouter.use(authenticate);
 
-const SELECT = `SELECT c.id, c.year, c.status, c.deadlines, c.variance_pct::float8 AS "variancePct", c.created_at AS "createdAt",
+const SELECT = `SELECT c.id, c.year, c.status, c.deadlines, c.variance_pct::float8 AS "variancePct", c.created_at AS "createdAt", c.publish_request AS "publishRequest",
     (SELECT COALESCE(sum(a.amount),0)::float8 FROM budget_actuals a WHERE a.year = c.year - 1) AS "previousActual",
     (SELECT count(DISTINCT a.division)::int FROM budget_actuals a WHERE a.year = c.year - 1) AS "previousActualDivisions"
   FROM budget_cycles c`;
@@ -86,7 +88,7 @@ cyclesRouter.delete('/:id', requirePermission('budget_cycle.manage'), h(async (r
 const codesSchema = z.array(z.string().min(1).max(50)).min(1).max(500);
 
 async function openCycle(c, id) {
-  const cycle = (await c.query('SELECT year, status, deadlines FROM budget_cycles WHERE id = $1 FOR UPDATE', [id])).rows[0];
+  const cycle = (await c.query('SELECT year, status, deadlines, publish_request AS request FROM budget_cycles WHERE id = $1 FOR UPDATE', [id])).rows[0];
   if (!cycle) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy kỳ ngân sách.');
   if (cycle.status === 'CLOSED') throw new HttpError(409, 'BAD_STATE', 'Kỳ đã khóa.');
   return cycle;
@@ -131,36 +133,101 @@ cyclesRouter.post('/:id/draft', requirePermission('budget_cycle.manage'), h(asyn
   res.json({ created });
 }));
 
-// Phát hành cho Phòng ban được chọn (bỏ trống là tất cả): tạo phiếu còn thiếu và mở bản nháp của FAD.
+// Người khác người trình có quyền quản lý kỳ ngân sách, để duyệt phát hành.
+const approvers = async (c, requesterId) => [...new Set([
+  ...await withPermission(c, 'budget_cycle.manage'),
+  ...(await holdersOf(c, 'budget_cycle.manage')).map((u) => u.id),
+])].filter((id) => id !== requesterId);
+
+// Phòng ban còn phát hành được: chưa có phiếu hoặc phiếu còn là bản nháp của FAD.
+const pendingDivisions = async (c, year, divisions) => (await c.query(
+  `SELECT d.code FROM public_divisions d
+   WHERE d.active AND d.budget_control AND ($2::text[] IS NULL OR d.code = ANY($2))
+     AND NOT EXISTS (SELECT 1 FROM budget_plans p WHERE p.year = $1 AND p.division = d.code
+                     AND p.status <> 'CANCELLED' AND NOT p.fad_draft)
+   ORDER BY d.code`,
+  [year, divisions],
+)).rows.map((r) => r.code);
+
+// Người thứ nhất trình phát hành cho Phòng ban được chọn (bỏ trống là tất cả). Chưa phát hành gì.
 cyclesRouter.post('/:id/publish', requirePermission('budget_cycle.manage'), h(async (req, res) => {
   const id = z.coerce.number().int().parse(req.params.id);
-  const divisions = z.object({ divisions: codesSchema.optional() }).parse(req.body || {}).divisions || null;
+  const chosen = z.object({ divisions: codesSchema.optional() }).parse(req.body || {}).divisions || null;
+  const requested = await tx(async (c) => {
+    const cycle = await openCycle(c, id);
+    if (cycle.request) throw new HttpError(409, 'PENDING_PUBLISH', 'Đang có yêu cầu phát hành chờ duyệt. Duyệt, trả lại hoặc rút lại trước.');
+    const divisions = await pendingDivisions(c, cycle.year, chosen);
+    if (!divisions.length) throw new HttpError(409, 'NOTHING_TO_PUBLISH', 'Các Phòng ban đã chọn đều được phát hành rồi.');
+    const others = await approvers(c, req.user.id);
+    if (!others.length) throw new HttpError(409, 'NO_APPROVER', 'Chưa có người thứ hai để duyệt phát hành. Gán thêm một người vào vai trò Ngân sách - Kiểm soát (FAD).');
+    const request = { divisions, by: req.user.id, byName: req.user.fullName, at: new Date().toISOString() };
+    await c.query('UPDATE budget_cycles SET publish_request = $2 WHERE id = $1', [id, JSON.stringify(request)]);
+    await audit(c, req.user.id, 'CYCLE_PUBLISH_REQUEST', 'budget_cycle', String(id), null, request);
+    await mail(c, others, {
+      subject: `Chờ bạn duyệt phát hành ngân sách năm ${cycle.year}`,
+      body: `${req.user.fullName} trình phát hành cho ${divisions.length} Phòng ban: ${divisions.join(', ')}.`,
+      path: '/budget-cycles',
+    });
+    return divisions.length;
+  });
+  res.json({ requested });
+}));
+
+// Người thứ hai duyệt: tạo phiếu còn thiếu, mở bản nháp, gửi thư kèm tệp tổng hợp của từng Phòng ban.
+cyclesRouter.post('/:id/publish/approve', requirePermission('budget_cycle.manage'), h(async (req, res) => {
+  const id = z.coerce.number().int().parse(req.params.id);
   const created = await tx(async (c) => {
     const cycle = await openCycle(c, id);
+    const problem = decisionError(cycle.request, req.user.id, 'approve');
+    if (problem) throw new HttpError(409, problem.code, problem.message);
+    const { divisions } = cycle.request;
     const released = (await c.query(
       `UPDATE budget_plans SET fad_draft = false
-       WHERE year = $1 AND fad_draft AND status <> 'CANCELLED' AND ($2::text[] IS NULL OR division = ANY($2))
+       WHERE year = $1 AND fad_draft AND status <> 'CANCELLED' AND division = ANY($2)
        RETURNING id, division`,
       [cycle.year, divisions],
     )).rows;
-    const plans = [...released, ...await createPlans(c, cycle, req.user.id, divisions, false)];
+    const plans = [...released, ...await createPlans(c, cycle, cycle.request.by, divisions, false)];
+    await c.query(
+      "UPDATE budget_cycles SET publish_request = NULL, status = CASE WHEN status = 'DRAFT' AND $2 THEN 'OPEN' ELSE status END WHERE id = $1",
+      [id, plans.length > 0],
+    );
+    await audit(c, req.user.id, 'CYCLE_PUBLISH', 'budget_cycle', String(id), cycle.request, { plans });
     if (!plans.length) return 0;
-    if (cycle.status === 'DRAFT') await c.query("UPDATE budget_cycles SET status = 'OPEN' WHERE id = $1", [id]);
-    await audit(c, req.user.id, 'CYCLE_PUBLISH', 'budget_cycle', String(id), { status: cycle.status }, { status: 'OPEN', plans });
     const due = cycle.deadlines.departmentSubmit;
-    await announce(c, `Phát hành ngân sách năm ${cycle.year}`,
-      `Phòng ban bắt đầu lập dự toán${due ? `, hạn nộp ${due.split('-').reverse().join('/')}` : ''}.`, req.user.id);
+    const dueText = due ? `, hạn nộp ${due.split('-').reverse().join('/')}` : '';
+    await announce(c, `Phát hành ngân sách năm ${cycle.year}`, `Phòng ban bắt đầu lập dự toán${dueText}.`, req.user.id);
     for (const plan of plans) {
       const directors = await roleHolders(c, 'GROUP_DIRECTOR', plan.division);
+      const file = await worksheetOf(c, { id: plan.id, year: cycle.year, division: plan.division });
       await mail(c, [...new Set([...await leadersOf(c, [plan.division]), ...directors])], {
         subject: `Phát hành ngân sách năm ${cycle.year}: ${plan.division}`,
-        body: `Phân công và lập dự toán${due ? `, hạn nộp ${due.split('-').reverse().join('/')}` : ''}.`,
+        body: `Phân công và lập dự toán${dueText}. Tệp tổng hợp số năm ${cycle.year - 1} gửi kèm.`,
         path: `/plans/${plan.id}`,
+        attachment: file,
       });
     }
     return plans.length;
   });
   res.json({ created });
+}));
+
+// Người duyệt trả lại, hoặc người trình rút lại.
+cyclesRouter.post('/:id/publish/reject', requirePermission('budget_cycle.manage'), h(async (req, res) => {
+  const id = z.coerce.number().int().parse(req.params.id);
+  const reason = z.object({ reason: z.string().trim().max(1000).optional() }).parse(req.body || {}).reason || '';
+  await tx(async (c) => {
+    const cycle = await openCycle(c, id);
+    const problem = decisionError(cycle.request, req.user.id, 'reject', reason);
+    if (problem) throw new HttpError(409, problem.code, problem.message);
+    const { by } = cycle.request;
+    await c.query('UPDATE budget_cycles SET publish_request = NULL WHERE id = $1', [id]);
+    await audit(c, req.user.id, by === req.user.id ? 'CYCLE_PUBLISH_WITHDRAW' : 'CYCLE_PUBLISH_RETURN', 'budget_cycle', String(id), cycle.request, { reason });
+    if (by !== req.user.id) {
+      await mail(c, [by], { subject: `Trả lại yêu cầu phát hành ngân sách năm ${cycle.year}`, body: `Lý do: ${reason}`, path: '/budget-cycles' });
+    }
+  });
+  res.json({ ok: true });
 }));
 
 const year = z.coerce.number().int().min(2000).max(2100);

@@ -17,9 +17,10 @@ const { registerSigning, signerInfo, signingInfo } = require('./signing');
 const { registerExternal } = require('./external');
 const { registerAssignments } = require('./assignments');
 const { leadersOf, mail, notifyAdjusted, notifyPlan } = require('./notify');
-const { EDITABLE, assertNotPackaged, snapshotPlan, assertNotes, assignmentsOf, comparison, creatorsOf, editorIds, loadLines, loadPlan, assertVisible, seesDrafts } = require('./repo');
+const { EDITABLE, assertNotPackaged, snapshotPlan, assertNotes, assignmentsOf, comparison, creatorsOf, editorIds, loadLines, loadPlan, assertVisible, seesDrafts, awaitingPublish } = require('./repo');
 const { inScope, restrictionOf } = require('./scope');
 const { referenceOf } = require('./reference');
+const { worksheetOf } = require('./worksheet');
 
 const plansRouter = Router();
 plansRouter.use(authenticate);
@@ -327,6 +328,24 @@ plansRouter.post(
   }),
 );
 
+// Tệp tổng hợp của Phòng ban, cùng nội dung với tệp gửi kèm thư phát hành.
+plansRouter.get(
+  '/:id/worksheet',
+  requirePermission('budget_plan.view'),
+  h(async (req, res) => {
+    const id = z.coerce.number().int().parse(req.params.id);
+    const plan = await loadPlan(pool, id);
+    if (!isNamed(plan.flow, req.user)) assertViewDivision(req.user, plan.division);
+    const file = await worksheetOf(pool, plan);
+    if (!file) throw new HttpError(404, 'NO_CYCLE', 'Năm của phiếu chưa mở kỳ ngân sách nên chưa có tệp tổng hợp.');
+    res.json({
+      name: file.name,
+      mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      contentBase64: file.data.toString('base64'),
+    });
+  }),
+);
+
 plansRouter.get(
   '/:id',
   requirePermission('budget_plan.view'),
@@ -446,6 +465,9 @@ plansRouter.put(
       assertWriteDivision(user, plan.division);
       if (!EDITABLE.includes(plan.status)) {
         throw new HttpError(409, 'LOCKED', 'Phiếu đã gửi duyệt hoặc đang hiệu lực, không thể sửa.');
+      }
+      if (plan.fad_draft && await awaitingPublish(c, plan)) {
+        throw new HttpError(409, 'PENDING_PUBLISH', 'Phiếu đang chờ duyệt phát hành. Rút lại hoặc trả lại yêu cầu ở màn Kỳ ngân sách rồi mới sửa.');
       }
       const before = await loadLines(c, id);
       const mine = restrictionOf(await assignmentsOf(c, id), user);

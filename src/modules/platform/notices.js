@@ -5,18 +5,19 @@ const MAX_ATTEMPTS = 10;
 const BATCH = 50;
 const MAX_FAILURES_IN_ROW = 3;
 
-async function queueNotice(c, { toUser = null, toEmail, subject, body, dedupeKey = null }) {
+// attachment: {name, data: Buffer}, tùy chọn.
+async function queueNotice(c, { toUser = null, toEmail, subject, body, dedupeKey = null, attachment = null }) {
   await c.query(
-    `INSERT INTO notice_mails (to_user, to_email, subject, body, dedupe_key) VALUES ($1,$2,$3,$4,$5)
-     ON CONFLICT (dedupe_key) DO NOTHING`,
-    [toUser, toEmail, String(subject).replace(/[\r\n]+/g, ' ').trim(), body, dedupeKey],
+    `INSERT INTO notice_mails (to_user, to_email, subject, body, dedupe_key, attachment_name, attachment)
+     VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT (dedupe_key) DO NOTHING`,
+    [toUser, toEmail, String(subject).replace(/[\r\n]+/g, ' ').trim(), body, dedupeKey, attachment?.name || null, attachment?.data || null],
   );
 }
 
 // Giữ chỗ 10 phút rồi mới gửi, không giữ giao dịch khi chờ mạng.
 const claim = () => tx(async (c) => {
   const m = (await c.query(
-    `SELECT id, to_email, subject, body, attempts FROM notice_mails
+    `SELECT id, to_email, subject, body, attempts, attachment_name, attachment FROM notice_mails
      WHERE status = 'QUEUED' AND next_attempt_at <= now() ORDER BY id LIMIT 1 FOR UPDATE SKIP LOCKED`,
   )).rows[0];
   if (m) await c.query(`UPDATE notice_mails SET next_attempt_at = now() + interval '10 minutes' WHERE id = $1`, [m.id]);
@@ -37,7 +38,8 @@ async function flushNotices(mailer) {
       const m = await claim();
       if (!m) return;
       try {
-        await mailer.send({ to: m.to_email, subject: m.subject, text: m.body, messageId: `<notice-${m.id}@procurement.local>`, autoSubmitted: true });
+        await mailer.send({ to: m.to_email, subject: m.subject, text: m.body, messageId: `<notice-${m.id}@procurement.local>`, autoSubmitted: true,
+          ...(m.attachment ? { attachments: [{ filename: m.attachment_name, content: m.attachment }] } : {}) });
         await pool.query(`UPDATE notice_mails SET status = 'SENT', attempts = attempts + 1, sent_at = now(), error = NULL WHERE id = $1`, [m.id]);
         failures = 0;
       } catch (e) {

@@ -33,11 +33,12 @@ function factsFromParsed(parsed, fallbackId) {
 }
 
 // Cấu hình thư đi cho nodemailer (dùng cho cả SMTP và MIME gửi qua EWS).
-function messageOptions({ mailAddress }, { to, subject, text, html, messageId, inReplyTo, autoSubmitted }) {
+function messageOptions({ mailAddress }, { to, subject, text, html, messageId, inReplyTo, autoSubmitted, attachments }) {
   const out = {
     from: mailAddress, replyTo: mailAddress, to, subject, text, html, messageId,
     disableFileAccess: true, disableUrlAccess: true,
   };
+  if (attachments) out.attachments = attachments;
   if (inReplyTo) Object.assign(out, { inReplyTo, references: inReplyTo });
   if (autoSubmitted) out.headers = { 'Auto-Submitted': 'auto-generated', 'X-Auto-Response-Suppress': 'All' };
   return out;

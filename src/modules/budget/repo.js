@@ -54,6 +54,12 @@ async function assertVisible(c, user, planId) {
   if (r.rows[0]?.fad_draft && !seesDrafts(user)) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy phiếu dự toán.');
 }
 
+// Bản nháp đang nằm trong yêu cầu phát hành chờ duyệt thì khóa số, để người duyệt xem đúng số sẽ phát hành.
+const awaitingPublish = async (c, plan) => (await c.query(
+  "SELECT 1 FROM budget_cycles WHERE year = $1 AND publish_request->'divisions' ? $2",
+  [plan.year, plan.division],
+)).rowCount > 0;
+
 const editorIds = (c, planId) => actorsOf(c, 'budget_plan', planId, EDIT_ACTIONS);
 
 // Người không được tự duyệt. Phiếu do phát hành kỳ tạo ra thì người phát hành không tính là người lập.
@@ -95,4 +101,4 @@ async function assertNotes(c, plan, lines, only) {
   }
 }
 
-module.exports = { assertVisible, seesDrafts, EDITABLE, assertNotPackaged, snapshotPlan, assertNotes, assignmentsOf, comparison, creatorsOf, editorIds, loadLines, loadPlan };
+module.exports = { awaitingPublish, assertVisible, seesDrafts, EDITABLE, assertNotPackaged, snapshotPlan, assertNotes, assignmentsOf, comparison, creatorsOf, editorIds, loadLines, loadPlan };

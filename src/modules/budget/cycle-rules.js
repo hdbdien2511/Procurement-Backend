@@ -44,4 +44,14 @@ function checkActuals(rows, known) {
   return { errors, lines, total };
 }
 
-module.exports = { DEADLINES, checkActuals, parseDeadlines };
+// Quyết định trên yêu cầu phát hành: null là được làm. action: approve | reject.
+function decisionError(request, userId, action, reason) {
+  if (!request) return { code: 'NO_REQUEST', message: 'Không còn yêu cầu phát hành nào đang chờ.' };
+  if (action === 'approve' && request.by === userId) {
+    return { code: 'SAME_PERSON', message: 'Người trình không được tự duyệt. Cần một người FAD khác duyệt phát hành.' };
+  }
+  if (action === 'reject' && request.by !== userId && !reason) return { code: 'REASON_REQUIRED', message: 'Nhập lý do trả lại.' };
+  return null;
+}
+
+module.exports = { DEADLINES, checkActuals, decisionError, parseDeadlines };

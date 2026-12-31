@@ -5,14 +5,14 @@ const { config } = require('../../shared/config');
 const { LEVELS } = require('./package-rules');
 const { creatorsOf } = require('./repo');
 
-async function mail(c, userIds, { subject, body, path, key }) {
+async function mail(c, userIds, { subject, body, path, key, attachment }) {
   const url = `${config.reviewAppUrl.replace(/\/+$/, '')}${path}`;
   for (const id of new Set(userIds)) {
     const user = await userProfile(c, id);
     if (!user?.active || !user.email) continue;
     await queueNotice(c, {
       toUser: id, toEmail: user.email, subject, body: `${body}\n\nMở hồ sơ: ${url}`,
-      dedupeKey: key ? `${key}:${id}` : null,
+      dedupeKey: key ? `${key}:${id}` : null, attachment,
     });
   }
 }
