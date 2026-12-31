@@ -5,4 +5,5 @@ module.exports = {
   ...require('./ledger'),
   ...require('./cycles'),
   ...require('./attachments'),
+  ...require('./packages'),
 };

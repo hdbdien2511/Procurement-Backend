@@ -117,10 +117,14 @@ attachmentsRouter.post('/', requirePermission('budget_plan.edit', 'budget_cycle.
   res.status(201).json({ ok: true });
 }));
 
-attachmentsRouter.get('/:id/download', requirePermission('budget_plan.view', 'budget_cycle.manage'), h(async (req, res) => {
+attachmentsRouter.get('/:id/download', requirePermission('budget_plan.view', 'budget_cycle.manage', 'budget_package.manage', 'budget_package.decide'), h(async (req, res) => {
   const file = (await pool.query('SELECT * FROM budget_attachments WHERE id = $1', [idOf(req.params.id)])).rows[0];
   if (!file) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy tệp.');
-  if (file.plan_id) {
+  if (file.package_id) {
+    if (!['budget_package.manage', 'budget_package.decide', 'budget_plan.apply'].some((x) => can(req.user, x))) {
+      throw new HttpError(403, 'FORBIDDEN', 'Bạn không có quyền xem tài liệu của gói trình.');
+    }
+  } else if (file.plan_id) {
     const plan = await viewablePlan(pool, file.plan_id, req.user);
     await assertCode(pool, plan, req.user, file.cost_code, false);
   }

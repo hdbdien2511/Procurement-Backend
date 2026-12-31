@@ -16,7 +16,7 @@ const { planInSlot, replaceReturned } = require('./records');
 const { registerSigning, signerInfo, signingInfo } = require('./signing');
 const { registerExternal } = require('./external');
 const { registerAssignments } = require('./assignments');
-const { EDITABLE, assertNotes, assignmentsOf, comparison, creatorsOf, editorIds, loadLines, loadPlan } = require('./repo');
+const { EDITABLE, assertNotPackaged, snapshotPlan, assertNotes, assignmentsOf, comparison, creatorsOf, editorIds, loadLines, loadPlan } = require('./repo');
 const { inScope, restrictionOf } = require('./scope');
 
 const plansRouter = Router();
@@ -57,15 +57,6 @@ async function insertLines(c, planId, lines) {
         l.months || null, JSON.stringify(l.attributes || {}), l.justification?.trim() || null],
     );
   }
-}
-
-async function snapshot(c, planId, userId, reason) {
-  const lines = await loadLines(c, planId);
-  await c.query(
-    `INSERT INTO budget_plan_versions (plan_id, version, reason, lines, total, created_by)
-     VALUES ($1, (SELECT COALESCE(MAX(version), 0) + 1 FROM budget_plan_versions WHERE plan_id = $1), $2, $3, $4, $5)`,
-    [planId, reason, JSON.stringify(lines), lines.reduce((s, l) => s + l.amount, 0), userId],
-  );
 }
 
 async function freeSlot(c, year, division, userId) {
@@ -218,26 +209,34 @@ plansRouter.get(
   }),
 );
 
-// TGĐ và AGM phê duyệt ngoài hệ thống; FAD bấm áp dụng thì số liệu mới vào Budget Control.
+// Chỉ áp dụng gói trình đã được ĐHĐCĐ duyệt. Áp dụng xong thì khóa kỳ: số gốc và tệp không đổi nữa.
 plansRouter.post(
   '/apply',
   requirePermission('budget_plan.apply'),
   h(async (req, res) => {
     const user = req.user;
-    const body = z
-      .object({ year: z.number().int().min(2000).max(2100), reference: z.string().trim().min(1, 'Cần nhập số văn bản phê duyệt.').max(500) })
-      .parse(req.body);
+    const body = z.object({ year: z.number().int().min(2000).max(2100) }).parse(req.body);
     if (!user.writeAll) throw new HttpError(403, 'FORBIDDEN_SCOPE', 'Cần quyền ghi mọi Phòng ban để áp dụng ngân sách.');
     const count = await tx(async (c) => {
-      const plans = (await c.query(
-        "SELECT id FROM budget_plans WHERE year = $1 AND status = 'APPROVED' ORDER BY id FOR UPDATE",
+      const approved = (await c.query(
+        `SELECT p.id, p.version, p.snapshot,
+                (SELECT document_no FROM budget_package_decisions d WHERE d.package_id = p.id AND d.level = 'AGM' AND d.decision = 'APPROVE') AS "documentNo"
+         FROM budget_packages p WHERE p.year = $1 AND p.status = 'APPROVED' ORDER BY p.version`,
         [body.year],
+      )).rows;
+      if (!approved.length) throw new HttpError(409, 'NOT_APPROVED', `Năm ${body.year} chưa có gói trình được ĐHĐCĐ duyệt.`);
+      const ids = approved.flatMap((a) => a.snapshot.map((x) => x.planId));
+      const plans = (await c.query(
+        "SELECT id FROM budget_plans WHERE year = $1 AND status = 'APPROVED' AND id = ANY($2) ORDER BY id FOR UPDATE",
+        [body.year, ids],
       )).rows.map((r) => r.id);
-      if (!plans.length) throw new HttpError(409, 'BAD_STATE', `Năm ${body.year} không có phiếu nào đã duyệt đang chờ áp dụng.`);
+      if (!plans.length) throw new HttpError(409, 'BAD_STATE', `Năm ${body.year} không còn phiếu nào chờ áp dụng.`);
+      const latest = approved[approved.length - 1];
+      const reference = `${latest.documentNo} (gói v${latest.version})`;
       const total = (await c.query('SELECT COALESCE(SUM(amount), 0) AS total FROM budget_lines WHERE plan_id = ANY($1)', [plans])).rows[0].total;
       const application = (await c.query(
         'INSERT INTO budget_applications (year, reference, plan_count, total, applied_by) VALUES ($1,$2,$3,$4,$5) RETURNING id',
-        [body.year, body.reference, plans.length, total, user.id],
+        [body.year, reference, plans.length, total, user.id],
       )).rows[0].id;
       for (const id of plans) {
         await c.query("UPDATE budget_plans SET status = 'ACTIVE' WHERE id = $1", [id]);
@@ -246,12 +245,48 @@ plansRouter.post(
            SELECT id, 'APPROVE', amount, 'budget_plan', $3::text, 'Áp dụng chính thức', $2::int FROM budget_lines WHERE plan_id = $1::int`,
           [id, user.id, String(id)],
         );
-        await audit(c, user.id, 'PLAN_APPLY', 'budget_plan', id, { status: 'APPROVED' }, { status: 'ACTIVE', application, reference: body.reference });
+        await audit(c, user.id, 'PLAN_APPLY', 'budget_plan', id, { status: 'APPROVED' }, { status: 'ACTIVE', application, reference });
       }
-      await announce(c, `Ngân sách năm ${body.year} đã áp dụng`, `${plans.length} phiếu đã vào Budget Control. Văn bản: ${body.reference}`, user.id);
+      await c.query("UPDATE budget_cycles SET status = 'CLOSED' WHERE year = $1", [body.year]);
+      await announce(c, `Ngân sách năm ${body.year} đã áp dụng`, `${plans.length} phiếu đã vào Budget Control. Văn bản: ${reference}`, user.id);
       return plans.length;
     });
     res.json({ count });
+  }),
+);
+
+// FAD điều chỉnh số để cân đối, bắt buộc ghi chú và giữ phiên bản cũ. Không tính là người lập.
+plansRouter.post(
+  '/:id/fad-adjust',
+  requirePermission('budget_plan.apply'),
+  h(async (req, res) => {
+    const user = req.user;
+    const id = z.coerce.number().int().parse(req.params.id);
+    const body = z.object({
+      note: z.string().trim().min(1, 'Cần ghi chú lý do điều chỉnh.').max(1000),
+      revision: z.number().int(),
+      lines: z.array(lineSchema).min(1),
+    }).parse(req.body);
+    await tx(async (c) => {
+      const plan = await loadPlan(c, id, true);
+      assertWriteDivision(user, plan.division);
+      const atFad = plan.status === 'PENDING' && plan.flow[plan.step_index]?.role === 'FAD_BUDGET';
+      if (plan.status !== 'APPROVED' && !atFad) {
+        throw new HttpError(409, 'BAD_STATE', 'Chỉ điều chỉnh được phiếu đang chờ FAD rà soát hoặc đã duyệt, chưa áp dụng.');
+      }
+      if (body.revision !== plan.revision) throw new HttpError(409, 'STALE', 'Phiếu vừa được người khác sửa. Tải lại trang rồi nhập lại phần thay đổi.');
+      await assertNotPackaged(c, id);
+      const before = await loadLines(c, id);
+      await assertLines(c, plan.division, body.lines);
+      await snapshotPlan(c, id, user.id, `FAD điều chỉnh: ${body.note}`);
+      await c.query('DELETE FROM budget_lines WHERE plan_id = $1', [id]);
+      await insertLines(c, id, body.lines);
+      await c.query('UPDATE budget_plans SET revision = revision + 1 WHERE id = $1', [id]);
+      await record(c, { type: 'budget_plan', id, step: 'FAD_BUDGET', actorId: user.id, decision: 'ADJUST', comment: body.note });
+      await audit(c, user.id, 'PLAN_FAD_ADJUST', 'budget_plan', id, { lines: before }, { note: body.note, lines: await loadLines(c, id) });
+      await announce(c, `FAD điều chỉnh ngân sách ${plan.division} năm ${plan.year}`, body.note, user.id);
+    });
+    res.json({ ok: true });
   }),
 );
 
@@ -267,7 +302,8 @@ plansRouter.post(
       const plan = await loadPlan(c, id, true);
       assertWriteDivision(user, plan.division);
       if (plan.status !== 'APPROVED') throw new HttpError(409, 'BAD_STATE', 'Chỉ mở điều chỉnh phiếu đã duyệt, chưa áp dụng.');
-      await snapshot(c, id, user.id, reason);
+      await assertNotPackaged(c, id);
+      await snapshotPlan(c, id, user.id, reason);
       await c.query("UPDATE budget_plans SET status = 'RETURNED', approved_at = NULL WHERE id = $1", [id]);
       await record(c, { type: 'budget_plan', id, step: 'FAD_BUDGET', actorId: user.id, decision: 'RETURN', comment: reason });
       await audit(c, user.id, 'PLAN_REOPEN', 'budget_plan', id, { status: 'APPROVED' }, { status: 'RETURNED', reason });
@@ -531,7 +567,7 @@ plansRouter.post(
           id, JSON.stringify(moved.flow), moved.stepIndex,
         ]);
       } else {
-        await snapshot(c, id, user.id, body.comment.trim());
+        await snapshotPlan(c, id, user.id, body.comment.trim());
         await c.query('UPDATE budget_plans SET status = $2 WHERE id = $1', [id, next]);
         // Trả lại thì chuyên viên sửa được phần mình.
         await c.query('UPDATE budget_assignments SET submitted_at = NULL WHERE plan_id = $1', [id]);
@@ -637,6 +673,6 @@ plansRouter.post(
 
 registerExternal(plansRouter);
 registerAssignments(plansRouter);
-registerSigning(plansRouter, { loadPlan, snapshot });
+registerSigning(plansRouter, { loadPlan, snapshot: snapshotPlan });
 
 module.exports = { plansRouter };

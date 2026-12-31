@@ -14,6 +14,8 @@ const PERMISSIONS = [
   ['budget_adjustment.view', 'Điều chỉnh', 'Xem đề nghị điều chỉnh', true],
   ['budget_adjustment.create', 'Điều chỉnh', 'Lập đề nghị điều chỉnh', true],
   ['budget_adjustment.approve', 'Điều chỉnh', 'Duyệt đề nghị điều chỉnh', true],
+  ['budget_package.manage', 'Ngân sách', 'Lập gói ngân sách trình cấp cao', true],
+  ['budget_package.decide', 'Ngân sách', 'Ghi nhận quyết định CEO, HĐQT, ĐHĐCĐ', true],
   ['budget_cycle.manage', 'Ngân sách', 'Quản lý kỳ ngân sách, nạp thực chi', true],
   ['budget_control.view', 'Ngân sách', 'Xem Budget Control', true],
   ['budget_ledger.view', 'Ngân sách', 'Xem sổ biến động', true],

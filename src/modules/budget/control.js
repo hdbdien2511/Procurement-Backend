@@ -31,12 +31,18 @@ controlRouter.get(
               (SELECT budget_level FROM public_cost_codes WHERE code = l.cost_code) AS "budgetLevel",
               COALESCE(SUM(CASE WHEN g.type IN ('APPROVE','ADJUST_IN') THEN g.amount
                                 WHEN g.type = 'ADJUST_OUT' THEN -g.amount END), 0)::float8 AS budget,
+              -- Số gốc giữ nguyên; thay đổi trong năm tách theo loại đề nghị.
+              COALESCE(SUM(CASE WHEN g.type = 'APPROVE' THEN g.amount END), 0)::float8 AS original,
+              COALESCE(SUM(CASE WHEN a.type = 'SUPPLEMENT' THEN (CASE g.type WHEN 'ADJUST_IN' THEN g.amount WHEN 'ADJUST_OUT' THEN -g.amount END) END), 0)::float8 AS supplement,
+              COALESCE(SUM(CASE WHEN a.type = 'TRANSFER' THEN (CASE g.type WHEN 'ADJUST_IN' THEN g.amount WHEN 'ADJUST_OUT' THEN -g.amount END) END), 0)::float8 AS transfer,
+              COALESCE(SUM(CASE WHEN a.type = 'ADJUST' THEN (CASE g.type WHEN 'ADJUST_IN' THEN g.amount WHEN 'ADJUST_OUT' THEN -g.amount END) END), 0)::float8 AS adjust,
               COALESCE(SUM(CASE WHEN g.type = 'RESERVE' THEN g.amount
                                 WHEN g.type = 'RELEASE' THEN -g.amount END), 0)::float8 AS reserved,
               COALESCE(SUM(CASE WHEN g.type = 'ACTUAL' THEN g.amount END), 0)::float8 AS actual
        FROM budget_lines l
        JOIN budget_plans p ON p.id = l.plan_id AND p.status = 'ACTIVE'
        LEFT JOIN budget_ledger g ON g.line_id = l.id
+       LEFT JOIN budget_adjustments a ON g.ref_type = 'budget_adjustment' AND a.id::text = g.ref_id::text
        ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
        GROUP BY l.id, p.id
        ORDER BY p.year DESC, p.division, l.cost_code, l.cost_center`,
@@ -48,12 +54,16 @@ controlRouter.get(
     }));
     const totals = rows.reduce(
       (t, x) => ({
+        original: t.original + x.original,
+        supplement: t.supplement + x.supplement,
+        transfer: t.transfer + x.transfer,
+        adjust: t.adjust + x.adjust,
         budget: t.budget + x.budget,
         reserved: t.reserved + x.reserved,
         actual: t.actual + x.actual,
         remaining: t.remaining + x.remaining,
       }),
-      { budget: 0, reserved: 0, actual: 0, remaining: 0 },
+      { original: 0, supplement: 0, transfer: 0, adjust: 0, budget: 0, reserved: 0, actual: 0, remaining: 0 },
     );
     res.json({ rows, totals });
   }),

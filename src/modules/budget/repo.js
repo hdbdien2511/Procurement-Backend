@@ -26,6 +26,25 @@ async function loadLines(c, planId) {
   return r.rows;
 }
 
+async function snapshotPlan(c, planId, userId, reason) {
+  const lines = await loadLines(c, planId);
+  await c.query(
+    `INSERT INTO budget_plan_versions (plan_id, version, reason, lines, total, created_by)
+     VALUES ($1, (SELECT COALESCE(MAX(version), 0) + 1 FROM budget_plan_versions WHERE plan_id = $1), $2, $3, $4, $5)`,
+    [planId, reason, JSON.stringify(lines), lines.reduce((s, l) => s + l.amount, 0), userId],
+  );
+}
+
+// Số đã trình cấp cao không được đổi cho đến khi bị từ chối.
+async function assertNotPackaged(c, planId) {
+  const found = (await c.query(
+    `SELECT version FROM budget_packages
+     WHERE status IN ('PENDING','APPROVED') AND snapshot @> jsonb_build_array(jsonb_build_object('planId', $1::int))`,
+    [planId],
+  )).rows[0];
+  if (found) throw new HttpError(409, 'IN_PACKAGE', `Phiếu đang nằm trong gói trình v${found.version}, không sửa được.`);
+}
+
 const editorIds = (c, planId) => actorsOf(c, 'budget_plan', planId, EDIT_ACTIONS);
 
 // Người không được tự duyệt. Phiếu do phát hành kỳ tạo ra thì người phát hành không tính là người lập.
@@ -67,4 +86,4 @@ async function assertNotes(c, plan, lines, only) {
   }
 }
 
-module.exports = { EDITABLE, assertNotes, assignmentsOf, comparison, creatorsOf, editorIds, loadLines, loadPlan };
+module.exports = { EDITABLE, assertNotPackaged, snapshotPlan, assertNotes, assignmentsOf, comparison, creatorsOf, editorIds, loadLines, loadPlan };
