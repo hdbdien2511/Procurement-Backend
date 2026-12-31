@@ -151,10 +151,10 @@ test('luồng mặc định hợp lệ, số tiền khác nhau đi các bước 
   assert.equal(buildFlow(steps, 101)[0].kind, 'APPROVE');
 });
 
-test('phiếu dự toán: GĐNV và FAD rà soát, phê duyệt bằng bản ký', () => {
+test('phiếu dự toán: GĐNV, FAD rà soát rồi GĐĐH phê duyệt', () => {
   const flow = buildFlow(defaultSteps('budget_plan'), 1);
   assert.deepEqual(flow.map((s) => [s.role, s.kind, !!s.optional]), [
-    ['BUDGET_OWNER', 'CONTROL', false], ['FAD_BUDGET', 'APPROVE', false],
+    ['BUDGET_OWNER', 'CONTROL', false], ['FAD_BUDGET', 'APPROVE', false], ['GROUP_DIRECTOR', 'APPROVE', true],
   ]);
 });
 

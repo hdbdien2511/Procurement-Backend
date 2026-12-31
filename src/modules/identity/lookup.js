@@ -26,7 +26,8 @@ async function userAccess(c, id) {
 async function usersWithPermission(c, permission) {
   const r = await c.query(
     `SELECT u.id, u.full_name AS "fullName", u.email,
-            COALESCE((SELECT array_agg(role_code) FROM user_roles WHERE user_id = u.id), '{}') AS roles
+            COALESCE((SELECT array_agg(role_code) FROM user_roles WHERE user_id = u.id), '{}') AS roles,
+            COALESCE((SELECT array_agg(division) FROM user_scopes WHERE user_id = u.id), '{}') AS divisions
      FROM users u
      WHERE u.active AND EXISTS (
        SELECT 1 FROM user_roles ur JOIN roles r ON r.code = ur.role_code JOIN role_permissions p ON p.role_code = r.code

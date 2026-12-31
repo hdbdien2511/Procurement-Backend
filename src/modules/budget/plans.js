@@ -1,6 +1,6 @@
 const { Router } = require('express');
 const { z } = require('zod');
-const { actorsOf, audit } = require('../audit/index');
+const { audit } = require('../audit/index');
 const { EXPENSE_TYPES, activeCodes, createCodes, fillBudgetLevel, knownCodes, activeRates, priceLine } = require('../catalog/index');
 const { assertViewDivision, assertWriteDivision, authenticate, can, requirePermission, viewDivisions } = require('../identity/index');
 const { pool, tx } = require('../../shared/db');
@@ -12,16 +12,18 @@ const { rolesWithPermission } = require('../identity/index');
 const { flowContext } = require('./context');
 const { assertLines } = require('./lines');
 const { codeErrors, lineKey, missingCodes, sumMonths, planSlot } = require('./validate');
-const { replaceReturned } = require('./records');
+const { planInSlot, replaceReturned } = require('./records');
 const { registerSigning, signerInfo, signingInfo } = require('./signing');
 const { registerExternal } = require('./external');
+const { registerAssignments } = require('./assignments');
+const { EDITABLE, assertNotes, assignmentsOf, comparison, creatorsOf, editorIds, loadLines, loadPlan } = require('./repo');
+const { inScope, restrictionOf } = require('./scope');
 
 const plansRouter = Router();
 plansRouter.use(authenticate);
 
 // Mẫu ngân sách dùng mã có dấu chấm, ví dụ SW_1.1.
 const CODE_PATTERN = /^[A-Z0-9][A-Z0-9_.-]{0,29}$/;
-const EDIT_ACTIONS = ['PLAN_CREATE', 'PLAN_CLONE', 'PLAN_IMPORT', 'PLAN_UPDATE', 'PLAN_SUBMIT'];
 
 const lineSchema = z.object({
   costCode: z.string().min(1),
@@ -32,6 +34,7 @@ const lineSchema = z.object({
   expenseType: z.enum(EXPENSE_TYPES).nullish(),
   months: z.array(z.number().min(0).max(1e15)).length(12).nullish(),
   attributes: z.record(z.string().max(500)).nullish(),
+  justification: z.string().max(2000).nullish(),
 });
 
 const planSchema = z.object({
@@ -48,32 +51,12 @@ async function insertLines(c, planId, lines) {
     const l = priceLine(rates, line.months ? { ...line, amount: sumMonths(line.months) } : line);
     if (!l) throw new HttpError(400, 'INVALID_CURRENCY', `Dòng ${i + 1}: loại tiền ${line.currency} không có hoặc đã ngừng dùng.`);
     await c.query(
-      `INSERT INTO budget_lines (plan_id, cost_code, cost_center, project_code, amount, currency, fx_rate, original_amount, expense_type, monthly, attributes)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8, COALESCE($9::text, (SELECT expense_type FROM public_cost_codes WHERE code = $2)), $10, $11)`,
+      `INSERT INTO budget_lines (plan_id, cost_code, cost_center, project_code, amount, currency, fx_rate, original_amount, expense_type, monthly, attributes, justification)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8, COALESCE($9::text, (SELECT expense_type FROM public_cost_codes WHERE code = $2)), $10, $11, $12)`,
       [planId, l.costCode, l.costCenter, l.projectCode || null, l.amount, l.currency, l.fxRate, l.originalAmount, l.expenseType || null,
-        l.months || null, JSON.stringify(l.attributes || {})],
+        l.months || null, JSON.stringify(l.attributes || {}), l.justification?.trim() || null],
     );
   }
-}
-
-async function loadPlan(c, id, forUpdate = false) {
-  const r = await c.query(`SELECT * FROM budget_plans WHERE id = $1${forUpdate ? ' FOR UPDATE' : ''}`, [id]);
-  if (!r.rows[0]) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy phiếu dự toán.');
-  return r.rows[0];
-}
-
-async function loadLines(c, planId) {
-  const r = await c.query(
-    `SELECT id, cost_code AS "costCode", cost_center AS "costCenter", project_code AS "projectCode",
-            amount::float8 AS amount, currency, fx_rate::float8 AS "fxRate", original_amount::float8 AS "originalAmount",
-            expense_type AS "expenseType", monthly::float8[] AS months, attributes,
-            (SELECT name FROM public_cost_codes WHERE code = cost_code) AS "costName",
-            (SELECT budget_level FROM public_cost_codes WHERE code = cost_code) AS "budgetLevel",
-            (SELECT consult_group FROM public_cost_codes WHERE code = cost_code) AS "consultGroup"
-     FROM budget_lines WHERE plan_id = $1 ORDER BY id`,
-    [planId],
-  );
-  return r.rows;
 }
 
 async function snapshot(c, planId, userId, reason) {
@@ -84,8 +67,6 @@ async function snapshot(c, planId, userId, reason) {
     [planId, reason, JSON.stringify(lines), lines.reduce((s, l) => s + l.amount, 0), userId],
   );
 }
-
-const editorIds = (c, planId) => actorsOf(c, 'budget_plan', planId, EDIT_ACTIONS);
 
 async function freeSlot(c, year, division, userId) {
   const id = await replaceReturned(c, year, division);
@@ -104,6 +85,7 @@ function planDto(p) {
     flow: p.flow || [],
     stepIndex: p.step_index,
     note: p.note,
+    revision: p.revision,
     createdBy: p.created_by,
     createdAt: p.created_at,
     submittedAt: p.submitted_at,
@@ -143,9 +125,9 @@ plansRouter.get(
     for (const p of r.rows) {
       // Chờ bạn xử lý: đến lượt rà soát, hoặc chờ bạn đính bản ký.
       const signing = p.status === 'CHO_KY' && (await signingInfo(p, user)).canUploadSigned;
-      const confirming = p.status === 'PENDING' && !externalBlock(p.flow, p.step_index, user, { creatorIds: [p.created_by], division: p.division, phase: 'confirm' });
+      const confirming = p.status === 'PENDING' && !externalBlock(p.flow, p.step_index, user, { creatorIds: p.from_cycle ? [] : [p.created_by], division: p.division, phase: 'confirm' });
       const canDecide = confirming || signing || (p.status === 'PENDING' && !blockReason(p.flow, p.step_index, user, {
-        creatorIds: [p.created_by, ...(await editorIds(pool, p.id))], division: p.division, type: 'budget_plan',
+        creatorIds: await creatorsOf(pool, p), division: p.division, type: 'budget_plan',
       }));
       items.push({ ...planDto(p), total: p.total, canDecide });
     }
@@ -305,9 +287,12 @@ plansRouter.get(
     const lines = await loadLines(pool, id);
     const approvals = await history(pool, 'budget_plan', id);
     const editors = await editorIds(pool, id);
+    const creatorIds = await creatorsOf(pool, plan);
+    const assignments = await assignmentsOf(pool, id);
+    const mine = restrictionOf(assignments, user);
     const code = plan.status === 'PENDING'
       ? blockReason(plan.flow, plan.step_index, user, {
-        creatorIds: [plan.created_by, ...editors], division: plan.division, type: 'budget_plan',
+        creatorIds, division: plan.division, type: 'budget_plan',
       })
       : 'BAD_STATE';
     const versions = (await pool.query(
@@ -319,11 +304,15 @@ plansRouter.get(
     res.json({
       ...planDto(plan), versions, lines, approvals, editorIds: editors,
       createdByName: creator ? creator.fullName.replace(/\s*\(.*\)$/, '') : null,
+      assignments,
+      // null: được sửa cả phiếu; ngược lại là danh sách việc của chính người xem.
+      myAssignments: mine,
+      comparison: await comparison(pool, plan, lines),
       canDecide: !code,
       failActions: code ? [] : ['RETURN', 'REJECT'].filter((d) => failAllowed(plan.flow[plan.step_index], d)),
       blockedMessage: plan.status === 'PENDING' && code ? MESSAGES[code] : null,
       external: plan.status === 'PENDING'
-        ? await externalInfo(pool, plan.flow, plan.step_index, user, { creatorIds: [plan.created_by, ...editors], division: plan.division })
+        ? await externalInfo(pool, plan.flow, plan.step_index, user, { creatorIds, division: plan.division })
         : null,
       ...(await signingInfo(plan, user)),
     });
@@ -345,7 +334,7 @@ plansRouter.get(
     const id = z.coerce.number().int().parse(req.params.id);
     const plan = await loadPlan(pool, id);
     if (!isNamed(plan.flow, req.user)) assertViewDivision(req.user, plan.division);
-    const creatorIds = [plan.created_by, ...(await editorIds(pool, id))];
+    const creatorIds = await creatorsOf(pool, plan);
     const preview = ['DRAFT', 'RETURNED'].includes(plan.status);
     let flow = plan.flow;
     let problem = null;
@@ -375,25 +364,53 @@ plansRouter.get(
   }),
 );
 
+// Người được giao việc chỉ thay được dòng trong phần mình; dòng khác giữ nguyên.
+async function saveScoped(c, plan, mine, lines) {
+  const open = mine.filter((x) => !x.submittedAt);
+  if (!mine.length) throw new HttpError(403, 'OUT_OF_SCOPE', 'Bạn chưa được giao phần nào của phiếu này.');
+  if (!open.length) throw new HttpError(409, 'SUBMITTED', 'Bạn đã nộp phần của mình, không sửa được cho đến khi bị trả lại.');
+  const levels = new Map((await c.query('SELECT code, budget_level FROM public_cost_codes')).rows.map((r) => [r.code, r.budget_level]));
+  const outside = lines.findIndex((l) => !inScope(open, { costCode: l.costCode, budgetLevel: levels.get(l.costCode) }));
+  if (outside >= 0) {
+    throw new HttpError(403, 'OUT_OF_SCOPE', `Dòng ${outside + 1}: mã chi phí ${lines[outside].costCode} không thuộc phần bạn được giao.`);
+  }
+  await assertLines(c, plan.division, lines);
+  const replaced = (await loadLines(c, plan.id)).filter((l) => inScope(open, l)).map((l) => l.id);
+  await c.query('DELETE FROM budget_lines WHERE id = ANY($1)', [replaced]);
+  await insertLines(c, plan.id, lines);
+}
+
 plansRouter.put(
   '/:id',
   requirePermission('budget_plan.edit'),
   h(async (req, res) => {
     const user = req.user;
     const id = z.coerce.number().int().parse(req.params.id);
-    const body = planSchema.omit({ year: true, division: true }).parse(req.body);
+    const body = planSchema.omit({ year: true, division: true })
+      .extend({ lines: z.array(lineSchema), revision: z.number().int().optional() })
+      .parse(req.body);
     await tx(async (c) => {
       const plan = await loadPlan(c, id, true);
       assertWriteDivision(user, plan.division);
-      if (!['DRAFT', 'RETURNED'].includes(plan.status)) {
+      if (!EDITABLE.includes(plan.status)) {
         throw new HttpError(409, 'LOCKED', 'Phiếu đã gửi duyệt hoặc đang hiệu lực, không thể sửa.');
       }
       const before = await loadLines(c, id);
-      await assertLines(c, plan.division, body.lines);
-      await c.query('DELETE FROM budget_lines WHERE plan_id = $1', [id]);
-      await insertLines(c, id, body.lines);
-      await c.query('UPDATE budget_plans SET note = $2 WHERE id = $1', [id, body.note || null]);
-      await audit(c, user.id, 'PLAN_UPDATE', 'budget_plan', id, { lines: before }, body);
+      const mine = restrictionOf(await assignmentsOf(c, id), user);
+      if (mine) {
+        await saveScoped(c, plan, mine, body.lines);
+      } else {
+        if (body.revision !== undefined && body.revision !== plan.revision) {
+          throw new HttpError(409, 'STALE', 'Phiếu vừa được người khác sửa. Tải lại trang rồi nhập lại phần thay đổi.');
+        }
+        if (!body.lines.length) throw new HttpError(400, 'NO_LINES', 'Phiếu cần ít nhất một dòng dự toán.');
+        await assertLines(c, plan.division, body.lines);
+        await c.query('DELETE FROM budget_lines WHERE plan_id = $1', [id]);
+        await insertLines(c, id, body.lines);
+        await c.query('UPDATE budget_plans SET note = $2 WHERE id = $1', [id, body.note || null]);
+      }
+      await c.query('UPDATE budget_plans SET revision = revision + 1 WHERE id = $1', [id]);
+      await audit(c, user.id, 'PLAN_UPDATE', 'budget_plan', id, { lines: before }, { note: body.note, lines: await loadLines(c, id) });
     });
     res.json({ ok: true });
   }),
@@ -410,6 +427,10 @@ plansRouter.delete(
       assertWriteDivision(user, plan.division);
       if (!['DRAFT', 'RETURNED'].includes(plan.status)) {
         throw new HttpError(409, 'LOCKED', 'Chỉ xóa được phiếu nháp hoặc bị trả lại.');
+      }
+      if (restrictionOf(await assignmentsOf(c, id), user)) throw new HttpError(403, 'OUT_OF_SCOPE', 'Phiếu đã giao việc, chỉ người giao việc xóa được.');
+      if ((await c.query('SELECT 1 FROM budget_attachments WHERE plan_id = $1 LIMIT 1', [id])).rowCount) {
+        throw new HttpError(409, 'HAS_HISTORY', 'Phiếu đã có tệp đính kèm, không xóa được. Nhờ ADMIN hủy hồ sơ.');
       }
       if ((await c.query('SELECT 1 FROM budget_plan_versions WHERE plan_id = $1 LIMIT 1', [id])).rowCount) {
         throw new HttpError(409, 'HAS_HISTORY', 'Phiếu đã có lịch sử phiên bản, không xóa được. Nhờ ADMIN hủy hồ sơ.');
@@ -436,11 +457,15 @@ plansRouter.post(
       const lines = await loadLines(c, id);
       if (!lines.length) throw new HttpError(400, 'NO_LINES', 'Phiếu chưa có dòng dự toán.');
       await assertLines(c, plan.division, lines);
+      if (restrictionOf(await assignmentsOf(c, id), user)) {
+        throw new HttpError(403, 'OUT_OF_SCOPE', 'Bạn chỉ nộp được phần mình được giao. GĐNV/TPNV gửi duyệt cả phiếu.');
+      }
+      await assertNotes(c, plan, lines);
       const context = await flowContext(c, {
         division: plan.division,
         amount: lines.reduce((sum, l) => sum + l.amount, 0),
         lines,
-        creatorIds: [plan.created_by, user.id, ...(await editorIds(c, id))],
+        creatorIds: [user.id, ...(await creatorsOf(c, plan))],
       });
       const options = await getPlanOptions(c, context);
       const blocked = await submitBlock(c, options, user);
@@ -475,7 +500,7 @@ plansRouter.post(
     const status = await tx(async (c) => {
       const plan = await loadPlan(c, id, true);
       if (plan.status !== 'PENDING') throw new HttpError(409, 'BAD_STATE', 'Phiếu không ở trạng thái chờ duyệt.');
-      const creatorIds = [plan.created_by, ...(await editorIds(c, id))];
+      const creatorIds = await creatorsOf(c, plan);
       const amount = body.decision === 'APPROVE' ? (await loadLines(c, id)).reduce((sum, l) => sum + l.amount, 0) : undefined;
       const onBehalfOf = assertCanDecide(plan.flow, plan.step_index, user, {
         creatorIds, division: plan.division, type: 'budget_plan', amount,
@@ -508,6 +533,8 @@ plansRouter.post(
       } else {
         await snapshot(c, id, user.id, body.comment.trim());
         await c.query('UPDATE budget_plans SET status = $2 WHERE id = $1', [id, next]);
+        // Trả lại thì chuyên viên sửa được phần mình.
+        await c.query('UPDATE budget_assignments SET submitted_at = NULL WHERE plan_id = $1', [id]);
       }
       await audit(c, user.id, `PLAN_${body.decision}`, 'budget_plan', id, { status: plan.status }, { status: next, step, onBehalfOf });
       return next;
@@ -573,11 +600,11 @@ plansRouter.post(
         groups.get(group).total += priced ? priced.amount : 0;
       });
       for (const g of groups.values()) {
-        const r = await c.query('SELECT id, status FROM budget_plans WHERE year = $1 AND division = $2 AND status <> \'CANCELLED\'', [g.year, g.division]);
-        const slot = planSlot(r.rows[0]);
-        if (slot === 'replace') g.replaces = r.rows[0].id;
+        const existing = await planInSlot(c, g.year, g.division);
+        const slot = planSlot(existing);
+        if (slot === 'replace') g.replaces = existing.id;
         else if (slot === 'taken') {
-          errors.push({ row: null, message: `Phòng ban ${g.division} đã có phiếu năm ${g.year} (phiếu #${r.rows[0].id})` });
+          errors.push({ row: null, message: `Phòng ban ${g.division} đã có phiếu năm ${g.year} (phiếu #${existing.id})` });
         }
       }
       const plans = [...groups.values()].map((g) => ({
@@ -608,7 +635,8 @@ plansRouter.post(
   }),
 );
 
-registerExternal(plansRouter, { loadPlan, editorIds });
+registerExternal(plansRouter);
+registerAssignments(plansRouter);
 registerSigning(plansRouter, { loadPlan, snapshot });
 
 module.exports = { plansRouter };

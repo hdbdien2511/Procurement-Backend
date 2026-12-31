@@ -39,11 +39,13 @@ const reviewStep = (part, role, slaDays) => ({
 });
 
 function defaultSteps(type, adHocThreshold) {
-  const step = (id, name, role, kind, minAmount = null) => ({ id, name, role, kind, minAmount });
+  const step = (id, name, role, kind, minAmount = null, extra = {}) => ({ id, name, role, kind, minAmount, ...extra });
   return {
     budget_plan: [
       step('s1', 'GĐNV review', 'BUDGET_OWNER', 'CONTROL'),
       step('s2', 'FAD review', 'FAD_BUDGET', 'APPROVE'),
+      // Khối không có GĐĐH thì FAD rà soát đạt là đã duyệt.
+      step('s3', 'GĐĐH Khối phê duyệt', 'GROUP_DIRECTOR', 'APPROVE', null, { optional: true }),
     ],
     budget_adjustment: [step('s1', 'FAD ngân sách duyệt', 'FAD_BUDGET', 'APPROVE')],
     supplier: [
@@ -179,6 +181,9 @@ const EXTERNAL_TYPES = ['budget_plan', ...REVIEW_TYPES];
 // Vai trò xem mọi Phòng ban, dùng khi người gọi không truyền user.globalRoles.
 const DEFAULT_GLOBAL_ROLES = ['FAD_BUDGET', 'APPROVER', 'EXECUTIVE'];
 
+// GĐNV/TPNV có quyền quyết định số của đơn vị: tự nhập vẫn tự xác nhận bước của mình rồi gửi FAD.
+const selfAllowed = (type, step) => type === 'budget_plan' && step.role === 'BUDGET_OWNER' && step.kind === 'CONTROL';
+
 /*
  * Xét người dùng với bước hiện tại, theo vai trò của chính họ rồi đến các ủy quyền họ nhận.
  * ctx: {creatorIds, division, type, amount}. Chỉ truyền amount khi phê duyệt: trả lại hay từ chối không bị hạn mức chặn.
@@ -208,7 +213,7 @@ function evaluate(flow, index, user, { creatorIds, division, type, amount }) {
     const people = from === null ? [user.id] : [user.id, from];
     let code = null;
     if (division && !global && !divisions.includes(division)) code = 'FORBIDDEN_SCOPE';
-    else if (people.some((p) => creatorIds.includes(p))) code = 'SELF_APPROVAL';
+    else if (!selfAllowed(type, step) && people.some((p) => creatorIds.includes(p))) code = 'SELF_APPROVAL';
     else if (flow.slice(0, index).some((s) => people.includes(s.actorId) || people.includes(s.onBehalfOf))) code = 'ALREADY_APPROVED';
     else if (limit !== undefined && limit !== null && amount > limit) code = 'OVER_LIMIT';
     if (!code) return { code: null, onBehalfOf: from };
@@ -277,5 +282,5 @@ const externalNote = (e) => `Ký ngoài hệ thống. Người ký: ${e.signer},
 
 module.exports = {
   EXTERNAL_TYPES, confirmExternal, externalBlock, externalNote, setExternal, APPROVER_ROLES, DEFAULT_SLA_DAYS, MESSAGES, REVIEW_TYPES, FAIL_MODES, failAllowed, permType, SCOPED_TYPES, SCOPE_TYPES, STEP_KINDS,
-  REVIEW_PARTS, isNamed, namedIds, addWorkingDays, advance, blockReason, buildFlow, defaultSteps, evaluate, pickTemplate, planOptions, stamp, validateSteps, withKinds,
+  REVIEW_PARTS, isNamed, namedIds, addWorkingDays, advance, blockReason, buildFlow, defaultSteps, evaluate, pickTemplate, planOptions, selfAllowed, stamp, validateSteps, withKinds,
 };

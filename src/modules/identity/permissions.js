@@ -7,6 +7,7 @@ const ADMIN = 'ADMIN';
 const PERMISSIONS = [
   ['budget_plan.view', 'Ngân sách', 'Xem phiếu dự toán', true],
   ['budget_plan.edit', 'Ngân sách', 'Lập, sửa, gửi, xóa phiếu', true],
+  ['budget_plan.assign', 'Ngân sách', 'Giao Main Item, mã chi phí cho chuyên viên', true],
   ['budget_plan.import', 'Ngân sách', 'Nạp ngân sách từ file', true],
   ['budget_plan.approve', 'Ngân sách', 'Duyệt phiếu dự toán', true],
   ['budget_plan.apply', 'Ngân sách', 'Áp dụng chính thức, mở điều chỉnh', true],

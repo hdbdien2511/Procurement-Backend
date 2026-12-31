@@ -18,13 +18,22 @@ async function cancelRecord(c, type, id, reason) {
   return row.status;
 }
 
+// Phiếu chưa hủy của Phòng ban trong năm. empty: phiếu trống do phát hành kỳ tạo ra, chưa giao việc, chưa có tệp.
+async function planInSlot(c, year, division, forUpdate = false) {
+  return (await c.query(
+    `SELECT p.id, p.status, (p.from_cycle AND p.status = 'DRAFT'
+        AND NOT EXISTS (SELECT 1 FROM budget_lines WHERE plan_id = p.id)
+        AND NOT EXISTS (SELECT 1 FROM budget_assignments WHERE plan_id = p.id)
+        AND NOT EXISTS (SELECT 1 FROM budget_attachments WHERE plan_id = p.id)) AS empty
+     FROM budget_plans p WHERE p.year = $1 AND p.division = $2 AND p.status <> 'CANCELLED'${forUpdate ? ' FOR UPDATE OF p' : ''}`,
+    [year, division],
+  )).rows[0];
+}
+
 // Mỗi Phòng ban một phiếu còn hiệu lực mỗi năm. Phiếu bị trả lại thì được thay bằng phiếu mới: chuyển Đã hủy, vẫn giữ để tra cứu.
 // Trả về id phiếu bị thay, hoặc null nếu chưa có phiếu nào.
 async function replaceReturned(c, year, division) {
-  const row = (await c.query(
-    "SELECT id, status FROM budget_plans WHERE year = $1 AND division = $2 AND status <> 'CANCELLED' FOR UPDATE",
-    [year, division],
-  )).rows[0];
+  const row = await planInSlot(c, year, division, true);
   const slot = planSlot(row);
   if (slot === 'free') return null;
   if (slot === 'taken') {
@@ -51,4 +60,4 @@ async function runningFlows(c) {
   return [...plans, ...adjustments];
 }
 
-module.exports = { RECORD_TYPES: Object.keys(TYPES), cancelRecord, replaceReturned, runningFlows };
+module.exports = { RECORD_TYPES: Object.keys(TYPES), cancelRecord, planInSlot, replaceReturned, runningFlows };

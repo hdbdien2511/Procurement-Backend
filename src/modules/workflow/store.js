@@ -1,7 +1,7 @@
 const { config } = require('../../shared/config');
 const { HttpError } = require('../../shared/http');
 const { roleHolders } = require('../identity/index');
-const { MESSAGES, buildFlow, defaultSteps, evaluate, pickTemplate, planOptions, stamp, withKinds } = require('./engine');
+const { MESSAGES, buildFlow, defaultSteps, evaluate, pickTemplate, planOptions, selfAllowed, stamp, withKinds } = require('./engine');
 
 async function listTemplates(c, type) {
   const r = await c.query(
@@ -82,11 +82,11 @@ async function usesRole(c, type, role) {
 }
 
 // Bước nào không có ai ngoài người lập thì bỏ qua (nếu được phép) hoặc chặn gửi.
-async function withApprovers(c, flow, { division, creatorIds = [] }) {
+async function withApprovers(c, flow, { division, creatorIds = [] }, type) {
   const kept = [];
   for (const step of flow) {
     const holders = await roleHolders(c, step.role, step.userId ? null : division);
-    if (holders.some((id) => !creatorIds.includes(id) && (!step.userId || step.userId === id))) kept.push(step);
+    if (holders.some((id) => (selfAllowed(type, step) || !creatorIds.includes(id)) && (!step.userId || step.userId === id))) kept.push(step);
     else if (!step.optional) {
       const where = division ? ` cho Phòng ban ${division}` : '';
       throw new HttpError(409, 'NO_APPROVER', step.userId
@@ -102,7 +102,7 @@ async function startFlow(c, type, context) {
   const ctx = typeof context === 'number' ? { amount: context } : context;
   const template = pickTemplate(await listTemplates(c, type), ctx);
   let flow = buildFlow(template?.steps || fallback(type), ctx);
-  if (ctx.division || ctx.requireHolders) flow = await withApprovers(c, flow, ctx);
+  if (ctx.division || ctx.requireHolders) flow = await withApprovers(c, flow, ctx, type);
   return stamp(flow, 0);
 }
 

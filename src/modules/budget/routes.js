@@ -4,4 +4,5 @@ module.exports = {
   ...require('./adjustments'),
   ...require('./ledger'),
   ...require('./cycles'),
+  ...require('./attachments'),
 };

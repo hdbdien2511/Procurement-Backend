@@ -1,6 +1,7 @@
 const express = require('express');
 const { z } = require('zod');
 const { audit } = require('../audit/index');
+const { announce } = require('../platform/index');
 const { authenticate, requirePermission } = require('../identity/index');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
@@ -61,6 +62,31 @@ cyclesRouter.put('/:id', requirePermission('budget_cycle.manage'), h(async (req,
     await audit(c, req.user.id, 'CYCLE_UPDATE', 'budget_cycle', String(id), old, { status: old.status, deadlines, variancePct: b.variancePct });
   });
   res.json({ id });
+}));
+
+// Phát hành: mỗi Phòng ban trong phạm vi có một phiếu nháp để lập. Phát hành lại chỉ thêm phiếu còn thiếu.
+cyclesRouter.post('/:id/publish', requirePermission('budget_cycle.manage'), h(async (req, res) => {
+  const id = z.coerce.number().int().parse(req.params.id);
+  const created = await tx(async (c) => {
+    const cycle = (await c.query('SELECT year, status, deadlines FROM budget_cycles WHERE id = $1 FOR UPDATE', [id])).rows[0];
+    if (!cycle) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy kỳ ngân sách.');
+    if (cycle.status === 'CLOSED') throw new HttpError(409, 'BAD_STATE', 'Kỳ đã khóa.');
+    const plans = (await c.query(
+      `INSERT INTO budget_plans (year, division, note, created_by, from_cycle)
+       SELECT $1, d.code, $3, $2, true FROM public_divisions d
+       WHERE d.active AND d.budget_control
+         AND NOT EXISTS (SELECT 1 FROM budget_plans p WHERE p.year = $1 AND p.division = d.code AND p.status <> 'CANCELLED')
+       RETURNING id, division`,
+      [cycle.year, req.user.id, `Phát hành kỳ ${cycle.year}`],
+    )).rows;
+    if (cycle.status === 'DRAFT') await c.query("UPDATE budget_cycles SET status = 'OPEN' WHERE id = $1", [id]);
+    await audit(c, req.user.id, 'CYCLE_PUBLISH', 'budget_cycle', String(id), { status: cycle.status }, { status: 'OPEN', plans });
+    const due = cycle.deadlines.departmentSubmit;
+    await announce(c, `Phát hành ngân sách năm ${cycle.year}`,
+      `Phòng ban bắt đầu lập dự toán${due ? `, hạn nộp ${due.split('-').reverse().join('/')}` : ''}.`, req.user.id);
+    return plans.length;
+  });
+  res.json({ created });
 }));
 
 const year = z.coerce.number().int().min(2000).max(2100);

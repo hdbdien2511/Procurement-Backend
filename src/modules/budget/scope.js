@@ -1,0 +1,32 @@
+// Phạm vi được giao và giải trình biến động. Không phụ thuộc DB.
+
+// assignment: {costCode} hoặc {budgetLevel}. line: {costCode, budgetLevel}.
+const inScope = (assignments, line) => assignments.some((a) => (a.costCode ? a.costCode === line.costCode : a.budgetLevel === line.budgetLevel));
+
+// Danh sách việc giới hạn người dùng, hoặc null nếu được sửa cả phiếu:
+// phiếu chưa giao việc, hoặc người dùng là người giao việc, FAD.
+function restrictionOf(assignments, user) {
+  if (!assignments.length) return null;
+  if (['budget_plan.assign', 'budget_plan.apply'].some((p) => user.permissions.includes(p))) return null;
+  return assignments.filter((a) => a.userId === user.id);
+}
+
+// So tổng từng mã chi phí với thực chi năm trước. actuals: Map mã -> số tiền VND.
+function compare(lines, actuals, variancePct) {
+  const planned = new Map();
+  for (const l of lines) planned.set(l.costCode, (planned.get(l.costCode) || 0) + l.amount);
+  return [...planned].map(([costCode, amount]) => {
+    const actual = actuals.get(costCode) || 0;
+    const changePct = actual > 0 ? Math.round(((amount - actual) / actual) * 1000) / 10 : null;
+    // Mã chưa có thực chi là mã mới: luôn phải giải trình.
+    return { costCode, planned: amount, actual, changePct, needsNote: changePct === null || Math.abs(changePct) > variancePct };
+  });
+}
+
+// Số thứ tự (từ 1) các dòng phải giải trình mà còn trống. only: lọc theo phạm vi.
+function missingNotes(lines, rows, only = () => true) {
+  const needed = new Set(rows.filter((r) => r.needsNote).map((r) => r.costCode));
+  return lines.flatMap((l, i) => (needed.has(l.costCode) && only(l) && !l.justification?.trim() ? [i + 1] : []));
+}
+
+module.exports = { compare, inScope, missingNotes, restrictionOf };

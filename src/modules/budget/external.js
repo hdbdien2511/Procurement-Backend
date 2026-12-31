@@ -1,4 +1,5 @@
 // Cấp phê duyệt ký ngoài hệ thống: một người ghi nhận kèm bằng chứng, người thứ hai xác nhận.
+const { creatorsOf, loadPlan } = require('./repo');
 const { z } = require('zod');
 const { audit } = require('../audit/index');
 const { assertViewDivision, requirePermission } = require('../identity/index');
@@ -17,13 +18,12 @@ const recordSchema = z.object({
 });
 const decisionSchema = z.object({ decision: z.enum(['CONFIRM', 'REJECT']), reason: z.string().trim().max(1000).nullish() });
 
-// deps lấy từ plans.js để không require vòng.
-function registerExternal(router, { loadPlan, editorIds }) {
+function registerExternal(router) {
   async function open(c, user, id, phase) {
     const plan = await loadPlan(c, id, true);
     assertViewDivision(user, plan.division);
     if (plan.status !== 'PENDING') throw new HttpError(409, 'BAD_STATE', 'Phiếu không ở trạng thái chờ duyệt.');
-    const creatorIds = [plan.created_by, ...(await editorIds(c, id))];
+    const creatorIds = await creatorsOf(c, plan);
     const code = externalBlock(plan.flow, plan.step_index, user, { creatorIds, division: plan.division, phase });
     if (code) throw new HttpError(code.startsWith('FORBIDDEN') || ['SELF_APPROVAL', 'SAME_PERSON'].includes(code) ? 403 : 409, code, MESSAGES[code]);
     return plan;
