@@ -3,4 +3,5 @@ module.exports = {
   ...require('./deploy-routes'),
   ...require('./feedback-routes'),
   ...require('./monitoring-routes'),
+  ...require('./roadmap-routes'),
 };

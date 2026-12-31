@@ -48,6 +48,7 @@ app.use('/api/currencies', catalog.currencyRouter);
 app.use('/api/feedback', platform.feedbackRouter);
 app.use('/api/deploy', platform.deployRouter);
 app.use('/api/monitoring', platform.monitoringRouter);
+app.use('/api/roadmap', platform.roadmapRouter);
 app.use('/api/catalog', catalog.catalogRouter);
 app.use('/api/budget-plans', budget.plansRouter);
 app.use('/api/budget-control', budget.controlRouter);
