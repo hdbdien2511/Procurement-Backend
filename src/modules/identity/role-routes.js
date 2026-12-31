@@ -70,7 +70,13 @@ rolesRouter.get(
   '/',
   h(async (_req, res) => {
     const r = await pool.query(`${SELECT_ROLES} ORDER BY r.is_system DESC, r.code`);
-    res.json({ roles: r.rows.map(withSystem), permissions: PERMISSIONS });
+    const held = await pool.query(
+      `SELECT ur.role_code AS role, u.id, u.full_name AS "fullName", u.username, u.department, u.active
+         FROM user_roles ur JOIN users u ON u.id = ur.user_id ORDER BY u.full_name`,
+    );
+    const holders = new Map();
+    for (const { role, ...person } of held.rows) holders.set(role, [...(holders.get(role) || []), person]);
+    res.json({ roles: r.rows.map((role) => ({ ...withSystem(role), holders: holders.get(role.code) || [] })), permissions: PERMISSIONS });
   }),
 );
 
