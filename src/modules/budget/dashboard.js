@@ -5,7 +5,9 @@ const { authenticate, can, requirePermission, viewDivisions } = require('../iden
 const { pool } = require('../../shared/db');
 const { h } = require('../../shared/http');
 const { approversOf } = require('./notify');
-const { seesDrafts } = require('./repo');
+const { assignmentsOf, comparison, loadLines, seesDrafts } = require('./repo');
+const { restrictionOf, inScope, missingNotes } = require('./scope');
+const { summarize } = require('./dashboard-rules');
 
 const dashboardRouter = express.Router();
 dashboardRouter.use(authenticate);
@@ -36,7 +38,33 @@ dashboardRouter.get('/', requirePermission('budget_plan.view'), h(async (req, re
   const pack = can(user, 'budget_package.manage', 'budget_package.decide')
     ? (await pool.query('SELECT version, status, level FROM budget_packages WHERE year = $1 ORDER BY version DESC LIMIT 1', [year])).rows[0] || null
     : null;
-  res.json({ cycle, counts, notStarted: divisions.filter((d) => !started.has(d)).sort(), mine, pack });
+  // Số của từng phiếu, giới hạn theo phần được giao.
+  const levels = new Map((await pool.query('SELECT code, budget_level FROM public_cost_codes')).rows.map((r) => [r.code, r.budget_level]));
+  const prior = (await pool.query(
+    'SELECT division, cost_code, month, amount::float8 AS amount FROM budget_actuals WHERE year = $1 AND ($2::text[] IS NULL OR division = ANY($2))',
+    [year - 1, scope],
+  )).rows;
+  const detail = [];
+  for (const p of plans) {
+    const lines = await loadLines(pool, p.id);
+    const assignments = await assignmentsOf(pool, p.id);
+    const restriction = restrictionOf(assignments, user);
+    const seen = (l) => !restriction || inScope(restriction, l);
+    const info = await comparison(pool, { ...p, year }, lines);
+    const files = (await pool.query(
+      `SELECT DISTINCT file_group, cost_code AS "costCode" FROM budget_attachments WHERE plan_id = $1 AND category = 'EVIDENCE'`, [p.id],
+    )).rows;
+    detail.push({
+      id: p.id, division: p.division, status: p.status, lines, restriction,
+      actuals: prior.filter((a) => a.division === p.division)
+        .map((a) => ({ costCode: a.cost_code, budgetLevel: levels.get(a.cost_code), amount: a.amount })),
+      missingNotes: info?.rows ? missingNotes(lines, info.rows, seen).length : 0,
+      evidence: files.filter((f) => !f.costCode || seen({ costCode: f.costCode, budgetLevel: levels.get(f.costCode) })).length,
+      assignments: restriction || assignments,
+    });
+  }
+  const figures = { ...summarize(detail), actualMonths: new Set(prior.map((a) => a.month)).size };
+  res.json({ divisionCount: divisions.length, figures, cycle, counts, notStarted: divisions.filter((d) => !started.has(d)).sort(), mine, pack });
 }));
 
 module.exports = { dashboardRouter };

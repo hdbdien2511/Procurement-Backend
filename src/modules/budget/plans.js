@@ -1,6 +1,6 @@
 const { Router } = require('express');
 const { z } = require('zod');
-const { audit } = require('../audit/index');
+const { audit, entriesOf } = require('../audit/index');
 const { EXPENSE_TYPES, activeCodes, createCodes, fillBudgetLevel, knownCodes, activeRates, priceLine } = require('../catalog/index');
 const { assertViewDivision, assertWriteDivision, authenticate, can, requirePermission, viewDivisions } = require('../identity/index');
 const { pool, tx } = require('../../shared/db');
@@ -18,6 +18,7 @@ const { registerExternal } = require('./external');
 const { registerAssignments } = require('./assignments');
 const { leadersOf, mail, notifyAdjusted, notifyPlan } = require('./notify');
 const { EDITABLE, assertNotPackaged, snapshotPlan, assertNotes, assignmentsOf, comparison, creatorsOf, editorIds, loadLines, loadPlan, assertVisible, seesDrafts, awaitingPublish } = require('./repo');
+const { lineHistory } = require('./history-rules');
 const { inScope, restrictionOf } = require('./scope');
 const { referenceOf } = require('./reference');
 const { worksheetOf } = require('./worksheet');
@@ -393,6 +394,25 @@ plansRouter.get(
         : null,
       ...(await signingInfo(plan, user)),
     });
+  }),
+);
+
+// Giá trị cũ, mới của từng dòng. Người được giao chỉ thấy phần mình.
+plansRouter.get(
+  '/:id/line-history',
+  requirePermission('budget_plan.view'),
+  h(async (req, res) => {
+    const user = req.user;
+    const id = z.coerce.number().int().parse(req.params.id);
+    const plan = await loadPlan(pool, id);
+    if (!isNamed(plan.flow, user)) assertViewDivision(user, plan.division);
+    await assertVisible(pool, user, id);
+    const actions = ['PLAN_UPDATE', 'PLAN_FAD_ADJUST', 'PLAN_IMPORT', ...(seesDrafts(user) ? ['PLAN_DRAFT_UPDATE'] : [])];
+    const history = lineHistory(await entriesOf(pool, 'budget_plan', id, actions), restrictionOf(await assignmentsOf(pool, id), user));
+    const names = new Map((await pool.query(
+      'SELECT id, full_name FROM public_users WHERE id = ANY($1)', [[...new Set(history.map((e) => e.actorId))]],
+    )).rows.map((u) => [u.id, u.full_name.replace(/\s*\(.*\)$/, '')]));
+    res.json(history.map(({ actorId, ...e }) => ({ ...e, actorName: names.get(actorId) || null })));
   }),
 );
 

@@ -7,6 +7,7 @@ const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
 const { EDITABLE, assertNotes, assignmentsOf, loadLines, loadPlan } = require('./repo');
 const { inScope } = require('./scope');
+const { leadersOf, mail } = require('./notify');
 
 const idOf = (value) => z.coerce.number().int().positive().parse(value);
 
@@ -34,6 +35,7 @@ const findAssignment = async (c, planId, id) => {
 };
 
 const scopeName = (a) => a.costCode || a.budgetLevel;
+const day = (s) => s.split('-').reverse().join('/');
 
 function registerAssignments(router) {
   router.get('/:id/assignees', requirePermission('budget_plan.assign'), h(async (req, res) => {
@@ -59,6 +61,11 @@ function registerAssignments(router) {
       );
       await audit(c, req.user.id, 'PLAN_ASSIGN', 'budget_plan', id, null, body);
       await announce(c, `Được giao lập ngân sách năm ${plan.year}`, `Phiếu #${id}, phần ${body.costCode || body.budgetLevel}.`, req.user.id);
+      await mail(c, [body.userId], {
+        subject: `Bạn được giao lập ngân sách ${plan.division} năm ${plan.year}`,
+        body: `Phần được giao: ${body.costCode || body.budgetLevel}.${body.dueAt ? ` Hạn nộp: ${day(body.dueAt)}.` : ''}`,
+        path: `/plans/${id}`,
+      });
     });
     res.status(201).json({ ok: true });
   }));
@@ -87,6 +94,11 @@ function registerAssignments(router) {
       await assertNotes(c, plan, lines, (l) => inScope([a], l));
       await c.query('UPDATE budget_assignments SET submitted_at = now() WHERE id = $1', [a.id]);
       await audit(c, req.user.id, 'PLAN_PART_SUBMIT', 'budget_plan', id, null, { scope: scopeName(a) });
+      await mail(c, (await leadersOf(c, [plan.division])).filter((u) => u !== req.user.id), {
+        subject: `${a.userName} đã nộp phần ${scopeName(a)}, ngân sách ${plan.division} năm ${plan.year}`,
+        body: `Phiếu #${id} có phần chờ bạn rà soát.`,
+        path: `/plans/${id}`,
+      });
     });
     res.json({ ok: true });
   }));
@@ -101,6 +113,11 @@ function registerAssignments(router) {
       if (!a.submittedAt) throw new HttpError(409, 'BAD_STATE', 'Phần này chưa nộp.');
       await c.query('UPDATE budget_assignments SET submitted_at = NULL WHERE id = $1', [a.id]);
       await audit(c, req.user.id, 'PLAN_PART_RETURN', 'budget_plan', id, { scope: scopeName(a) }, { reason });
+      await mail(c, [a.userId], {
+        subject: `Trả lại phần ${scopeName(a)}, ngân sách ${plan.division} năm ${plan.year}`,
+        body: `Lý do: ${reason}`,
+        path: `/plans/${id}`,
+      });
     });
     res.json({ ok: true });
   }));

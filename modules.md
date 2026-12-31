@@ -8,7 +8,7 @@ Một ứng dụng, một PostgreSQL, chia module theo nghiệp vụ. `test/modu
 
 | Module | Phân hệ | Bảng | Cổng cho module khác (`index.js`) |
 | :--- | :--- | :--- | :--- |
-| `audit` | M0 | `audit_log` | `audit`, `actorsOf`, `hasActivity` |
+| `audit` | M0 | `audit_log` | `audit`, `actorsOf`, `entriesOf`, `hasActivity` |
 | `identity` | M0 | `users`, `roles`, `user_roles`, `user_scopes`, `role_permissions`, `approval_limits`, `delegations`, `revoked_tokens` | xác thực, quyền, phạm vi, `businessUsers`, `rolesWithPermission` |
 | `catalog` | M0 | `divisions`, `cost_codes`, `cost_centers`, `projects`, `division_cost_codes`, `division_groups`, `currencies` | `activeCodes`, `knownCodes`, `createCodes`, `fillBudgetLevel`, `activeRates`, `priceLine` |
 | `workflow` | M0 | `workflows`, `approvals` | `startFlow`, `advance`, `assertCanDecide`, `record`, `history`, `getOptions`, `previewSteps` |
