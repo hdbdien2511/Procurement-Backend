@@ -50,7 +50,7 @@ test('SUPER_ADMIN chỉ có việc CNTT', () => {
     'DELETE /api/admin/users/:id', 'DELETE /api/announcements/:id', 'DELETE /api/catalog/groups/:name', 'DELETE /api/feedback/:id',
     'GET /api/admin/users', 'GET /api/audit', 'GET /api/deploy', 'GET /api/monitoring', 'GET /api/review/mail-settings', 'GET /api/roadmap', 'POST /api/admin/users', 'POST /api/admin/users/:id/password',
     'POST /api/announcements', 'POST /api/catalog/groups', 'POST /api/deploy', 'POST /api/feedback/:id/actions', 'POST /api/review/mail-settings/poll', 'POST /api/review/mail-settings/test',
-    'POST /api/review/mail-settings/test-send', 'POST /api/roadmap/marks', 'PUT /api/admin/users/:id', 'PUT /api/announcements/:id', 'PUT /api/feedback/:id',
+    'POST /api/review/mail-settings/test-send', 'POST /api/roadmap/file', 'POST /api/roadmap/marks', 'PUT /api/admin/users/:id', 'PUT /api/announcements/:id', 'PUT /api/feedback/:id',
     'PUT /api/review/mail-settings',
   ]);
 });
