@@ -34,6 +34,11 @@ async function enqueue(c, { to, subject, body, kase = null, auto = false, inRepl
   );
 }
 
+// Thông báo trong app cho module khác; link là đường dẫn mở trong app.
+async function notifyInApp(c, userId, { title, body, link = null }) {
+  await c.query('INSERT INTO review_notifications (user_id, title, body, link) VALUES ($1,$2,$3,$4)', [userId, title, body, link]);
+}
+
 async function toRequester(c, kase, subject, body, extra = {}) {
   await enqueue(c, { to: await userProfile(c, kase.requesterId), subject, body, kase, ...extra });
 }
@@ -62,4 +67,4 @@ async function toReviewers(c, kase, parts, subject, body) {
   }
 }
 
-module.exports = { coordinators, eligibleUsers, enqueue, toRequester, toReviewers };
+module.exports = { coordinators, eligibleUsers, enqueue, notifyInApp, toRequester, toReviewers };

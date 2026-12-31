@@ -2,5 +2,6 @@
 const { currentMailer, runJobs } = require('./jobs');
 const { pollMailIfDue } = require('./mail-poll');
 const { runningFlows } = require('./monitor');
+const { notifyInApp } = require('./notify');
 
-module.exports = { currentMailer, pollMailIfDue, runJobs, runningFlows };
+module.exports = { currentMailer, notifyInApp, pollMailIfDue, runJobs, runningFlows };

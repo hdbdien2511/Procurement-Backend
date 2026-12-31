@@ -7,7 +7,7 @@ const { ANY, wrap } = require('./http');
 function registerNotificationRoutes(router) {
   router.get('/notifications', requirePermission(...ANY), wrap(async (req, res) => {
     const items = (await pool.query(
-      `SELECT id, case_id AS "caseId", title, body, read_at AS "readAt", created_at AS "createdAt"
+      `SELECT id, case_id AS "caseId", title, body, link, read_at AS "readAt", created_at AS "createdAt"
        FROM review_notifications WHERE user_id = $1 ORDER BY id DESC LIMIT 20`,
       [req.user.id],
     )).rows;

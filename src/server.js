@@ -1,6 +1,7 @@
 const { app } = require('./app');
 const { config } = require('./shared/config');
 const budget = require('./modules/budget/index');
+const contracts = require('./modules/contracts/index');
 const platform = require('./modules/platform/index');
 const review = require('./modules/review/index');
 
@@ -16,6 +17,11 @@ setInterval(() => review.pollMailIfDue().catch((e) => console.error('Mail poll f
 setInterval(() => budget.runReminders()
   .then(async () => platform.flushNotices(await review.currentMailer()))
   .catch((e) => console.error('Budget notices failed:', e.message)), 60000);
+
+// Nhắc hạn hợp đồng một lần mỗi ngày.
+setInterval(() => contracts.runReminders()
+  .then(async () => platform.flushNotices(await review.currentMailer()))
+  .catch((e) => console.error('Contract reminders failed:', e.message)), 60000);
 
 app.listen(config.port, () => {
   console.log(`API listening on :${config.port}`);

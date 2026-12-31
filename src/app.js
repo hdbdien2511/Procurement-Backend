@@ -31,6 +31,7 @@ app.use(/^\/api\/budget-plans\/\d+\/(signed-files|external)$/, authenticate, exp
 app.use('/api/budget-actuals', authenticate, express.json({ limit: '10mb' }));
 app.use('/api/budget-attachments', authenticate, express.json({ limit: '70mb' }));
 app.use('/api/budget-packages', authenticate, express.json({ limit: '70mb' }));
+app.use('/api/contracts/import', authenticate, express.json({ limit: '5mb' }));
 app.use(express.json({ limit: '1mb' }));
 
 const { version } = require('./shared/version');

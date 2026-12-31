@@ -1,2 +1,2 @@
-// Cổng giao tiếp của module. Chưa module nào cần gọi vào.
-module.exports = {};
+// Cổng giao tiếp của module.
+module.exports = { ...require('./reminders') };

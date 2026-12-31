@@ -32,7 +32,7 @@ const OWNS = {
     'review_messages', 'review_mail_outbox', 'review_mail_inbound', 'review_mail_settings',
     'review_edit_sessions', 'review_rules',
     'review_outcomes', 'review_rule_dismissed', 'review_negotiations', 'review_notifications', 'review_exports', 'review_settings'],
-  contracts: ['contract_records', 'contract_milestones'],
+  contracts: ['contract_records', 'contract_milestones', 'contract_reminders'],
 };
 const BUSINESS = ['budget', 'suppliers', 'review', 'contracts'];
 // Script vận hành chạy ngoài ứng dụng, được ghi thẳng để nạp dữ liệu ban đầu.
