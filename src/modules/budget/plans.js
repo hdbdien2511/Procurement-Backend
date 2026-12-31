@@ -5,7 +5,7 @@ const { EXPENSE_TYPES, activeCodes, createCodes, fillBudgetLevel, knownCodes, ac
 const { assertViewDivision, assertWriteDivision, authenticate, can, requirePermission, viewDivisions } = require('../identity/index');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
-const { MESSAGES, advance, failAllowed, blockReason, assertCanDecide, startFlow, describeFlow, externalBlock, externalInfo, getPlanOptions, history, planOptions, record, isNamed, namedIds, sendBack, returnTarget } = require('../workflow/index');
+const { MESSAGES, advance, failAllowed, blockReason, assertCanDecide, startFlow, describeFlow, externalBlock, externalInfo, getPlanOptions, history, planOptions, record, isNamed, namedIds, sendBack, returnTarget, adjustStep } = require('../workflow/index');
 const { consolidate } = require('./consolidate');
 const { announce } = require('../platform/index');
 const { rolesWithPermission } = require('../identity/index');
@@ -273,7 +273,7 @@ plansRouter.post(
 // FAD điều chỉnh số để cân đối, bắt buộc ghi chú và giữ phiên bản cũ. Không tính là người lập.
 plansRouter.post(
   '/:id/fad-adjust',
-  requirePermission('budget_plan.apply'),
+  requirePermission('budget_plan.apply', 'budget_plan.approve'),
   h(async (req, res) => {
     const user = req.user;
     const id = z.coerce.number().int().parse(req.params.id);
@@ -285,9 +285,15 @@ plansRouter.post(
     await tx(async (c) => {
       const plan = await loadPlan(c, id, true);
       assertWriteDivision(user, plan.division);
-      const atFad = plan.status === 'PENDING' && plan.flow[plan.step_index]?.role === 'FAD_BUDGET';
-      if (plan.status !== 'APPROVED' && !atFad) {
-        throw new HttpError(409, 'BAD_STATE', 'Chỉ điều chỉnh được phiếu đang chờ FAD rà soát hoặc đã duyệt, chưa áp dụng.');
+      const step = plan.status === 'PENDING' ? plan.flow[plan.step_index] : null;
+      const atStep = adjustStep(step);
+      if (plan.status !== 'APPROVED' && !atStep) {
+        throw new HttpError(409, 'BAD_STATE', 'Chỉ điều chỉnh được phiếu đang ở bước cho phép chỉnh số, hoặc đã duyệt mà chưa áp dụng.');
+      }
+      // Không có quyền áp dụng ngân sách thì phải chính là người đang xử lý bước được chỉnh số.
+      if (!can(user, 'budget_plan.apply')
+        && (!atStep || blockReason(plan.flow, plan.step_index, user, { creatorIds: await creatorsOf(c, plan), division: plan.division, type: 'budget_plan' }))) {
+        throw new HttpError(403, 'FORBIDDEN_ROLE', 'Bạn không được chỉnh số của phiếu này.');
       }
       if (body.revision !== plan.revision) throw new HttpError(409, 'STALE', 'Phiếu vừa được người khác sửa. Tải lại trang rồi nhập lại phần thay đổi.');
       await assertNotPackaged(c, id);

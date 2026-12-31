@@ -1,7 +1,7 @@
 const { config } = require('../../shared/config');
 const { HttpError } = require('../../shared/http');
 const { roleHolders } = require('../identity/index');
-const { MESSAGES, buildFlow, defaultSteps, evaluate, pickTemplate, planOptions, selfAllowed, stamp, withKinds } = require('./engine');
+const { MESSAGES, REVIEW_TYPES, buildFlow, defaultSteps, evaluate, pickTemplate, planOptions, selfAllowed, stamp, withKinds } = require('./engine');
 
 async function listTemplates(c, type) {
   const r = await c.query(
@@ -103,6 +103,10 @@ async function startFlow(c, type, context) {
   const template = pickTemplate(await listTemplates(c, type), ctx);
   let flow = buildFlow(template?.steps || fallback(type), ctx);
   if (ctx.division || ctx.requireHolders) flow = await withApprovers(c, flow, ctx, type);
+  // Mọi bước đều bị điều kiện loại ra thì không để hồ sơ tự qua mà không ai duyệt.
+  if (!flow.length && !REVIEW_TYPES.includes(type)) {
+    throw new HttpError(409, 'NO_STEP', 'Không bước nào trong luồng áp dụng cho hồ sơ này. Nhờ quản trị sửa luồng.');
+  }
   return stamp(flow, 0);
 }
 

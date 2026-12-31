@@ -8,13 +8,13 @@ const check = (steps) => validateSteps('budget_plan', steps, ['FAD_BUDGET'], [])
 test('mặc định duyệt trên hệ thống, không giới hạn vai trò lập', () => {
   assert.equal(planOptions(null).approval, 'SYSTEM');
   assert.equal(planOptions(null).creatorRole, null);
-  assert.ok(check([control], null));
+  assert.equal(check([control]), null);
 });
 
-test('phê duyệt cần một bước Phê duyệt không điều kiện', () => {
-  assert.ok(check([control]));
-  assert.equal(check([control, { ...control, id: 'b', kind: 'APPROVE' }]), null);
-  assert.ok(check([control, { ...control, id: 'b', kind: 'APPROVE', minAmount: 100 }]));
+test('không bắt buộc bước Phê duyệt, luồng rỗng thì không lưu', () => {
+  assert.equal(check([control]), null);
+  assert.equal(check([control, { ...control, id: 'b', kind: 'APPROVE', minAmount: 100 }]), null);
+  assert.ok(check([]));
 });
 
 test('tờ trình, hợp đồng, phụ lục: bước phê duyệt là tùy chọn, được để trống', () => {
@@ -38,7 +38,7 @@ test('rẽ nhánh theo số tiền: hai nhánh bù nhau thì hợp lệ, mỗi h
   const yes = { id: 'y', name: 'Yes', role: 'FAD_BUDGET', kind: 'APPROVE', minAmount: 100 };
   const no = { id: 'n', name: 'No', role: 'FAD_BUDGET', kind: 'APPROVE', minAmount: null, maxAmount: 100 };
   assert.equal(check([yes, no]), null);
-  assert.ok(check([yes, { ...no, maxAmount: 50 }]));
+  // Khoảng ngược thì vẫn chặn.
   assert.ok(check([{ ...yes, maxAmount: 50 }]));
   assert.deepEqual(buildFlow([yes, no], 100).map((s) => s.id), ['n']);
   assert.deepEqual(buildFlow([yes, no], 101).map((s) => s.id), ['y']);

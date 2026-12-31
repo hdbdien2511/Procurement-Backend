@@ -25,14 +25,14 @@ test('điều kiện NEW, nhóm thẩm định và ngưỡng cộng dồn', () =
   assert.deepEqual(ids({ amount: 1, consultGroups: ['HR'] }), ['always']);
 });
 
-test('phải còn một bước Phê duyệt không điều kiện', () => {
+test('bước có điều kiện đều lưu được, dữ liệu sai thì không', () => {
   const check = (list, type = 'budget_adjustment') => validateSteps(type, list, ['FAD_BUDGET'], ['IT']);
   assert.equal(check([step('a', { consultGroup: 'IT', kind: 'CONTROL' }), step('b')]), null);
-  for (const extra of [{ onlyNew: true }, { consultGroup: 'IT' }, { optional: true }]) assert.ok(check([step('a', extra)]));
+  for (const extra of [{ onlyNew: true }, { consultGroup: 'IT' }, { optional: true }]) assert.equal(check([step('a', extra)]), null);
   assert.ok(check([step('a'), step('b', { consultGroup: 'XX' })]));
   assert.ok(check([step('a', { slaDays: 0 })]));
   assert.ok(validateSteps('supplier', [step('a'), step('b', { onlyNew: true })], ['FAD_BUDGET']));
-  assert.ok(validateSteps('budget_plan', [step('a', { kind: 'CONTROL' })], ['FAD_BUDGET']));
+  assert.equal(validateSteps('budget_plan', [step('a', { kind: 'CONTROL' })], ['FAD_BUDGET']), null);
 });
 
 test('hạn xử lý tính theo ngày làm việc giờ Việt Nam', () => {
@@ -66,9 +66,9 @@ test('bước chỉ định người: chỉ người đó hoặc người đư�
   assert.equal(evaluate(flow, 1, stand, ctx).code, 'FORBIDDEN_ROLE');
 });
 
-test('chỉ định người: không trùng giữa các bước, chỉ cho ngân sách', () => {
+test('chỉ định người: chỉ cho ngân sách và hồ sơ rà soát', () => {
   const two = [step('a', { userId: 7 }), step('b', { userId: 7 })];
-  assert.ok(validateSteps('budget_plan', two, ['FAD_BUDGET']));
+  assert.equal(validateSteps('budget_plan', two, ['FAD_BUDGET']), null);
   assert.equal(validateSteps('budget_plan', [two[0], step('b', { userId: 8 })], ['FAD_BUDGET']), null);
   assert.ok(validateSteps('supplier', [step('a', { userId: 7 })], ['FAD_BUDGET']));
 });
@@ -115,4 +115,24 @@ test('nơi trả về đặt sẵn: theo bước đã cấu hình, không còn b
   assert.equal(returnTarget(flow, 4, 2), 2);
   const step = { id: 's1', name: 'A', role: 'FAD_BUDGET', kind: 'APPROVE', minAmount: null };
   assert.match(validateSteps('budget_plan', [{ ...step, returnTo: 's2' }]), /nơi trả về/);
+});
+
+test('công tắc của bước: tự xử lý, duyệt tiếp, chỉnh số, mốc nhắc hạn', () => {
+  const { adjustStep, evaluate, selfAllowed } = require('../src/modules/workflow/engine');
+  const { deadlineKey } = require('../src/modules/budget/reminder-rules');
+  const user = { id: 7, roles: ['FAD_BUDGET', 'BUDGET_OWNER'], divisions: ['ITD'] };
+  const run = (steps, index, creatorIds = [1]) => evaluate(buildFlow(steps, 0), index, user, { creatorIds, division: 'ITD', type: 'budget_plan' }).code;
+  assert.equal(run([step('a')], 0, [7]), 'SELF_APPROVAL');
+  assert.equal(run([step('a', { allowSelf: true })], 0, [7]), null);
+  assert.equal(run([step('a', { role: 'BUDGET_OWNER', kind: 'CONTROL', allowSelf: false })], 0, [7]), 'SELF_APPROVAL');
+  assert.equal(selfAllowed('budget_plan', { role: 'BUDGET_OWNER', kind: 'CONTROL' }), true);
+  const signed = (extra) => [{ role: 'FAD_BUDGET', actorId: 7 }, { role: 'FAD_BUDGET', ...extra }];
+  const ctx = { creatorIds: [], division: 'ITD', type: 'budget_plan' };
+  assert.equal(evaluate(signed({}), 1, user, ctx).code, 'ALREADY_APPROVED');
+  assert.equal(evaluate(signed({ allowRepeat: true }), 1, user, ctx).code, null);
+  assert.equal(adjustStep({ role: 'FAD_BUDGET' }), true);
+  assert.equal(adjustStep({ role: 'FAD_BUDGET', canAdjust: false }), false);
+  assert.equal(adjustStep({ role: 'APPROVER', canAdjust: true }), true);
+  const [kept] = buildFlow([step('a', { deadlineKey: 'groupApproval' })], 0);
+  assert.equal(deadlineKey({ status: 'PENDING', stepIndex: 0, flow: [kept] }), 'groupApproval');
 });

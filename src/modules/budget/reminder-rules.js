@@ -14,7 +14,10 @@ function shouldRemind(deadline, today) {
 // Mốc hạn áp cho một phiếu, theo bước đang chờ.
 function deadlineKey(plan) {
   if (plan.status !== 'PENDING') return 'departmentSubmit';
-  const role = plan.flow?.[plan.stepIndex]?.role;
+  const step = plan.flow?.[plan.stepIndex];
+  // ADMIN đặt mốc theo từng bước; để trống thì suy ra từ vai trò.
+  if (step?.deadlineKey) return step.deadlineKey;
+  const role = step?.role;
   if (role === 'FAD_BUDGET') return 'fadReview';
   if (role === 'GROUP_DIRECTOR') return 'groupApproval';
   return 'departmentSubmit';

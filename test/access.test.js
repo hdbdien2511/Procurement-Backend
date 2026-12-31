@@ -130,10 +130,10 @@ const { APPROVE_TYPES } = require('../src/modules/identity/permissions');
 
 const step = (id, kind, minAmount = null, role = 'FAD_BUDGET') => ({ id, name: id, role, kind, minAmount });
 
-test('luồng phải có bước Phê duyệt áp dụng cho mọi số tiền', () => {
+test('ADMIN tự quyết cấu trúc luồng, chỉ chặn dữ liệu sai', () => {
   assert.equal(validateSteps('budget_plan', [step('a', 'CONTROL'), step('b', 'APPROVE')]), null);
-  assert.ok(validateSteps('budget_adjustment', [step('a', 'CONTROL'), step('b', 'APPROVE', 100)]));
-  assert.ok(validateSteps('budget_adjustment', [step('a', 'CONTROL')]));
+  assert.equal(validateSteps('budget_adjustment', [step('a', 'CONTROL'), step('b', 'APPROVE', 100)]), null);
+  assert.equal(validateSteps('budget_adjustment', [step('a', 'CONTROL')]), null);
   assert.ok(validateSteps('budget_plan', [step('a', undefined)]));
 });
 

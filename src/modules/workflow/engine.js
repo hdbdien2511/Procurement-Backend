@@ -15,7 +15,7 @@ const APPROVER_ROLES = {
 const REVIEW_TYPES = ['to_trinh', 'hop_dong', 'phu_luc'];
 const permType = (type) => (REVIEW_TYPES.includes(type) ? 'review_case' : type);
 
-const MAX_STEPS = 10;
+const MAX_STEPS = 30;
 // Bước Lập là người tạo hồ sơ, không nằm trong cấu hình.
 const STEP_KINDS = ['CONTROL', 'APPROVE'];
 
@@ -24,7 +24,7 @@ const SCOPED_TYPES = ['budget_plan', 'budget_adjustment', ...REVIEW_TYPES];
 const SCOPE_TYPES = ['DEFAULT', 'GROUP', 'DIVISION'];
 // Số ngày làm việc xử lý một bước khi mẫu không khai riêng.
 const DEFAULT_SLA_DAYS = 5;
-const MAX_SLA_DAYS = 60;
+const MAX_SLA_DAYS = 365;
 
 // Cấu hình và hồ sơ cũ chưa có kind: bước cuối, và bước không ngưỡng sau cùng, là Phê duyệt; còn lại là Kiểm soát.
 function withKinds(steps) {
@@ -72,15 +72,8 @@ const failAllowed = (step, decision) => !step?.onFail || step.onFail === 'BOTH' 
 const hasMin = (s) => s.minAmount !== null && s.minAmount !== undefined;
 const hasMax = (s) => s.maxAmount !== null && s.maxAmount !== undefined;
 
-// Luôn có người phê duyệt: một bước Phê duyệt không điều kiện, hoặc cặp nhánh "trên X" và "từ X trở xuống".
-function alwaysApproved(steps) {
-  const plain = steps.filter((s) => s.kind === 'APPROVE' && !s.onlyNew && !s.consultGroup && !s.optional);
-  if (plain.some((s) => !hasMin(s) && !hasMax(s))) return true;
-  return plain.some((a) => hasMin(a) && !hasMax(a)
-    && plain.some((b) => hasMax(b) && !hasMin(b) && b.maxAmount >= a.minAmount));
-}
-
 // Trả về thông báo lỗi, hoặc null nếu cấu hình hợp lệ.
+// Chỉ chặn dữ liệu sai. Luồng thiếu bước Phê duyệt hay chỉ định trùng người thì màn cấu hình cảnh báo, ADMIN quyết.
 function validateSteps(type, steps, allowedRoles, consultGroups = []) {
   const roles = APPROVER_ROLES[type] && (allowedRoles || APPROVER_ROLES[type]);
   if (!roles) return 'Loại hồ sơ không hợp lệ.';
@@ -88,7 +81,6 @@ function validateSteps(type, steps, allowedRoles, consultGroups = []) {
   if (!Array.isArray(steps) || (!steps.length && !REVIEW_TYPES.includes(type))) return 'Luồng cần ít nhất một bước.';
   if (steps.length > MAX_STEPS) return `Luồng tối đa ${MAX_STEPS} bước.`;
   const ids = new Set();
-  const assigned = new Set();
   const reviewed = new Set();
   for (const [i, s] of steps.entries()) {
     const at = `Bước ${i + 1}`;
@@ -124,17 +116,10 @@ function validateSteps(type, steps, allowedRoles, consultGroups = []) {
     if (!s.part && s.userId !== undefined && s.userId !== null) {
       if (!SCOPED_TYPES.includes(type)) return `${at}: loại hồ sơ này không chỉ định người duyệt.`;
       if (!(Number.isInteger(s.userId) && s.userId > 0)) return `${at}: người được chỉ định không hợp lệ.`;
-      // Một người không làm hai bước; bước có điều kiện thì có thể không cùng chạy.
-      if (s.minAmount === null && !hasMax(s) && !s.onlyNew && !s.consultGroup && !s.optional) {
-        if (assigned.has(s.userId)) return `${at}: người này đã được chỉ định ở bước trước, một người không duyệt hai bước.`;
-        assigned.add(s.userId);
-      }
     }
+    if (type !== 'budget_plan' && (s.canAdjust !== undefined || s.deadlineKey)) return `${at}: chỉnh số và mốc nhắc hạn chỉ dùng cho phiếu ngân sách.`;
     if (s.consultGroup && !consultGroups.includes(s.consultGroup)) return `${at}: nhóm thẩm định không hợp lệ.`;
     if (type === 'supplier_evaluation' && (hasMin(s) || hasMax(s))) return `${at}: đánh giá NCC không có giá trị tiền, không đặt ngưỡng.`;
-  }
-  if (!REVIEW_TYPES.includes(type) && !alwaysApproved(steps)) {
-    return 'Cần ít nhất một bước Phê duyệt không đặt điều kiện để mọi hồ sơ đều có người phê duyệt.';
   }
   return null;
 }
@@ -154,6 +139,8 @@ function buildFlow(steps, context) {
       ...(s.externalRole ? { externalRole: s.externalRole } : {}),
       ...(s.onFail && s.onFail !== 'BOTH' ? { onFail: s.onFail } : {}),
       ...(s.returnTo ? { returnTo: s.returnTo } : {}),
+      // Công tắc của bước: chỉ chụp khi ADMIN đã đặt, để trống thì theo mặc định.
+      ...Object.fromEntries(['allowSelf', 'allowRepeat', 'canAdjust', 'deadlineKey'].filter((k) => s[k] !== undefined).map((k) => [k, s[k]])),
     }));
 }
 
@@ -186,8 +173,12 @@ const EXTERNAL_TYPES = ['budget_plan', ...REVIEW_TYPES];
 // Vai trò xem mọi Phòng ban, dùng khi người gọi không truyền user.globalRoles.
 const DEFAULT_GLOBAL_ROLES = ['FAD_BUDGET', 'APPROVER', 'EXECUTIVE'];
 
-// GĐNV/TPNV có quyền quyết định số của đơn vị: tự nhập vẫn tự xác nhận bước của mình rồi gửi FAD.
-const selfAllowed = (type, step) => type === 'budget_plan' && step.role === 'BUDGET_OWNER' && step.kind === 'CONTROL';
+// Người lập, sửa có được tự xử lý bước này không. ADMIN đặt theo từng bước; để trống thì chỉ bước xác nhận
+// của GĐNV/TPNV trên phiếu ngân sách được tự xử lý.
+const selfAllowed = (type, step) => step.allowSelf ?? (type === 'budget_plan' && step.role === 'BUDGET_OWNER' && step.kind === 'CONTROL');
+
+// Người đang xử lý bước này có được chỉnh số trên phiếu không. Để trống thì bước của FAD ngân sách được.
+const adjustStep = (step) => Boolean(step) && (step.canAdjust ?? step.role === 'FAD_BUDGET');
 
 /*
  * Xét người dùng với bước hiện tại, theo vai trò của chính họ rồi đến các ủy quyền họ nhận.
@@ -219,7 +210,7 @@ function evaluate(flow, index, user, { creatorIds, division, type, amount }) {
     let code = null;
     if (division && !global && !divisions.includes(division)) code = 'FORBIDDEN_SCOPE';
     else if (!selfAllowed(type, step) && people.some((p) => creatorIds.includes(p))) code = 'SELF_APPROVAL';
-    else if (flow.slice(0, index).some((s) => people.includes(s.actorId) || people.includes(s.onBehalfOf))) code = 'ALREADY_APPROVED';
+    else if (!step.allowRepeat && flow.slice(0, index).some((s) => people.includes(s.actorId) || people.includes(s.onBehalfOf))) code = 'ALREADY_APPROVED';
     else if (limit !== undefined && limit !== null && amount > limit) code = 'OVER_LIMIT';
     if (!code) return { code: null, onBehalfOf: from };
     first = first || code;
@@ -283,7 +274,7 @@ function externalBlock(flow, index, user, { creatorIds, division, phase }) {
   if (user.isSystem || !user.roles.includes(step.externalRole)) return 'FORBIDDEN_ROLE';
   const global = (user.globalRoles || DEFAULT_GLOBAL_ROLES).includes(step.externalRole);
   if (division && !global && !user.divisions.includes(division)) return 'FORBIDDEN_SCOPE';
-  if (creatorIds.includes(user.id)) return 'SELF_APPROVAL';
+  if (!step.allowSelf && creatorIds.includes(user.id)) return 'SELF_APPROVAL';
   if (phase === 'record') return step.external ? 'PENDING_EVIDENCE' : null;
   if (!step.external) return 'NO_EVIDENCE';
   return step.external.recordedBy === user.id ? 'SAME_PERSON' : null;
@@ -306,5 +297,5 @@ const externalNote = (e) => `Ký ngoài hệ thống. Người ký: ${e.signer},
 
 module.exports = {
   EXTERNAL_TYPES, confirmExternal, externalBlock, externalNote, setExternal, APPROVER_ROLES, DEFAULT_SLA_DAYS, MESSAGES, REVIEW_TYPES, FAIL_MODES, failAllowed, permType, SCOPED_TYPES, SCOPE_TYPES, STEP_KINDS,
-  REVIEW_PARTS, isNamed, namedIds, addWorkingDays, advance, blockReason, buildFlow, defaultSteps, evaluate, pickTemplate, planOptions, returnTarget, selfAllowed, sendBack, stamp, validateSteps, withKinds,
+  REVIEW_PARTS, adjustStep, isNamed, namedIds, addWorkingDays, advance, blockReason, buildFlow, defaultSteps, evaluate, pickTemplate, planOptions, returnTarget, selfAllowed, sendBack, stamp, validateSteps, withKinds,
 };

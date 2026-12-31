@@ -102,6 +102,8 @@ workflowRouter.put(
             id: z.string(), name: z.string().trim(), role: z.string(), kind: z.enum(STEP_KINDS), minAmount: z.number().nullable(),
             slaDays: z.number().optional(), onlyNew: z.boolean().optional(), consultGroup: z.string().nullish(), optional: z.boolean().optional(),
             userId: z.number().int().positive().nullish(), returnTo: z.string().max(60).optional(),
+            allowSelf: z.boolean().optional(), allowRepeat: z.boolean().optional(), canAdjust: z.boolean().optional(),
+            deadlineKey: z.enum(['departmentSubmit', 'fadReview', 'groupApproval', 'seniorApproval']).optional(),
             maxAmount: z.number().nullish(), onFail: z.enum(FAIL_MODES).optional(), externalRole: z.string().nullish(), part: z.enum(REVIEW_PARTS).optional(),
           }),
         ),
