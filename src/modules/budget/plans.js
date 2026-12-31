@@ -5,7 +5,7 @@ const { EXPENSE_TYPES, activeCodes, createCodes, fillBudgetLevel, knownCodes, ac
 const { assertViewDivision, assertWriteDivision, authenticate, can, requirePermission, viewDivisions } = require('../identity/index');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
-const { MESSAGES, advance, failAllowed, blockReason, assertCanDecide, startFlow, describeFlow, externalBlock, externalInfo, getPlanOptions, history, planOptions, record, isNamed, namedIds, sendBack } = require('../workflow/index');
+const { MESSAGES, advance, failAllowed, blockReason, assertCanDecide, startFlow, describeFlow, externalBlock, externalInfo, getPlanOptions, history, planOptions, record, isNamed, namedIds, sendBack, returnTarget } = require('../workflow/index');
 const { consolidate } = require('./consolidate');
 const { announce } = require('../platform/index');
 const { rolesWithPermission } = require('../identity/index');
@@ -556,10 +556,12 @@ plansRouter.post(
       if (body.decision !== 'APPROVE' && !failAllowed(plan.flow[plan.step_index], body.decision)) {
         throw new HttpError(409, 'NOT_ALLOWED', body.decision === 'REJECT' ? 'Bước này không cho từ chối, chỉ trả lại.' : 'Bước này không cho trả lại, chỉ từ chối.');
       }
-      const sentBack = body.returnTo !== null && body.returnTo !== undefined;
-      if (sentBack && (body.decision !== 'RETURN' || body.returnTo >= plan.step_index)) {
+      const chosen = body.returnTo ?? null;
+      if (chosen !== null && (body.decision !== 'RETURN' || chosen >= plan.step_index)) {
         throw new HttpError(400, 'BAD_RETURN_STEP', 'Chỉ trả về được một bước trước bước hiện tại.');
       }
+      const target = body.decision === 'RETURN' ? returnTarget(plan.flow, plan.step_index, chosen) : null;
+      const sentBack = target !== null;
       const moved = advance(plan.flow, plan.step_index, user.id, onBehalfOf);
       let next = body.decision === 'REJECT' ? 'REJECTED' : 'RETURNED';
       // Hết bước rà soát: chờ bản ký, hoặc đã duyệt xong nếu luồng phê duyệt trên hệ thống.
@@ -574,7 +576,7 @@ plansRouter.post(
 
       if (sentBack) {
         await c.query('UPDATE budget_plans SET flow = $2, step_index = $3 WHERE id = $1', [
-          id, JSON.stringify(sendBack(plan.flow, body.returnTo)), body.returnTo,
+          id, JSON.stringify(sendBack(plan.flow, target)), target,
         ]);
       } else if (next === final) {
         await c.query(
@@ -592,7 +594,7 @@ plansRouter.post(
         // Trả lại thì chuyên viên sửa được phần mình.
         await c.query('UPDATE budget_assignments SET submitted_at = NULL WHERE plan_id = $1', [id]);
       }
-      await audit(c, user.id, `PLAN_${body.decision}`, 'budget_plan', id, { status: plan.status }, { status: next, step, onBehalfOf, ...(sentBack ? { returnTo: plan.flow[body.returnTo].role } : {}) });
+      await audit(c, user.id, `PLAN_${body.decision}`, 'budget_plan', id, { status: plan.status }, { status: next, step, onBehalfOf, ...(sentBack ? { returnTo: plan.flow[target].role } : {}) });
       await notifyPlan(c, id, body.comment?.trim(), sentBack);
       return next;
     });

@@ -103,6 +103,10 @@ function validateSteps(type, steps, allowedRoles, consultGroups = []) {
     if (s.onFail && s.onFail !== 'BOTH' && !(FAIL_TYPES.includes(type) && FAIL_MODES.includes(s.onFail))) {
       return `${at}: loại hồ sơ này chỉ có Từ chối.`;
     }
+    // Nơi trả về đặt sẵn: người lập, hoặc một bước đứng trước trong luồng.
+    if (s.returnTo && !(type === 'budget_plan' && (s.returnTo === 'CREATOR' || steps.slice(0, i).some((x) => x.id === s.returnTo)))) {
+      return `${at}: nơi trả về phải là người lập hoặc một bước đứng trước.`;
+    }
     if (s.externalRole && !(EXTERNAL_TYPES.includes(type) && s.kind === 'APPROVE' && roles.includes(s.externalRole))) {
       return `${at}: vai trò ghi nhận ký ngoài không hợp lệ, chỉ đặt cho bước Phê duyệt.`;
     }
@@ -149,6 +153,7 @@ function buildFlow(steps, context) {
       id: s.id, name: s.name, role: s.role, kind: s.kind, slaDays: s.slaDays || DEFAULT_SLA_DAYS, ...(s.optional ? { optional: true } : {}), ...(s.userId ? { userId: s.userId } : {}),
       ...(s.externalRole ? { externalRole: s.externalRole } : {}),
       ...(s.onFail && s.onFail !== 'BOTH' ? { onFail: s.onFail } : {}),
+      ...(s.returnTo ? { returnTo: s.returnTo } : {}),
     }));
 }
 
@@ -261,6 +266,15 @@ function sendBack(flow, to, now = new Date()) {
   return stamp(cleared, to, now);
 }
 
+// Vị trí bước nhận khi trả lại; null là người lập. chosen: người duyệt chọn, chỉ dùng khi bước không đặt sẵn.
+function returnTarget(flow, index, chosen = null) {
+  const fixed = flow[index].returnTo;
+  if (!fixed) return chosen;
+  const at = flow.findIndex((s) => s.id === fixed);
+  // Bước đặt sẵn không chạy trong hồ sơ này (theo điều kiện) thì về người lập.
+  return at >= 0 && at < index ? at : null;
+}
+
 // phase 'record' hoặc 'confirm'. Trả về mã lỗi, hoặc null nếu người dùng được làm.
 function externalBlock(flow, index, user, { creatorIds, division, phase }) {
   const step = flow && flow[index];
@@ -292,5 +306,5 @@ const externalNote = (e) => `Ký ngoài hệ thống. Người ký: ${e.signer},
 
 module.exports = {
   EXTERNAL_TYPES, confirmExternal, externalBlock, externalNote, setExternal, APPROVER_ROLES, DEFAULT_SLA_DAYS, MESSAGES, REVIEW_TYPES, FAIL_MODES, failAllowed, permType, SCOPED_TYPES, SCOPE_TYPES, STEP_KINDS,
-  REVIEW_PARTS, isNamed, namedIds, addWorkingDays, advance, blockReason, buildFlow, defaultSteps, evaluate, pickTemplate, planOptions, selfAllowed, sendBack, stamp, validateSteps, withKinds,
+  REVIEW_PARTS, isNamed, namedIds, addWorkingDays, advance, blockReason, buildFlow, defaultSteps, evaluate, pickTemplate, planOptions, returnTarget, selfAllowed, sendBack, stamp, validateSteps, withKinds,
 };

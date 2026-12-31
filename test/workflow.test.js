@@ -105,3 +105,14 @@ test('trả về bước trước: bỏ kết quả từ bước đó, người 
   assert.ok(back[1].dueAt);
   assert.equal(advance(back, 1, 2).flow[1].actorId, 2);
 });
+
+test('nơi trả về đặt sẵn: theo bước đã cấu hình, không còn bước đó thì về người lập', () => {
+  const { returnTarget, validateSteps } = require('../src/modules/workflow/engine');
+  const flow = [{ id: 'a' }, { id: 'b', returnTo: 'CREATOR' }, { id: 'c', returnTo: 'a' }, { id: 'd', returnTo: 'x' }, { id: 'e' }];
+  assert.equal(returnTarget(flow, 1, 0), null);
+  assert.equal(returnTarget(flow, 2, 1), 0);
+  assert.equal(returnTarget(flow, 3, 1), null);
+  assert.equal(returnTarget(flow, 4, 2), 2);
+  const step = { id: 's1', name: 'A', role: 'FAD_BUDGET', kind: 'APPROVE', minAmount: null };
+  assert.match(validateSteps('budget_plan', [{ ...step, returnTo: 's2' }]), /nơi trả về/);
+});
