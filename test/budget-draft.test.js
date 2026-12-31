@@ -15,3 +15,9 @@ test('mọi nơi liệt kê phiếu đều loại bản nháp của FAD với ng
 test('bản nháp chưa phát hành thì không gửi duyệt được', () => {
   assert.match(read('plans.js'), /NOT_PUBLISHED/);
 });
+
+test('chỉ xóa được kỳ chưa phát hành, và chỉ xóa phiếu nháp của FAD', () => {
+  const src = read('cycles.js');
+  assert.match(src, /cycle\.status !== 'DRAFT'/);
+  assert.match(src, /WHERE year = \$1 AND fad_draft FOR UPDATE/);
+});

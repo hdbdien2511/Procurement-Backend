@@ -66,6 +66,23 @@ cyclesRouter.put('/:id', requirePermission('budget_cycle.manage'), h(async (req,
   res.json({ id });
 }));
 
+// Chỉ xóa được kỳ chưa phát hành. Bản nháp của FAD bị xóa theo; phiếu đã tạo ngoài kỳ, thực chi và tệp mẫu của năm giữ nguyên.
+cyclesRouter.delete('/:id', requirePermission('budget_cycle.manage'), h(async (req, res) => {
+  const id = z.coerce.number().int().parse(req.params.id);
+  await tx(async (c) => {
+    const cycle = (await c.query('SELECT year, status, deadlines FROM budget_cycles WHERE id = $1 FOR UPDATE', [id])).rows[0];
+    if (!cycle) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy kỳ ngân sách.');
+    if (cycle.status !== 'DRAFT') throw new HttpError(409, 'BAD_STATE', 'Kỳ đã phát hành, không xóa được.');
+    const plans = (await c.query('SELECT id, division FROM budget_plans WHERE year = $1 AND fad_draft FOR UPDATE', [cycle.year])).rows;
+    const ids = plans.map((p) => p.id);
+    await c.query('DELETE FROM budget_attachments WHERE plan_id = ANY($1)', [ids]);
+    await c.query('DELETE FROM budget_plans WHERE id = ANY($1)', [ids]);
+    await c.query('DELETE FROM budget_cycles WHERE id = $1', [id]);
+    await audit(c, req.user.id, 'CYCLE_DELETE', 'budget_cycle', String(id), { ...cycle, plans }, null);
+  });
+  res.json({ id });
+}));
+
 const codesSchema = z.array(z.string().min(1).max(50)).min(1).max(500);
 
 async function openCycle(c, id) {
