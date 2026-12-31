@@ -1,0 +1,36 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { checkActuals, parseDeadlines } = require('../src/modules/budget/cycle-rules');
+const { routes, allows } = require('./harness');
+
+const known = { divisions: new Set(['ITD']), costCodes: new Set(['SW_1.1']) };
+const row = (extra) => ({ month: 1, division: 'ITD', costCode: 'SW_1.1', amount: 100, ...extra });
+
+test('thực chi: dòng trùng được cộng dồn, số âm được nhận', () => {
+  const r = checkActuals([row(), row({ amount: -30 }), row({ month: 2, amount: 0.1 })], known);
+  assert.deepEqual(r.errors, []);
+  assert.deepEqual(r.lines.map((l) => [l.month, l.amount]), [[1, 70], [2, 0.1]]);
+  assert.equal(r.total, 70.1);
+});
+
+test('thực chi: báo lỗi theo số dòng của tệp', () => {
+  const r = checkActuals([row({ row: 7, month: 13 }), row({ row: 8, division: 'XX', costCode: '', amount: NaN })], known);
+  assert.deepEqual(r.errors.map((e) => e.row), [7, 8, 8, 8]);
+  assert.equal(r.lines.length, 0);
+});
+
+test('hạn của kỳ: bỏ ô trống, ngày sai hoặc lùi ngày thì từ chối', () => {
+  assert.deepEqual(parseDeadlines({ departmentSubmit: '2027-01-10', fadReview: '', other: 'x' }).value, { departmentSubmit: '2027-01-10' });
+  assert.ok(parseDeadlines({ departmentSubmit: '2027-02-30' }).error);
+  assert.ok(parseDeadlines({ departmentSubmit: '2027-02-10', groupApproval: '2027-02-01' }).error);
+});
+
+test('chỉ người có quyền quản lý kỳ mới tạo kỳ, nạp thực chi', () => {
+  const route = (method, path) => routes.find((r) => r.method === method && r.path === path);
+  const user = (permissions) => ({ permissions });
+  for (const [method, path] of [['POST', '/api/budget-cycles'], ['PUT', '/api/budget-cycles/:id'], ['POST', '/api/budget-actuals/import'], ['GET', '/api/budget-actuals']]) {
+    assert.ok(allows(route(method, path), user(['budget_cycle.manage'])), path);
+    assert.ok(!allows(route(method, path), user(['budget_plan.view', 'budget_plan.edit'])), path);
+  }
+  assert.ok(allows(route('GET', '/api/budget-cycles'), user(['budget_plan.view'])));
+});

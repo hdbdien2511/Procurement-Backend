@@ -1,0 +1,47 @@
+// Kiểm tra kỳ ngân sách và dữ liệu thực chi. Không phụ thuộc DB.
+const DEADLINES = ['departmentSubmit', 'fadReview', 'groupApproval', 'seniorApproval'];
+
+const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) === s;
+
+// Trả về {value} đã bỏ ô trống, hoặc {error}. Các mốc phải tăng dần theo thứ tự quy trình.
+function parseDeadlines(input) {
+  const value = {};
+  let previous = '';
+  for (const key of DEADLINES) {
+    const date = input?.[key];
+    if (!date) continue;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !isDate(date)) return { error: 'Hạn không phải ngày hợp lệ.' };
+    if (date < previous) return { error: 'Hạn sau không được sớm hơn hạn trước.' };
+    previous = date;
+    value[key] = date;
+  }
+  return { value };
+}
+
+/*
+ * rows: [{row, month, division, costCode, amount}]. known: {divisions: Set, costCodes: Set}.
+ * Dòng trùng (tháng, Phòng ban, mã) được cộng dồn. Số âm là bút toán đảo, vẫn nhận.
+ */
+function checkActuals(rows, known) {
+  const errors = [];
+  const sums = new Map();
+  rows.forEach((r, i) => {
+    const row = r.row ?? i + 1;
+    const fail = (message) => errors.push({ row, message });
+    const before = errors.length;
+    if (!Number.isInteger(r.month) || r.month < 1 || r.month > 12) fail('Tháng phải từ 1 đến 12');
+    if (!known.divisions.has(r.division)) fail(`Phòng ban ${r.division || '(trống)'} không có trong Danh mục`);
+    if (!known.costCodes.has(r.costCode)) fail(`Mã chi phí ${r.costCode || '(trống)'} không có trong Danh mục`);
+    if (!Number.isFinite(r.amount) || Math.abs(r.amount) > 1e15) fail('Số tiền không hợp lệ');
+    if (errors.length > before) return;
+    const key = `${r.month}|${r.division}|${r.costCode}`;
+    const sum = sums.get(key);
+    if (sum) sum.amount = Math.round((sum.amount + r.amount) * 100) / 100;
+    else sums.set(key, { month: r.month, division: r.division, costCode: r.costCode, amount: r.amount });
+  });
+  const lines = [...sums.values()];
+  const total = Math.round(lines.reduce((s, l) => s + l.amount, 0) * 100) / 100;
+  return { errors, lines, total };
+}
+
+module.exports = { DEADLINES, checkActuals, parseDeadlines };

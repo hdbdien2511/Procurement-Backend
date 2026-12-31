@@ -30,6 +30,7 @@ const nameSchema = z.string().trim().min(1).max(200);
 const orgFields = {
   groupName: z.string().trim().max(100).nullish(),
   costCodes: z.array(z.string()).max(500).nullish(),
+  budgetControl: z.boolean().optional(),
 };
 
 // Khối và danh sách mã chi phí của Phòng ban.
@@ -38,6 +39,7 @@ async function saveDivision(c, code, b) {
     throw new HttpError(400, 'BAD_GROUP', 'Khối này chưa được khai.');
   }
   if (b.groupName !== undefined) await c.query('UPDATE divisions SET group_name = $2 WHERE code = $1', [code, b.groupName || null]);
+  if (b.budgetControl !== undefined) await c.query('UPDATE divisions SET budget_control = $2 WHERE code = $1', [code, b.budgetControl]);
   if (!b.costCodes) return;
   await c.query('DELETE FROM division_cost_codes WHERE division = $1', [code]);
   for (const cost of new Set(b.costCodes)) {
@@ -66,7 +68,7 @@ catalogRouter.get(
     const list = (table) => {
       let extra = table === 'cost_codes' ? ', expense_type AS "expenseType", budget_level AS "budgetLevel", consult_group AS "consultGroup"' : '';
       if (table === 'divisions') {
-        extra = `, group_name AS "groupName",
+        extra = `, group_name AS "groupName", budget_control AS "budgetControl",
           COALESCE((SELECT array_agg(cost_code ORDER BY cost_code) FROM division_cost_codes WHERE division = code), '{}') AS "costCodes"`;
       }
       return pool.query(`SELECT code, name, active${extra} FROM ${table} ORDER BY code`).then((r) => r.rows);

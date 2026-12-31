@@ -27,6 +27,7 @@ app.use('/api/feedback', express.json({ limit: '12mb' }));
 // Hồ sơ rà soát gửi tệp base64: phải đăng nhập trước khi đọc body lớn.
 app.use('/api/review', authenticate, express.json({ limit: '70mb' }));
 app.use(/^\/api\/budget-plans\/\d+\/signed-files$/, authenticate, express.json({ limit: '70mb' }));
+app.use('/api/budget-actuals', authenticate, express.json({ limit: '10mb' }));
 app.use(express.json({ limit: '1mb' }));
 
 const { version } = require('./shared/version');
@@ -50,6 +51,8 @@ app.use('/api/budget-plans', budget.plansRouter);
 app.use('/api/budget-control', budget.controlRouter);
 app.use('/api/budget-adjustments', budget.adjustmentsRouter);
 app.use('/api/budget-ledger', budget.ledgerRouter);
+app.use('/api/budget-cycles', budget.cyclesRouter);
+app.use('/api/budget-actuals', budget.actualsRouter);
 app.use('/api/suppliers', suppliers.suppliersRouter);
 app.use('/api/records', recordsRouter);
 app.use('/api/flow-monitor', flowMonitorRouter);
