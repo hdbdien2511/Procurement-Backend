@@ -4,6 +4,22 @@ const DOC_TYPES = [
   { code: 'HOP_DONG', label: 'Hợp đồng' },
   { code: 'PHU_LUC', label: 'Phụ lục hợp đồng' },
 ];
+const CONTRACT_DOCS = ['HOP_DONG', 'PHU_LUC'];
+// Loại hợp đồng quyết định quy tắc rà soát nào được áp. KHAC áp mọi quy tắc.
+const CONTRACT_KINDS = [
+  { code: 'MUA_HANG', label: 'Mua hàng hóa, thiết bị' },
+  { code: 'PHAN_MEM', label: 'Phần mềm, triển khai hệ thống' },
+  { code: 'DICH_VU', label: 'Bảo trì, dịch vụ' },
+  { code: 'THI_CONG', label: 'Sửa chữa, thi công' },
+  { code: 'TU_VAN', label: 'Tư vấn' },
+  { code: 'SAAS', label: 'Thuê bao SaaS, cloud' },
+  { code: 'THUE_MAT_BANG', label: 'Thuê mặt bằng' },
+  { code: 'SU_KIEN', label: 'Marketing, sự kiện' },
+  { code: 'NHAN_SU', label: 'Thuê ngoài nhân sự' },
+  { code: 'NDA', label: 'NDA, ghi nhớ' },
+  { code: 'KHAC', label: 'Khác' },
+];
+const KIND_CODES = CONTRACT_KINDS.map((k) => k.code);
 const DOC_CODES = DOC_TYPES.map((d) => d.code);
 const REQUIRED_PARTS = { TO_TRINH: ['FINANCE'], HOP_DONG: ['FINANCE', 'LEGAL'], PHU_LUC: ['FINANCE', 'LEGAL'] };
 const PART_LABELS = { FINANCE: 'Tài chính', LEGAL: 'Pháp chế' };
@@ -88,6 +104,7 @@ function canRemoveFile(userId, kase, file, decisions, requesterFiles) {
 
 module.exports = {
   canEditInWord, canMoveFile, canRemoveFile,
+  CONTRACT_DOCS, CONTRACT_KINDS, KIND_CODES,
   CONFIRM, SUBMIT, confirmPermission, submitPermission, DEAD_SOURCE, DOC_CODES, DOC_TYPES, OPEN_PARTS, OPEN_STATUSES, PART_LABELS, REQUIRED_PARTS, RESULT_STATUS, SLA_HOURS,
   STATUS_LABELS, aggregate, blocksSigning, eligible, fileSet, financeRole, relation, versionLabel,
 };

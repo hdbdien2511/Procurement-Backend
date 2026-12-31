@@ -13,7 +13,7 @@ const { load } = require('./mail-store');
 const queries = require('./queries');
 const repo = require('./repo');
 const signing = require('./signing');
-const { CONFIRM, DOC_CODES, DOC_TYPES, SUBMIT, submitPermission } = require('./rules');
+const { CONTRACT_KINDS, KIND_CODES, CONFIRM, DOC_CODES, DOC_TYPES, SUBMIT, submitPermission } = require('./rules');
 const uploads = require('./uploads');
 
 const files = z.array(z.object({ name: z.string().min(1).max(255), contentBase64: z.string().min(1), related: z.boolean().optional() })).min(1).max(20);
@@ -34,6 +34,7 @@ const newCase = z.object({
   currency: z.enum(['VND', 'USD', 'HKD']).nullish(),
   supplierName: optional(200),
   sourceCaseId: z.number().int().positive().nullish(),
+  contractKind: z.enum(KIND_CODES).nullish(),
   note: optional(5000),
   files,
 });
@@ -42,6 +43,7 @@ function registerCaseRoutes(router) {
   router.get('/meta', requirePermission(...ANY), wrap(async (_req, res) => {
     res.json({
       docTypes: DOC_TYPES,
+      contractKinds: CONTRACT_KINDS,
       limits: { maxFileBytes: MAX_FILE_BYTES, maxTotalBytes: MAX_TOTAL_BYTES, extensions: EXTENSIONS },
       mailMode: (await load()).mode,
     });

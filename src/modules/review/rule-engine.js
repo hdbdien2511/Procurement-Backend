@@ -65,9 +65,12 @@ function check(rule, lines) {
 }
 
 // Quy tắc áp cho loại hồ sơ này; quy tắc "khi đổi" kiểm ở phần so sánh.
-function checkDocument(rules, docType, lines) {
+// Chưa rõ loại hợp đồng hoặc loại "Khác" thì áp hết, thà báo thừa hơn bỏ sót.
+const appliesKind = (rule, kind) => !rule.contractKinds?.length || !kind || kind === 'KHAC' || rule.contractKinds.includes(kind);
+
+function checkDocument(rules, docType, lines, kind = null) {
   return rules
-    .filter((r) => r.active && !r.checkType.startsWith('CHANGE_') && (!r.docTypes.length || r.docTypes.includes(docType)))
+    .filter((r) => r.active && !r.checkType.startsWith('CHANGE_') && (!r.docTypes.length || r.docTypes.includes(docType)) && appliesKind(r, kind))
     .map((r) => {
       const { status, evidence } = check(r, lines);
       return { code: r.code, area: r.area, title: r.title, benefit: r.benefit, level: r.level, status, evidence: evidence?.slice(0, 300) };

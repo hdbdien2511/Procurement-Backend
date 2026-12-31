@@ -4,7 +4,7 @@ const { userProfile, usersWithPermission, userAccess } = require('../identity/in
 const approval = require('./approval');
 const notify = require('./notify');
 const repo = require('./repo');
-const { canMoveFile, canRemoveFile, DEAD_SOURCE, OPEN_STATUSES, PART_LABELS, REQUIRED_PARTS, SLA_HOURS, confirmPermission, eligible, fileSet, relation } = require('./rules');
+const { CONTRACT_DOCS, canMoveFile, canRemoveFile, DEAD_SOURCE, OPEN_STATUSES, PART_LABELS, REQUIRED_PARTS, SLA_HOURS, confirmPermission, eligible, fileSet, relation } = require('./rules');
 const { localYear } = require('./sla');
 const uploads = require('./uploads');
 
@@ -58,13 +58,15 @@ async function createCase(c, actor, b, files, channel = 'PORTAL') {
   if (b.sourceCaseId) await assertSource(c, actor, b);
   const profile = await userProfile(c, actor.id);
   const code = await nextCode(c, now);
+  const contractKind = (CONTRACT_DOCS.includes(b.docType) && b.contractKind) || null;
   const r = await c.query(
     `INSERT INTO review_cases (code, doc_type, title, urgent, urgent_reason, needed_by, pr_code, budget_code, amount, currency,
-       supplier_name, requester_id, division, channel, source_case_id)
-     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`,
+       supplier_name, requester_id, division, channel, source_case_id, contract_kind, contract_kind_by)
+     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`,
     [code, b.docType || null, b.title, Boolean(b.urgent), b.urgentReason || null, b.neededBy || null, b.prCode || null,
       b.budgetCode || null, b.amount ?? null, b.currency || null, b.supplierName || null, actor.id,
-      profile.department || actor.divisions?.[0] || null, channel, b.sourceCaseId || null],
+      profile.department || actor.divisions?.[0] || null, channel, b.sourceCaseId || null,
+      contractKind, contractKind && actor.id],
   );
   const id = r.rows[0].id;
   await uploads.saveRequesterFiles(c, id, files, { round: 1, uploadedBy: actor.id, channel });

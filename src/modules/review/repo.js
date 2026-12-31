@@ -9,7 +9,7 @@ const holidays = () => parseHolidays(config.reviewHolidays);
 
 const CASE = `SELECT k.id, k.code, k.doc_type AS "docType", k.title, k.status, k.round, k.urgent, k.urgent_reason AS "urgentReason",
     to_char(k.needed_by, 'YYYY-MM-DD') AS "neededBy", k.pr_code AS "prCode", k.budget_code AS "budgetCode",
-    k.amount::float8 AS amount, k.currency, k.supplier_name AS "supplierName", k.requester_id AS "requesterId",
+    k.amount::float8 AS amount, k.currency, k.contract_kind AS "contractKind", k.contract_kind_by AS "contractKindBy", k.supplier_name AS "supplierName", k.requester_id AS "requesterId",
     k.division, k.channel, k.merged_into AS "mergedInto", k.source_case_id AS "sourceCaseId", k.waiting_since AS "waitingSince", k.reminded_at AS "remindedAt",
     k.cancel_warned_at AS "cancelWarnedAt", k.flow, k.step_index AS "stepIndex", k.created_at AS "createdAt", k.updated_at AS "updatedAt",
     k.signed_by AS "signedBy", to_char(k.signed_date, 'YYYY-MM-DD') AS "signedDate", k.document_no AS "documentNo",
