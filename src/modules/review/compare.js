@@ -1,4 +1,4 @@
-// So hai bản Word và cảnh báo theo quy tắc. Thuần logic, không đụng DB.
+// So hai bản Word. Thuần logic, không đụng DB.
 const { inflateRawSync } = require('zlib');
 
 const MAX_XML = 20 * 1024 * 1024;
@@ -133,25 +133,6 @@ function changedRows(before, after) {
   return out;
 }
 
-// Quy tắc cảnh báo. [ASSUMPTION] danh sách tạm, FAD và Pháp chế chưa xác nhận.
-const VALUES = [
-  ['Số tiền', /\d{1,3}(?:[.,]\d{3})+(?!\s*%)|\d+(?:[.,]\d+)?\s*(?:triệu|tỷ|đồng|VND|VNĐ|USD|HKD)/giu],
-  ['Tỷ lệ %', /\d+(?:[.,]\d+)?\s*%/g],
-  ['Thời hạn, ngày tháng', /\d{1,2}\/\d{1,2}\/\d{4}|\d+(?:\s*\([^)]*\))?\s*(?:ngày|tuần|tháng|năm|giờ)/giu],
-];
-const TOPICS = [
-  ['Điều khoản thanh toán', /thanh toán|tạm ứng/iu],
-  ['Phạt, bồi thường', /phạt|bồi thường/iu],
-  ['Chấm dứt hợp đồng', /chấm dứt|đơn phương/iu],
-];
-const found = (text, re) => (text.match(re) || []).map((s) => s.replace(/\s+/g, '').toLowerCase()).sort().join('|');
-
-function ruleFlags(rows) {
-  const value = VALUES.filter(([, re]) => rows.some((r) => found(r.before, re) !== found(r.after, re))).map(([name]) => name);
-  const topic = TOPICS.filter(([, re]) => rows.some((r) => re.test(r.before) || re.test(r.after))).map(([name]) => name);
-  return [...value, ...topic];
-}
-
 // Bản được so: bản người đề xuất cùng tên gần nhất trước đó, không có thì tệp Word tên giống nhất.
 function baseOf(files, file) {
   const name = file.name.toLowerCase();
@@ -175,4 +156,4 @@ function latestPair(files) {
   return null;
 }
 
-module.exports = { changedRows, docxLines, latestPair, ruleFlags };
+module.exports = { changedRows, docxLines, latestPair };
