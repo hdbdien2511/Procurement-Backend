@@ -185,6 +185,53 @@ adminRouter.put(
   }),
 );
 
+// Thêm hoặc bỏ một vai trò của một người (màn Vai trò). Cùng quy tắc với gán quyền ở màn Người dùng.
+async function changeRole(req, add) {
+  const id = z.coerce.number().int().parse(req.params.id);
+  const { code } = req.params;
+  if (id === req.user.id) throw new HttpError(403, 'SELF_EDIT', 'Không được tự đổi quyền của chính mình.');
+  if (isSystemRole(code)) throw new HttpError(403, 'SYSTEM_ROLE', 'Chỉ SUPER_ADMIN chỉ định vai trò hệ thống.');
+  // Phạm vi Phòng ban chỉ thêm, không bỏ: phạm vi dùng chung cho mọi vai trò của người đó.
+  const divisions = add ? z.array(z.string()).default([]).parse(req.body?.divisions) : [];
+  await tx(async (c) => {
+    const before = await findUser(c, id);
+    if (before.roles.some(isSystemRole)) {
+      throw new HttpError(403, 'SYSTEM_ACCOUNT', 'Tài khoản quản trị không nhận vai trò nghiệp vụ.');
+    }
+    if (add) {
+      const role = await c.query('SELECT 1 FROM roles WHERE code = $1 AND active', [code]);
+      if (!role.rowCount) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy vai trò đang dùng.');
+      await c.query('INSERT INTO user_roles (user_id, role_code) VALUES ($1,$2) ON CONFLICT DO NOTHING', [id, code]);
+      for (const d of new Set(divisions)) {
+        await c.query('INSERT INTO user_scopes (user_id, division) VALUES ($1,$2) ON CONFLICT DO NOTHING', [id, d]);
+      }
+    } else {
+      await c.query('DELETE FROM user_roles WHERE user_id = $1 AND role_code = $2', [id, code]);
+    }
+    const after = await findUser(c, id);
+    await audit(c, req.user.id, 'USER_ACCESS_UPDATE', 'user_access', id,
+      { roles: before.roles, divisions: before.divisions }, { roles: after.roles, divisions: after.divisions });
+  });
+}
+
+adminRouter.put(
+  '/users/:id/roles/:code',
+  requirePermission('access.assign'),
+  h(async (req, res) => {
+    await changeRole(req, true);
+    res.json({ ok: true });
+  }),
+);
+
+adminRouter.delete(
+  '/users/:id/roles/:code',
+  requirePermission('access.assign'),
+  h(async (req, res) => {
+    await changeRole(req, false);
+    res.json({ ok: true });
+  }),
+);
+
 // Đặt lại mật khẩu đồng thời mở khóa và làm mất hiệu lực phiên cũ.
 adminRouter.post(
   '/users/:id/password',
