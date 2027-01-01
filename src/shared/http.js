@@ -1,4 +1,5 @@
 const { ZodError } = require('zod');
+const { validationText } = require('./validation-text');
 
 class HttpError extends Error {
   constructor(status, code, message) {
@@ -51,7 +52,7 @@ function errorHandler(err, req, res, _next) {
   }
   if (err instanceof ZodError) {
     return res.status(400).json({
-      error: { code: 'VALIDATION', message: err.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') },
+      error: { code: 'VALIDATION', message: validationText(err) },
     });
   }
   const bad = clientError(err);
