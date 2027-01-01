@@ -4,6 +4,7 @@ const { audit } = require('../audit/index');
 const { authenticate, can, requirePermission } = require('../identity/index');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
+const { isExternal } = require('./audience');
 
 const announcementRouter = Router();
 announcementRouter.use(authenticate);
@@ -15,11 +16,12 @@ const body = z.object({
   active: z.boolean(),
 });
 
-// Quản trị thấy tất cả, người dùng khác chỉ thấy thông báo đang bật.
+// Quản trị thấy tất cả, người dùng nội bộ chỉ thấy thông báo đang bật.
 announcementRouter.get(
   '/',
   h(async (req, res) => {
     const all = can(req.user, 'announcement.manage');
+    if (!all && isExternal(req.user)) return res.json([]);
     const r = await pool.query(
       `SELECT id, title, body, level, active, created_at AS "createdAt" FROM announcements ${all ? '' : 'WHERE active'} ORDER BY id DESC LIMIT 200`,
     );
