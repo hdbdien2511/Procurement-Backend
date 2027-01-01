@@ -1,5 +1,6 @@
 // Vòng ký: người đề xuất đính bản đã ký, FAD kiểm tra và xác nhận. Không duyệt từng cấp trên hệ thống.
-const { reserve } = require('../budget/index');
+const { lineInfo, reserve } = require('../budget/index');
+const { activeRates, priceLine } = require('../catalog/index');
 const { userProfile, usersWithPermission } = require('../identity/index');
 const { HttpError } = require('../../shared/http');
 const notify = require('./notify');
@@ -35,10 +36,38 @@ async function holdBudget(c, actor, kase, b) {
     return `Không giữ chỗ ngân sách: ${reasonOf(b.noReserveReason, 'Chọn dòng ngân sách để giữ chỗ, hoặc ghi lý do không giữ (tối thiểu 10 ký tự).')}`;
   }
   if (!b.reserveAmount) throw new HttpError(400, 'AMOUNT_REQUIRED', 'Cần nhập số tiền giữ chỗ (VND).');
+  const differences = await checkHoldLine(c, kase, b);
+  const why = differences.length
+    ? reasonOf(b.reserveDiffReason, `${differences.join(' ')} Ghi lý do tối thiểu 10 ký tự.`)
+    : null;
   await reserve(c, actor.id, {
     lineId: b.lineId, amount: b.reserveAmount, refType: 'review_case', refId: kase.code, note: `Giữ chỗ theo tờ trình ${kase.code}`,
   });
-  return `Đã giữ chỗ ngân sách ${b.reserveAmount.toLocaleString('vi-VN')} VND.`;
+  const held = `Đã giữ chỗ ngân sách ${b.reserveAmount.toLocaleString('vi-VN')} VND.`;
+  return why ? `${held} ${differences.join(' ')} Lý do: ${why}` : held;
+}
+
+// Dòng giữ chỗ phải của đúng Phòng ban và không thuộc năm cũ. Lệch giá trị, mã chi phí thì trả về để bắt ghi lý do.
+async function checkHoldLine(c, kase, b) {
+  const line = await lineInfo(c, b.lineId);
+  if (!line) throw new HttpError(404, 'LINE_NOT_FOUND', 'Không tìm thấy dòng ngân sách.');
+  if (kase.division && line.division !== kase.division) {
+    throw new HttpError(409, 'HOLD_WRONG_DIVISION', `Dòng ngân sách thuộc ${line.division}, tờ trình của ${kase.division}. Chọn dòng cùng Phòng ban.`);
+  }
+  const thisYear = new Date(Date.now() + 7 * 3600000).getUTCFullYear();
+  if (line.year < thisYear) throw new HttpError(409, 'HOLD_OLD_YEAR', `Không giữ chỗ trên ngân sách năm ${line.year} đã qua.`);
+  const differences = [];
+  if (kase.amount !== null && kase.amount !== undefined) {
+    const priced = priceLine(await activeRates(c), { amount: Number(kase.amount), currency: kase.currency || 'VND' });
+    if (!priced) differences.push(`Không quy đổi được ${kase.currency} ra VND để đối chiếu.`);
+    else if (priced.amount !== b.reserveAmount) {
+      differences.push(`Số giữ chỗ khác giá trị tờ trình (${priced.amount.toLocaleString('vi-VN')} VND).`);
+    }
+  }
+  if (kase.budgetCode && kase.budgetCode.trim().toUpperCase() !== line.costCode.toUpperCase()) {
+    differences.push(`Mã chi phí của dòng (${line.costCode}) khác mã trên tờ trình (${kase.budgetCode}).`);
+  }
+  return differences;
 }
 
 // Hợp đồng, phụ lục: tờ trình liên quan phải được duyệt trước; không gắn tờ trình thì ghi lý do.
@@ -52,6 +81,16 @@ async function sourceException(c, kase, b) {
   return `Không gắn tờ trình: ${reasonOf(b.noSourceReason, 'Hồ sơ không gắn tờ trình đã duyệt. Ghi lý do tối thiểu 10 ký tự.')}`;
 }
 
+// Giá trị ký được thấp hơn giá trị trên hồ sơ (đàm phán giảm), không được cao hơn.
+function checkSignedAmount(kase, amount) {
+  if (kase.amount === null || kase.amount === undefined) return;
+  if (amount === null || amount === undefined) throw new HttpError(400, 'VALIDATION', 'Cần nhập giá trị ký.');
+  if (amount > Number(kase.amount)) {
+    throw new HttpError(409, 'SIGNED_AMOUNT_EXCEEDS',
+      `Giá trị ký ${amount.toLocaleString('vi-VN')} lớn hơn giá trị đã trình ${Number(kase.amount).toLocaleString('vi-VN')}. Đính lại bản ký đúng, hoặc lập hồ sơ mới cho phần chênh lệch.`);
+  }
+}
+
 async function approve(c, actor, kase, b) {
   if (!b.signer?.trim() || !b.signedDate || !b.documentNo?.trim()) {
     throw new HttpError(400, 'VALIDATION', 'Cần nhập người ký, ngày ký và số văn bản.');
@@ -59,6 +98,7 @@ async function approve(c, actor, kase, b) {
   if (new Date(`${b.signedDate}T00:00:00+07:00`) > new Date()) throw new HttpError(400, 'VALIDATION', 'Ngày ký không được ở tương lai.');
   // Bản ký cuối sau khi đã duyệt trên hệ thống: ngân sách và tờ trình nguồn đã xét ở bước duyệt.
   const final = awaitsFinalCopy(kase);
+  checkSignedAmount(kase, b.amount);
   if (!(final ? kase.requesterSigned : kase.signedFiles)) throw new HttpError(409, 'NO_SIGNED_FILE', 'Chưa có bản đã ký của vòng này.');
   const exception = final ? null : await sourceException(c, kase, b);
   const hold = final ? null : await holdBudget(c, actor, kase, b);

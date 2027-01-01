@@ -91,7 +91,7 @@ stateDiagram-v2
 
 | Quy tắc | Nội dung |
 | :--- | :--- |
-| Không tự duyệt | Người lập hoặc đã sửa phiếu không được duyệt phiếu đó |
+| Không tự duyệt | Người lập hoặc đã sửa phiếu không được duyệt phiếu đó. Ngoại lệ: GĐNV được tự làm bước Kiểm soát phiếu mình lập, bằng vai trò của chính mình (không qua ủy quyền) |
 | Không duyệt hai bước | Một người chỉ xử lý một bước trên một phiếu |
 | Phạm vi | `REQUESTER`, `BUDGET_OWNER` chỉ thao tác trên Phòng ban được gán |
 | Hạn mức | Vai trò có hạn mức không phê duyệt được phiếu vượt hạn mức |

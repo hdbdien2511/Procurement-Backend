@@ -208,8 +208,12 @@ function evaluate(flow, index, user, { creatorIds, division, type, amount }) {
   for (const { from, divisions } of candidates) {
     const people = from === null ? [user.id] : [user.id, from];
     let code = null;
+    // Được tự xử lý chỉ khi dùng vai trò của chính mình: người lập nhận ủy quyền thì không tự qua bước được.
+    const self = selfAllowed(type, step)
+      ? from !== null && creatorIds.includes(user.id)
+      : people.some((p) => creatorIds.includes(p));
     if (division && !global && !divisions.includes(division)) code = 'FORBIDDEN_SCOPE';
-    else if (!selfAllowed(type, step) && people.some((p) => creatorIds.includes(p))) code = 'SELF_APPROVAL';
+    else if (self) code = 'SELF_APPROVAL';
     else if (!step.allowRepeat && flow.slice(0, index).some((s) => people.includes(s.actorId) || people.includes(s.onBehalfOf))) code = 'ALREADY_APPROVED';
     else if (limit !== undefined && limit !== null && amount > limit) code = 'OVER_LIMIT';
     if (!code) return { code: null, onBehalfOf: from };

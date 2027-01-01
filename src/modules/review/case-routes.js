@@ -165,6 +165,7 @@ function registerCaseRoutes(router) {
       lineId: z.number().int().positive().nullish(),
       reserveAmount: z.number().positive().max(1e15).nullish(),
       noReserveReason: optional(500),
+      reserveDiffReason: optional(500),
       noSourceReason: optional(500),
     }).parse(req.body);
     const status = await tx((c) => signing.confirmSigning(c, req.user, id, b));
@@ -179,6 +180,7 @@ function registerCaseRoutes(router) {
       lineId: z.number().int().positive().nullish(),
       reserveAmount: z.number().positive().max(1e15).nullish(),
       noReserveReason: optional(500),
+      reserveDiffReason: optional(500),
       noSourceReason: optional(500),
     }).parse(req.body);
     const status = await tx((c) => approval.decide(c, req.user, id, b));
@@ -207,6 +209,7 @@ function registerCaseRoutes(router) {
       lineId: z.number().int().positive().nullish(),
       reserveAmount: z.number().positive().max(1e15).nullish(),
       noReserveReason: optional(500),
+      reserveDiffReason: optional(500),
       noSourceReason: optional(500),
     }).parse(req.body);
     const status = await tx((c) => approval.decideExternal(c, req.user, id, b));

@@ -132,4 +132,14 @@ ledgerRouter.get(
   }),
 );
 
-module.exports = { ledgerRouter, lockActiveLine, hasEnough, reserve };
+// Phòng ban, năm, mã chi phí của một dòng, để module khác kiểm trước khi giữ chỗ.
+async function lineInfo(c, lineId) {
+  const r = await c.query(
+    `SELECT p.division, p.year, l.cost_code AS "costCode"
+     FROM budget_lines l JOIN budget_plans p ON p.id = l.plan_id WHERE l.id = $1`,
+    [lineId],
+  );
+  return r.rows[0] || null;
+}
+
+module.exports = { ledgerRouter, lockActiveLine, hasEnough, lineInfo, reserve };
