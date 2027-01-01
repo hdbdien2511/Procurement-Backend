@@ -17,6 +17,7 @@ const PERMISSIONS = [
   ['budget_package.manage', 'Ngân sách', 'Lập gói ngân sách trình cấp cao', true],
   ['budget_package.decide', 'Ngân sách', 'Ghi nhận quyết định CEO, HĐQT, ĐHĐCĐ', true],
   ['budget_cycle.manage', 'Ngân sách', 'Quản lý kỳ ngân sách, nạp thực chi', true],
+  ['budget_locked.edit', 'Ngân sách', 'Sửa phiếu, hạn sau khi khóa kỳ', true],
   ['budget_control.view', 'Ngân sách', 'Xem Budget Control', true],
   ['budget_ledger.view', 'Ngân sách', 'Xem sổ biến động', true],
   ['budget_ledger.post', 'Ngân sách', 'Ghi tạm giữ, hoàn trả thử', true],
@@ -72,6 +73,8 @@ const SYSTEM_ROLES = {
       'catalog.manage', 'currency.manage', 'announcement.manage', 'audit.view',
       'budget_plan.view', 'budget_adjustment.view', 'budget_control.view', 'budget_ledger.view', 'supplier.view',
       'supplier_evaluation.view', 'supplier_list.view',
+      // Ngoại lệ duy nhất được đụng số liệu: sửa phiếu chưa áp dụng của kỳ đã khóa.
+      'budget_locked.edit',
     ],
   },
 };

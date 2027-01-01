@@ -3,6 +3,7 @@ const { actorsOf } = require('../audit/index');
 const { can } = require('../identity/index');
 const { HttpError } = require('../../shared/http');
 const { compare, missingNotes } = require('./scope');
+const { lockedError } = require('./cycle-rules');
 
 const EDIT_ACTIONS = ['PLAN_CREATE', 'PLAN_CLONE', 'PLAN_IMPORT', 'PLAN_UPDATE', 'PLAN_SUBMIT'];
 const EDITABLE = ['DRAFT', 'RETURNED'];
@@ -34,6 +35,18 @@ async function snapshotPlan(c, planId, userId, reason) {
      VALUES ($1, (SELECT COALESCE(MAX(version), 0) + 1 FROM budget_plan_versions WHERE plan_id = $1), $2, $3, $4, $5)`,
     [planId, reason, JSON.stringify(lines), lines.reduce((s, l) => s + l.amount, 0), userId],
   );
+}
+
+const cycleLocked = async (c, year) => (await c.query(
+  "SELECT 1 FROM budget_cycles WHERE year = $1 AND status = 'CLOSED'", [year],
+)).rowCount > 0;
+
+// Chặn ghi vào năm đã khóa kỳ. Trả về true khi năm đã khóa và người này được sửa.
+async function assertYearOpen(c, year, user) {
+  const locked = await cycleLocked(c, year);
+  const problem = locked && lockedError('CLOSED', can(user, 'budget_locked.edit'));
+  if (problem) throw new HttpError(409, problem.code, problem.message);
+  return locked;
 }
 
 // Số đã trình cấp cao không được đổi cho đến khi bị từ chối.
@@ -101,4 +114,4 @@ async function assertNotes(c, plan, lines, only) {
   }
 }
 
-module.exports = { awaitingPublish, assertVisible, seesDrafts, EDITABLE, assertNotPackaged, snapshotPlan, assertNotes, assignmentsOf, comparison, creatorsOf, editorIds, loadLines, loadPlan };
+module.exports = { assertYearOpen, cycleLocked, awaitingPublish, assertVisible, seesDrafts, EDITABLE, assertNotPackaged, snapshotPlan, assertNotes, assignmentsOf, comparison, creatorsOf, editorIds, loadLines, loadPlan };

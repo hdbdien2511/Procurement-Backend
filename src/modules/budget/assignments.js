@@ -5,7 +5,7 @@ const { assertWriteDivision, requirePermission, usersWithPermission } = require(
 const { announce } = require('../platform/index');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
-const { EDITABLE, assertNotes, assignmentsOf, loadLines, loadPlan } = require('./repo');
+const { EDITABLE, assertNotes, assertYearOpen, assignmentsOf, loadLines, loadPlan } = require('./repo');
 const { clashes, inScope } = require('./scope');
 const { leadersOf, mail } = require('./notify');
 const { isIsoDate } = require('../../shared/dates');
@@ -21,8 +21,9 @@ const assignSchema = z.object({
   replace: z.boolean().optional(),
 }).refine((b) => Boolean(b.budgetLevel) !== Boolean(b.costCode), 'Chọn một Main Item hoặc một mã chi phí.');
 
-async function editablePlan(c, id) {
+async function editablePlan(c, id, user) {
   const plan = await loadPlan(c, id, true);
+  await assertYearOpen(c, plan.year, user);
   if (!EDITABLE.includes(plan.status)) throw new HttpError(409, 'LOCKED', 'Phiếu đã gửi duyệt hoặc đang hiệu lực.');
   return plan;
 }
@@ -51,7 +52,7 @@ function registerAssignments(router) {
     const id = idOf(req.params.id);
     const body = assignSchema.parse(req.body);
     await tx(async (c) => {
-      const plan = await editablePlan(c, id);
+      const plan = await editablePlan(c, id, req.user);
       assertWriteDivision(req.user, plan.division);
       if (!(await assignees(c, plan.division)).some((u) => u.id === body.userId)) {
         throw new HttpError(400, 'BAD_USER', 'Người này không có quyền lập phiếu của Phòng ban.');
@@ -86,7 +87,7 @@ function registerAssignments(router) {
   router.delete('/:id/assignments/:aid', requirePermission('budget_plan.assign'), h(async (req, res) => {
     const id = idOf(req.params.id);
     await tx(async (c) => {
-      const plan = await editablePlan(c, id);
+      const plan = await editablePlan(c, id, req.user);
       assertWriteDivision(req.user, plan.division);
       const a = await findAssignment(c, id, idOf(req.params.aid));
       await c.query('UPDATE budget_assignments SET revoked_at = now() WHERE id = $1', [a.id]);
@@ -98,7 +99,7 @@ function registerAssignments(router) {
   router.post('/:id/assignments/:aid/submit', requirePermission('budget_plan.edit'), h(async (req, res) => {
     const id = idOf(req.params.id);
     await tx(async (c) => {
-      const plan = await editablePlan(c, id);
+      const plan = await editablePlan(c, id, req.user);
       const a = await findAssignment(c, id, idOf(req.params.aid));
       if (a.userId !== req.user.id) throw new HttpError(403, 'FORBIDDEN', 'Chỉ người được giao nộp được phần này.');
       if (a.submittedAt) throw new HttpError(409, 'BAD_STATE', 'Phần này đã nộp.');
@@ -120,7 +121,7 @@ function registerAssignments(router) {
     const id = idOf(req.params.id);
     const { reason } = z.object({ reason: z.string().trim().min(1, 'Cần nhập lý do trả lại.').max(1000) }).parse(req.body);
     await tx(async (c) => {
-      const plan = await editablePlan(c, id);
+      const plan = await editablePlan(c, id, req.user);
       assertWriteDivision(req.user, plan.division);
       const a = await findAssignment(c, id, idOf(req.params.aid));
       if (!a.submittedAt) throw new HttpError(409, 'BAD_STATE', 'Phần này chưa nộp.');

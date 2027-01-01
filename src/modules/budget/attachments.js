@@ -9,7 +9,8 @@ const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
 const { getObject, putObject } = require('../../shared/storage');
 const { prepare } = require('../../shared/upload');
-const { EDITABLE, assertVisible, assignmentsOf, loadPlan } = require('./repo');
+const { EDITABLE, assertYearOpen, assertVisible, assignmentsOf, loadPlan } = require('./repo');
+const { lockedError } = require('./cycle-rules');
 const { inScope, restrictionOf, viewRestrictionOf } = require('./scope');
 
 const attachmentsRouter = express.Router();
@@ -86,11 +87,13 @@ attachmentsRouter.post('/', requirePermission('budget_plan.edit', 'budget_cycle.
     if (template) {
       const cycle = (await c.query('SELECT status FROM budget_cycles WHERE year = $1 FOR UPDATE', [year])).rows[0];
       if (!cycle) throw new HttpError(404, 'NOT_FOUND', 'Chưa có kỳ ngân sách năm này.');
-      if (cycle.status === 'CLOSED') throw new HttpError(409, 'LOCKED', 'Kỳ đã khóa, không thêm hay thay tệp được.');
+      const locked = lockedError(cycle.status, can(user, 'budget_locked.edit'));
+      if (locked) throw new HttpError(409, locked.code, locked.message);
     } else {
       const plan = await loadPlan(c, body.planId, true);
       assertWriteDivision(user, plan.division);
       await assertVisible(c, user, plan.id);
+      await assertYearOpen(c, plan.year, user);
       if (!EDITABLE.includes(plan.status)) throw new HttpError(409, 'LOCKED', 'Phiếu đã gửi duyệt hoặc đang hiệu lực, không thêm tệp được.');
       costCode = body.costCode || null;
       await assertCode(c, plan, user, costCode, true);

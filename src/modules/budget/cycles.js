@@ -2,10 +2,10 @@ const express = require('express');
 const { z } = require('zod');
 const { audit } = require('../audit/index');
 const { announce } = require('../platform/index');
-const { authenticate, holdersOf, requirePermission, roleHolders } = require('../identity/index');
+const { authenticate, can, holdersOf, requirePermission, roleHolders } = require('../identity/index');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
-const { checkActuals, closeError, parseDeadlines } = require('./cycle-rules');
+const { checkActuals, closeError, lockedError, parseDeadlines } = require('./cycle-rules');
 
 const { leadersOf, mail, withPermission } = require('./notify');
 const { decisionError } = require('./cycle-rules');
@@ -61,7 +61,8 @@ cyclesRouter.put('/:id', requirePermission('budget_cycle.manage'), h(async (req,
       'SELECT status, deadlines, variance_pct::float8 AS "variancePct" FROM budget_cycles WHERE id = $1 FOR UPDATE', [id],
     )).rows[0];
     if (!old) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy kỳ ngân sách.');
-    if (old.status === 'CLOSED') throw new HttpError(409, 'BAD_STATE', 'Kỳ đã khóa, không sửa được.');
+    const locked = lockedError(old.status, can(req.user, 'budget_locked.edit'));
+    if (locked) throw new HttpError(409, locked.code, locked.message);
     await c.query('UPDATE budget_cycles SET deadlines = $2, variance_pct = $3 WHERE id = $1', [id, JSON.stringify(deadlines), b.variancePct]);
     await audit(c, req.user.id, 'CYCLE_UPDATE', 'budget_cycle', String(id), old, { status: old.status, deadlines, variancePct: b.variancePct });
   });

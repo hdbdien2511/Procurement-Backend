@@ -17,7 +17,7 @@ const { registerSigning, signerInfo, signingInfo } = require('./signing');
 const { registerExternal } = require('./external');
 const { registerAssignments } = require('./assignments');
 const { leadersOf, mail, notifyAdjusted, notifyPlan } = require('./notify');
-const { EDITABLE, assertNotPackaged, snapshotPlan, assertNotes, assignmentsOf, comparison, creatorsOf, editorIds, loadLines, loadPlan, assertVisible, seesDrafts, awaitingPublish } = require('./repo');
+const { EDITABLE, assertYearOpen, cycleLocked, assertNotPackaged, snapshotPlan, assertNotes, assignmentsOf, comparison, creatorsOf, editorIds, loadLines, loadPlan, assertVisible, seesDrafts, awaitingPublish } = require('./repo');
 const { lineHistory } = require('./history-rules');
 const { inScope, restrictionOf, viewRestrictionOf } = require('./scope');
 const { stageOf } = require('./stage-rules');
@@ -164,6 +164,7 @@ plansRouter.post(
     assertWriteDivision(user, body.division);
     const id = await tx(async (c) => {
       await assertLines(c, body.division, body.lines);
+      await assertYearOpen(c, body.year, user);
       await freeSlot(c, body.year, body.division, user.id);
       const r = await c.query(
         'INSERT INTO budget_plans (year, division, note, created_by) VALUES ($1,$2,$3,$4) RETURNING id',
@@ -193,6 +194,7 @@ plansRouter.post(
       }
       const lines = await loadLines(c, src.id);
       await assertLines(c, src.division, lines);
+      await assertYearOpen(c, body.year, user);
       await freeSlot(c, body.year, src.division, user.id);
       const r = await c.query(
         'INSERT INTO budget_plans (year, division, note, created_by) VALUES ($1,$2,$3,$4) RETURNING id',
@@ -323,6 +325,7 @@ plansRouter.post(
     await tx(async (c) => {
       const plan = await loadPlan(c, id, true);
       assertWriteDivision(user, plan.division);
+      await assertYearOpen(c, plan.year, user);
       const step = plan.status === 'PENDING' ? plan.flow[plan.step_index] : null;
       const atStep = adjustStep(step);
       if (plan.status !== 'APPROVED' && !atStep) {
@@ -361,6 +364,7 @@ plansRouter.post(
     await tx(async (c) => {
       const plan = await loadPlan(c, id, true);
       assertWriteDivision(user, plan.division);
+      await assertYearOpen(c, plan.year, user);
       if (plan.status !== 'APPROVED') throw new HttpError(409, 'BAD_STATE', 'Chỉ mở điều chỉnh phiếu đã duyệt, chưa áp dụng.');
       await assertNotPackaged(c, id);
       await snapshotPlan(c, id, user.id, reason);
@@ -404,7 +408,9 @@ plansRouter.get(
     const editors = await editorIds(pool, id);
     const creatorIds = await creatorsOf(pool, plan);
     const assignments = await assignmentsOf(pool, id);
-    const mine = restrictionOf(assignments, user);
+    const locked = await cycleLocked(pool, plan.year);
+    const canEditLocked = locked && can(user, 'budget_locked.edit');
+    const mine = canEditLocked ? null : restrictionOf(assignments, user);
     const code = plan.status === 'PENDING'
       ? blockReason(plan.flow, plan.step_index, user, {
         creatorIds, division: plan.division, type: 'budget_plan',
@@ -437,6 +443,8 @@ plansRouter.get(
       ...planDto(plan), versions, lines: shown, approvals, editorIds: editors,
       // Đang chỉ xem phần được giao.
       scoped: Boolean(limit),
+      locked,
+      canEditLocked,
       stage: reference ? stageOf({ status: plan.status, fadDraft: plan.fad_draft, pack }) : null,
       createdByName: creator ? creator.fullName.replace(/\s*\(.*\)$/, '') : null,
       assignments,
@@ -538,16 +546,24 @@ async function saveScoped(c, plan, mine, lines) {
 
 plansRouter.put(
   '/:id',
-  requirePermission('budget_plan.edit'),
+  requirePermission('budget_plan.edit', 'budget_locked.edit'),
   h(async (req, res) => {
     const user = req.user;
     const id = z.coerce.number().int().parse(req.params.id);
     const body = planSchema.omit({ year: true, division: true })
-      .extend({ lines: z.array(lineSchema), revision: z.number().int().optional() })
+      .extend({ lines: z.array(lineSchema), revision: z.number().int().optional(), reason: z.string().trim().max(1000).nullish() })
       .parse(req.body);
     await tx(async (c) => {
       const plan = await loadPlan(c, id, true);
-      assertWriteDivision(user, plan.division);
+      const locked = await assertYearOpen(c, plan.year, user);
+      // Người chỉ có quyền sửa sau khóa (ADMIN) không lập được phiếu của năm còn mở.
+      if (!locked && !can(user, 'budget_plan.edit')) throw new HttpError(403, 'FORBIDDEN_ROLE', 'Bạn chỉ sửa được phiếu của kỳ đã khóa.');
+      if (locked) {
+        if (!body.reason) throw new HttpError(400, 'REASON_REQUIRED', 'Kỳ đã khóa, cần nhập lý do sửa.');
+        await assertVisible(c, user, plan.id);
+      } else {
+        assertWriteDivision(user, plan.division);
+      }
       if (!EDITABLE.includes(plan.status)) {
         throw new HttpError(409, 'LOCKED', 'Phiếu đã gửi duyệt hoặc đang hiệu lực, không thể sửa.');
       }
@@ -555,7 +571,8 @@ plansRouter.put(
         throw new HttpError(409, 'PENDING_PUBLISH', 'Phiếu đang chờ duyệt phát hành. Rút lại hoặc trả lại yêu cầu ở màn Kỳ ngân sách rồi mới sửa.');
       }
       const before = await loadLines(c, id);
-      const mine = restrictionOf(await assignmentsOf(c, id), user);
+      const mine = locked ? null : restrictionOf(await assignmentsOf(c, id), user);
+      if (locked) await snapshotPlan(c, id, user.id, `Sửa sau khi khóa kỳ: ${body.reason}`);
       if (mine) {
         await saveScoped(c, plan, mine, body.lines);
       } else {
@@ -570,7 +587,7 @@ plansRouter.put(
       }
       await c.query('UPDATE budget_plans SET revision = revision + 1 WHERE id = $1', [id]);
       // Sửa bản nháp của FAD không tính là lập phiếu, để FAD còn rà soát được.
-      await audit(c, user.id, plan.fad_draft ? 'PLAN_DRAFT_UPDATE' : 'PLAN_UPDATE', 'budget_plan', id, { lines: before }, { note: body.note, lines: await loadLines(c, id) });
+      await audit(c, user.id, plan.fad_draft ? 'PLAN_DRAFT_UPDATE' : 'PLAN_UPDATE', 'budget_plan', id, { lines: before }, { note: body.note, lines: await loadLines(c, id), ...(locked ? { lockedReason: body.reason } : {}) });
     });
     res.json({ ok: true });
   }),
@@ -585,6 +602,7 @@ plansRouter.delete(
     await tx(async (c) => {
       const plan = await loadPlan(c, id, true);
       assertWriteDivision(user, plan.division);
+      await assertYearOpen(c, plan.year, user);
       if (!['DRAFT', 'RETURNED'].includes(plan.status)) {
         throw new HttpError(409, 'LOCKED', 'Chỉ xóa được phiếu nháp hoặc bị trả lại.');
       }
@@ -612,6 +630,7 @@ plansRouter.post(
       const plan = await loadPlan(c, id, true);
       if (plan.fad_draft) throw new HttpError(409, 'NOT_PUBLISHED', 'Phiếu còn là bản nháp của FAD. Phát hành ở màn Kỳ ngân sách trước.');
       assertWriteDivision(user, plan.division);
+      await assertYearOpen(c, plan.year, user);
       if (!['DRAFT', 'RETURNED'].includes(plan.status)) {
         throw new HttpError(409, 'BAD_STATE', 'Phiếu không ở trạng thái có thể gửi duyệt.');
       }
@@ -745,6 +764,7 @@ plansRouter.post(
     const body = importSchema.parse(req.body);
     const manage = can(user, 'catalog.manage');
     const result = await tx(async (c) => {
+      for (const year of new Set(body.rows.map((r) => r.year))) await assertYearOpen(c, year, user);
       const codes = await activeCodes(c);
       const rates = await activeRates(c);
       // Mã ngừng dùng vẫn nằm trong Danh mục nên không được tạo lại.

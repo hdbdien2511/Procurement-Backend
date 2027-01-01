@@ -61,4 +61,10 @@ function closeError(cycle) {
   return null;
 }
 
-module.exports = { DEADLINES, checkActuals, closeError, decisionError, parseDeadlines };
+// Kỳ đã khóa: chỉ người có quyền sửa sau khóa. null là được sửa.
+function lockedError(status, override) {
+  if (status !== 'CLOSED' || override) return null;
+  return { code: 'CYCLE_LOCKED', message: 'Kỳ ngân sách đã khóa. Chỉ Quản trị mua sắm hoặc FAD sửa được.' };
+}
+
+module.exports = { DEADLINES, checkActuals, closeError, lockedError, decisionError, parseDeadlines };

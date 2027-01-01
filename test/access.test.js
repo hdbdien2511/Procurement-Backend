@@ -71,7 +71,9 @@ test('vai trò hệ thống không nhận quyền nghiệp vụ dù DB hoặc �
   for (const code of [SUPER_ADMIN, ADMIN]) {
     const got = [{ fromUserId: 9, role: role('FAD_BUDGET'), divisions: [] }];
     const u = { id: 1, roles: [code, 'FAD_BUDGET'], ...buildAccess([role(code), role('FAD_BUDGET')], got) };
-    assert.ok(!u.permissions.some((p) => /\.(approve|edit|create|import|post)$/.test(p)), code);
+    // Ngoại lệ duy nhất (chủ dự án, 2027-01-01): ADMIN sửa được phiếu chưa áp dụng của kỳ đã khóa.
+    const exception = code === ADMIN ? ['budget_locked.edit'] : [];
+    assert.deepEqual(u.permissions.filter((p) => /\.(approve|edit|create|import|post)$/.test(p)), exception, code);
     assert.equal(evaluate([{ role: 'FAD_BUDGET' }], 0, u, { creatorIds: [], type: 'budget_plan' }).code, 'FORBIDDEN_ROLE');
   }
 });

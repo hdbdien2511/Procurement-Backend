@@ -37,3 +37,14 @@ test('thu hồi khi giao lại: lấy đủ mọi phần đang trùng', () => {
   const codes = [{ userId: 1, costCode: 'SW_1' }, { userId: 2, costCode: 'SW_2' }, { userId: 3, costCode: 'HW_1' }];
   assert.equal(clashes(codes, { userId: 4, budgetLevel: 'Software' }, levels).length, 2);
 });
+
+test('kỳ đã khóa chỉ người có quyền sửa sau khóa mới ghi được', () => {
+  const { lockedError } = require('../src/modules/budget/cycle-rules');
+  const { SYSTEM_ROLES, PERMISSIONS } = require('../src/modules/identity/permissions');
+  assert.strictEqual(lockedError('OPEN', false), null);
+  assert.strictEqual(lockedError('CLOSED', true), null);
+  assert.strictEqual(lockedError('CLOSED', false).code, 'CYCLE_LOCKED');
+  assert.ok(SYSTEM_ROLES.ADMIN.permissions.includes('budget_locked.edit'));
+  assert.ok(!SYSTEM_ROLES.SUPER_ADMIN.permissions.includes('budget_locked.edit'));
+  assert.ok(PERMISSIONS.some((p) => p.code === 'budget_locked.edit' && p.grantable));
+});
