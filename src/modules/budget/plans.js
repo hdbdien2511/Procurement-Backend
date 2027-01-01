@@ -133,9 +133,11 @@ plansRouter.get(
       const canDecide = confirming || signing || (p.status === 'PENDING' && !blockReason(p.flow, p.step_index, user, {
         creatorIds: await creatorsOf(pool, p), division: p.division, type: 'budget_plan',
       }));
-      const limit = viewRestrictionOf(await assignmentsOf(pool, p.id), user, isNamed(p.flow, user));
+      const assignments = await assignmentsOf(pool, p.id);
+      const limit = viewRestrictionOf(assignments, user, isNamed(p.flow, user));
       const total = limit ? (await loadLines(pool, p.id)).filter((l) => inScope(limit, l)).reduce((sum, l) => sum + l.amount, 0) : p.total;
-      items.push({ ...planDto(p), total, canDecide });
+      // Người được giao việc không xóa được phiếu, người chỉ xem một phần không kế thừa được.
+      items.push({ ...planDto(p), total, canDecide, assignedOnly: Boolean(restrictionOf(assignments, user)), partial: Boolean(limit) });
     }
     res.json(items);
   }),
