@@ -8,6 +8,7 @@ const { config } = require('../../shared/config');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
 const { loadAccess } = require('./access');
+const { clientIp, createLoginLimiter } = require('./login-limit');
 const { authenticate, passwordVersion } = require('./middleware');
 const { PERMISSIONS } = require('./permissions');
 
@@ -16,6 +17,13 @@ const authRouter = Router();
 const DUMMY_HASH = bcrypt.hashSync('dummy-password-for-timing', 10);
 
 const BAD_LOGIN = `Sai tên đăng nhập hoặc mật khẩu, hoặc tài khoản đang tạm khóa (sai ${config.maxLoginAttempts} lần thì khóa ${config.lockMinutes} phút).`;
+
+// Ngưỡng theo cặp IP + tên cao hơn ngưỡng khóa tài khoản; ngưỡng theo IP chặn việc thử lần lượt nhiều tên.
+const loginLimiter = createLoginLimiter({
+  windowMs: config.lockMinutes * 60000,
+  perUser: Math.max(10, config.maxLoginAttempts * 2),
+  perIp: 100,
+});
 
 async function findUser(username) {
   const r = await pool.query(
@@ -64,6 +72,11 @@ authRouter.post(
   '/login',
   h(async (req, res) => {
     const { username, password } = loginSchema.parse(req.body);
+    const limit = loginLimiter.attempt(clientIp(req), username);
+    if (limit.retryAfter) {
+      res.set('Retry-After', String(limit.retryAfter));
+      throw new HttpError(429, 'TOO_MANY_ATTEMPTS', `Đăng nhập sai quá nhiều lần. Thử lại sau ${Math.ceil(limit.retryAfter / 60)} phút.`);
+    }
     const row = await findUser(username);
     const ok = await bcrypt.compare(password, row ? row.password_hash : DUMMY_HASH);
     if (!row || !row.active || row.locked || !ok) {
@@ -71,6 +84,7 @@ authRouter.post(
       await audit(pool, row ? row.id : null, 'LOGIN_FAILED', 'user', username, null, null);
       throw new HttpError(401, 'BAD_CREDENTIALS', BAD_LOGIN);
     }
+    limit.success();
     await pool.query('UPDATE users SET failed_attempts = 0, locked_until = NULL WHERE id = $1', [row.id]);
     await audit(pool, row.id, 'LOGIN', 'user', row.id, null, null);
     res.json(await session(row));
