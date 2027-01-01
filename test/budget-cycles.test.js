@@ -52,3 +52,11 @@ test('bước chỉ định người: chỉ người đó hoặc người đư�
   assert.equal(roleGateError(options, [], 'publishRole', [7]), null);
   assert.match(roleGateError(options, [], 'publishRole', [8]).message, /ITD/);
 });
+
+test('thư phát hành: dùng mẫu đã sửa, bỏ trống thì dùng mẫu hệ thống', () => {
+  const { releaseText } = require('../src/modules/budget/cycle-rules');
+  const values = { year: 2027, division: 'ITD', due: '2026-10-31' };
+  assert.equal(releaseText({}, 'mailSubject', values), 'Phát hành ngân sách năm 2027: ITD');
+  assert.equal(releaseText({ mailBody: '{phong_ban} nộp trước {han_nop}, so với {nam_truoc} {sai}' }, 'mailBody', values), 'ITD nộp trước 31/10/2026, so với 2026 {sai}');
+  assert.match(releaseText(null, 'noticeBody', { year: 2027 }), /hạn nộp chưa đặt/);
+});

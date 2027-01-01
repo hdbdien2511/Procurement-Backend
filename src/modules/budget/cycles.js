@@ -2,11 +2,11 @@ const express = require('express');
 const { z } = require('zod');
 const { audit } = require('../audit/index');
 const { announce } = require('../platform/index');
-const { authenticate, can, holdersOf, requirePermission, roleHolders } = require('../identity/index');
+const { authenticate, can, holdersOf, requirePermission, roleHolders, userProfile } = require('../identity/index');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
-const { listTemplates, namedIds, pickTemplate, planOptions } = require('../workflow/index');
-const { checkActuals, closeError, lockedError, parseDeadlines, releasesDirectly, roleGateError } = require('./cycle-rules');
+const { getPlanOptions, listTemplates, namedIds, pickTemplate, planOptions } = require('../workflow/index');
+const { checkActuals, closeError, lockedError, parseDeadlines, releasesDirectly, roleGateError, RELEASE_TEMPLATE, releaseText } = require('./cycle-rules');
 
 const { leadersOf, mail, withPermission } = require('./notify');
 const { decisionError } = require('./cycle-rules');
@@ -154,6 +154,28 @@ cyclesRouter.get('/:id/divisions', requirePermission('budget_cycle.manage'), h(a
   res.json(r.rows.map((d) => ({ ...d, direct: Boolean(options[d.code]?.publishOff) })));
 }));
 
+// Ai sẽ nhận thư phát hành của từng Phòng ban và mẫu mặc định, cho màn cấu hình luồng.
+cyclesRouter.get('/release-preview', requirePermission('workflow.configure'), h(async (_req, res) => {
+  const divisions = (await pool.query(
+    'SELECT code FROM public_divisions WHERE active AND budget_control ORDER BY code',
+  )).rows.map((d) => d.code);
+  const names = new Map((await pool.query('SELECT id, full_name FROM public_users')).rows.map((u) => [u.id, u.full_name.replace(/\s*\(.*\)$/, '')]));
+  const recipients = [];
+  for (const division of divisions) {
+    const ids = new Set([...await leadersOf(pool, [division]), ...await roleHolders(pool, 'GROUP_DIRECTOR', division)]);
+    const people = [];
+    for (const id of ids) {
+      const user = await userProfile(pool, id);
+      if (user?.active) people.push({ name: names.get(id), hasEmail: Boolean(user.email) });
+    }
+    recipients.push({ division, people: people.sort((a, b) => String(a.name).localeCompare(String(b.name))) });
+  }
+  const cycle = (await pool.query(
+    "SELECT year, deadlines FROM budget_cycles WHERE status <> 'CLOSED' ORDER BY year DESC LIMIT 1",
+  )).rows[0];
+  res.json({ recipients, template: RELEASE_TEMPLATE, cycle: cycle ? { year: cycle.year, due: cycle.deadlines.departmentSubmit || null } : null });
+}));
+
 // FAD tạo bản nháp để chuẩn bị số trước khi phát hành. Phòng ban chưa thấy, kỳ chưa đổi trạng thái.
 cyclesRouter.post('/:id/draft', requirePermission('budget_cycle.manage'), h(async (req, res) => {
   const id = z.coerce.number().int().parse(req.params.id);
@@ -200,16 +222,17 @@ async function release(c, cycle, id, request, actorId) {
   );
   await audit(c, actorId, 'CYCLE_PUBLISH', 'budget_cycle', String(id), request, { plans });
   if (!plans.length) return plans;
-  const due = cycle.deadlines.departmentSubmit;
-  const dueText = due ? `, hạn nộp ${due.split('-').reverse().join('/')}` : '';
-  await announce(c, `Phát hành ngân sách năm ${cycle.year}`, `Phòng ban bắt đầu lập dự toán${dueText}.`, actorId);
+  const values = { year: cycle.year, due: cycle.deadlines.departmentSubmit };
+  // Thông báo chung cho cả công ty lấy mẫu mặc định; thư lấy mẫu áp dụng cho từng Phòng ban.
+  const company = await getPlanOptions(c, {});
+  await announce(c, releaseText(company, 'noticeTitle', values), releaseText(company, 'noticeBody', values), actorId);
   const options = await flowOptions(c, divisions);
   for (const plan of plans.filter((p) => !options[p.division]?.notifyOff)) {
     const directors = await roleHolders(c, 'GROUP_DIRECTOR', plan.division);
     const file = await worksheetOf(c, { id: plan.id, year: cycle.year, division: plan.division });
     await mail(c, [...new Set([...await leadersOf(c, [plan.division]), ...directors])], {
-      subject: `Phát hành ngân sách năm ${cycle.year}: ${plan.division}`,
-      body: `Phân công và lập dự toán${dueText}. Tệp tổng hợp số năm ${cycle.year - 1} gửi kèm.`,
+      subject: releaseText(options[plan.division], 'mailSubject', { ...values, division: plan.division }),
+      body: releaseText(options[plan.division], 'mailBody', { ...values, division: plan.division }),
       path: `/plans/${plan.id}`,
       attachment: file,
     });

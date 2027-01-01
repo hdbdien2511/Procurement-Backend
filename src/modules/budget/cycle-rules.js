@@ -91,4 +91,22 @@ function lockedError(status, override) {
   return { code: 'CYCLE_LOCKED', message: 'Kỳ ngân sách đã khóa. Chỉ Quản trị mua sắm hoặc FAD sửa được.' };
 }
 
-module.exports = { DEADLINES, checkActuals, closeError, lockedError, decisionError, parseDeadlines, roleGateError, releasesDirectly, personError };
+// Thư và thông báo phát hành. Quản trị sửa được ở luồng ngân sách; bỏ trống là dùng mẫu này.
+const RELEASE_TEMPLATE = {
+  mailSubject: 'Phát hành ngân sách năm {nam}: {phong_ban}',
+  mailBody: 'Phân công và lập dự toán, hạn nộp {han_nop}. Tệp tổng hợp số năm {nam_truoc} gửi kèm.',
+  noticeTitle: 'Phát hành ngân sách năm {nam}',
+  noticeBody: 'Phòng ban bắt đầu lập dự toán, hạn nộp {han_nop}.',
+};
+
+// Điền mẫu của một phần (mailSubject...). Chỗ chèn không có giá trị thì giữ nguyên để người soạn thấy mình gõ sai.
+function releaseText(options, part, { year, division = '', due }) {
+  const values = {
+    nam: String(year), nam_truoc: String(year - 1), phong_ban: division,
+    han_nop: due ? due.split('-').reverse().join('/') : 'chưa đặt',
+  };
+  return (options?.[part] || RELEASE_TEMPLATE[part]).replace(/\{(\w+)\}/g, (all, key) => values[key] ?? all);
+}
+
+module.exports = {
+  RELEASE_TEMPLATE, releaseText, DEADLINES, checkActuals, closeError, lockedError, decisionError, parseDeadlines, roleGateError, releasesDirectly, personError };

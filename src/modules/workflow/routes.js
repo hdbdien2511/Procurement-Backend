@@ -94,6 +94,11 @@ const optionsSchema = z.object({
   publishOff: z.boolean().default(false),
   notifyOff: z.boolean().default(false),
   prepareOff: z.boolean().default(false),
+  // Mẫu thư và thông báo phát hành; bỏ trống là dùng mẫu của hệ thống.
+  mailSubject: z.string().trim().max(200).default(''),
+  mailBody: z.string().trim().max(4000).default(''),
+  noticeTitle: z.string().trim().max(200).default(''),
+  noticeBody: z.string().trim().max(1000).default(''),
   // Người được chỉ định cho từng bước; bỏ trống là mọi người đủ quyền.
   ...Object.fromEntries(Object.keys(PERSON_STEPS).map((key) => [key, z.number().int().positive().nullable().default(null)])),
 });
