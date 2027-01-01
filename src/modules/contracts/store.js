@@ -3,7 +3,9 @@ const { pool } = require('../../shared/db');
 const RECORD = `SELECT id, case_id AS "caseId", number, title, parent_id AS "parentId", supplier_name AS "supplierName", division,
   owner_name AS "ownerName", amount::float8 AS amount, currency, signed_date::text AS "signedDate", start_date::text AS "startDate",
   end_date::text AS "endDate", auto_renew AS "autoRenew", notice_days AS "noticeDays", guarantee_amount::float8 AS "guaranteeAmount",
-  guarantee_expiry::text AS "guaranteeExpiry", warranty_end::text AS "warrantyEnd", state, note, renewal_clause AS "renewalClause" FROM contract_records`;
+  guarantee_expiry::text AS "guaranteeExpiry", warranty_end::text AS "warrantyEnd", state, note, renewal_clause AS "renewalClause",
+  signer_hsc AS "signerHsc", signer_partner AS "signerPartner", party_type AS "partyType", form, content, l8_codes AS "l8Codes",
+  l10_codes AS "l10Codes", reviewed_outside AS "reviewedOutside" FROM contract_records`;
 
 const records = async (c = pool) => (await c.query(`${RECORD} ORDER BY id DESC`)).rows;
 
@@ -32,7 +34,7 @@ const saveAnnualReview = (c, recordId, cycle, side, decision, note, userId) => c
 const cases = async (c = pool) => (await c.query(
   `SELECT v.id, v.code, v.title, v.doc_type AS "docType", v.status, v.division, v.supplier_name AS "supplierName",
      v.amount::float8 AS amount, v.currency, v.signed_amount::float8 AS "signedAmount", v.signed_date::text AS "signedDate",
-     v.document_no AS "documentNo", v.round, v.source_case_id AS "sourceCaseId", v.overdue,
+     v.document_no AS "documentNo", v.signer, v.budget_code AS "budgetCode", v.round, v.source_case_id AS "sourceCaseId", v.overdue,
      (v.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date::text AS "createdDate",
      (v.confirmed_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date::text AS "confirmedDate",
      (v.updated_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date::text AS "updatedDate"
@@ -40,12 +42,14 @@ const cases = async (c = pool) => (await c.query(
 )).rows;
 
 const FIELDS = ['caseId', 'number', 'title', 'parentId', 'supplierName', 'division', 'ownerName', 'amount', 'currency', 'signedDate',
-  'startDate', 'endDate', 'autoRenew', 'noticeDays', 'guaranteeAmount', 'guaranteeExpiry', 'warrantyEnd', 'state', 'note'];
+  'startDate', 'endDate', 'autoRenew', 'noticeDays', 'guaranteeAmount', 'guaranteeExpiry', 'warrantyEnd', 'state', 'note', 'signerHsc', 'signerPartner', 'partyType', 'form', 'content', 'l8Codes',
+  'l10Codes', 'reviewedOutside'];
 const columnOf = (k) => k.replace(/[A-Z]/g, (ch) => `_${ch.toLowerCase()}`);
 
 async function save(c, id, data, userId) {
   const cols = [...FIELDS.map(columnOf), 'updated_by'];
-  const values = [...FIELDS.map((k) => data[k] ?? null), userId];
+  const empty = { l8Codes: [], l10Codes: [], reviewedOutside: false };
+  const values = [...FIELDS.map((k) => data[k] ?? empty[k] ?? null), userId];
   if (id) {
     const set = cols.map((col, i) => `${col} = $${i + 2}`).join(', ');
     const done = await c.query(`UPDATE contract_records SET ${set}, updated_at = now() WHERE id = $1`, [id, ...values]);

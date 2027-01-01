@@ -60,3 +60,19 @@ test('mốc nhắc đổi khóa khi tới gần hạn, hợp đồng đã đóng
   const steps = [{ recordId: 1, title: 'Đợt 1', dueDate: '2026-01-05', paidOn: null }, { recordId: 1, title: 'Đợt 2', dueDate: '2026-01-01', paidOn: '2026-01-01' }];
   assert.deepEqual(keys('2026-01-01', { endDate: null }, steps), ['1:pay:Đợt 1:2026-01-05:urgent']);
 });
+
+test('trường thống kê: đọc danh sách mã, gắn phụ lục với hợp đồng gốc, trạng thái rà soát', () => {
+  const { parseImport: parse } = require('../src/modules/contracts/import-rules');
+  const { buildReport } = require('../src/modules/contracts/report');
+  const rows = [
+    ['Số hợp đồng', 'Tên hợp đồng', 'Nhà cung cấp', 'Giá trị', 'Loại đối tác', 'Hình thức', 'Mã L8', 'Đã rà soát ngoài hệ thống', 'Số hợp đồng gốc'],
+    ['HD-9', 'Gốc', 'A', 100, 'Tổ chức', 'Mua đứt bán đoạn', 'SW_1.1; HW_2', 'Có', ''],
+    ['PL-1', 'Phụ lục', 'A', 10, 'Cá nhân', '', '', '', 'HD-9'],
+  ];
+  const { ready } = parse(rows, { divisions: [], existing: [] });
+  assert.deepEqual([ready[0].data.partyType, ready[0].data.form, ready[0].data.l8Codes], ['ORG', 'TRON_GOI', ['SW_1.1', 'HW_2']]);
+  const records = ready.map((r, i) => ({ ...r.data, id: i + 1, caseId: null, parentId: i ? 1 : null }));
+  const out = buildReport({ records, milestones: [], cases: [], today: '2027-01-01', costCodes: ['SW_1.1'] }).contracts;
+  assert.deepEqual(out.map((c) => [c.contractNumber, c.appendixNumber, c.reviewed]), [['HD-9', '', 'OUTSIDE'], ['HD-9', 'PL-1', 'NONE']]);
+  assert.ok(out[0].flags.some((f) => f.code === 'L8_UNKNOWN'));
+});

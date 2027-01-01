@@ -10,7 +10,9 @@ const COLUMNS = [
   ['startDate', 'Ngày hiệu lực', 'date'], ['endDate', 'Ngày hết hiệu lực', 'date'], ['autoRenew', 'Tự gia hạn', 'yesno'],
   ['noticeDays', 'Số ngày báo trước', 'int'], ['guaranteeAmount', 'Giá trị bảo lãnh', 'money'],
   ['guaranteeExpiry', 'Bảo lãnh hết hạn', 'date'], ['warrantyEnd', 'Bảo hành đến', 'date'], ['state', 'Tình trạng', 'state'],
-  ['note', 'Ghi chú', 'text'],
+  ['note', 'Ghi chú', 'text'], ['signerHsc', 'Người đại diện ký HSC', 'text'], ['signerPartner', 'Người đại diện ký đối tác', 'text'],
+  ['partyType', 'Loại đối tác', 'party'], ['form', 'Hình thức', 'form'], ['content', 'Nội dung hàng hóa, dịch vụ', 'text'],
+  ['l8Codes', 'Mã L8', 'list'], ['l10Codes', 'Mã L10', 'list'], ['reviewedOutside', 'Đã rà soát ngoài hệ thống', 'yesno'],
 ];
 const STEP_COLUMNS = [
   ['kind', 'Loại đợt', 'kind'], ['title', 'Nội dung đợt', 'text'], ['dueDate', 'Đến hạn', 'date'], ['amount', 'Số tiền đợt', 'money'],
@@ -25,6 +27,11 @@ const CHOICES = {
   currency: { vnd: 'VND', usd: 'USD', hkd: 'HKD' },
   yesno: { 'có': true, x: true, 1: true, 'không': false, 0: false },
   state: { 'hiệu lực': 'ACTIVE', 'đã thanh lý': 'CLOSED', 'chấm dứt sớm': 'TERMINATED' },
+  party: { 'tổ chức': 'ORG', 'cá nhân': 'PERSON' },
+  form: {
+    'hợp đồng nguyên tắc': 'NGUYEN_TAC', 'nguyên tắc': 'NGUYEN_TAC', 'mua đứt bán đoạn': 'TRON_GOI', 'theo đơn giá, khối lượng': 'DON_GIA',
+    'dịch vụ định kỳ': 'DICH_VU_KY', 'thuê': 'THUE', 'khác': 'KHAC',
+  },
   kind: { 'tạm ứng': 'TAM_UNG', 'thanh toán': 'THANH_TOAN', 'giữ lại': 'GIU_LAI' },
 };
 
@@ -57,6 +64,7 @@ function toMoney(v) {
 
 function convert(type, v) {
   if (type === 'text') return String(v).trim();
+  if (type === 'list') return String(v).split(/[,;\n]/).map((s) => s.trim()).filter(Boolean);
   if (type === 'date') return toDate(v);
   if (type === 'money') return toMoney(v);
   if (type === 'int') return /^\d+$/.test(String(v).trim()) ? Number(v) : undefined;
@@ -96,7 +104,7 @@ function group(rows) {
       groups.set(key, g);
     } else {
       for (const [k, header] of COLUMNS) {
-        if (k !== 'number' && head.values[k] !== undefined && head.values[k] !== g.values[k]) {
+        if (k !== 'number' && head.values[k] !== undefined && String(head.values[k]) !== String(g.values[k])) {
           g.errors.push(`Dòng ${row}: cột "${header}" khác dòng ${g.rows[0]}`);
         }
       }
@@ -109,10 +117,11 @@ function group(rows) {
 }
 
 // Độ dài tối đa của cột chữ, khớp ràng buộc khi khai tay.
-const LENGTHS = { number: 100, title: 300, supplierName: 200, ownerName: 200, note: 2000 };
+const LENGTHS = { number: 100, title: 300, supplierName: 200, ownerName: 200, note: 2000, signerHsc: 200, signerPartner: 200, content: 2000 };
 const DEFAULTS = {
   currency: 'VND', autoRenew: false, noticeDays: 0, state: 'ACTIVE', ownerName: null, signedDate: null, startDate: null,
-  endDate: null, guaranteeAmount: null, guaranteeExpiry: null, warrantyEnd: null, note: null,
+  endDate: null, guaranteeAmount: null, guaranteeExpiry: null, warrantyEnd: null, note: null, signerHsc: null, signerPartner: null, partyType: null, form: null,
+  content: null, l8Codes: [], l10Codes: [], reviewedOutside: false,
 };
 const STEP_DEFAULTS = { acceptedOn: null, paidOn: null, paidAmount: null };
 
@@ -122,6 +131,9 @@ function faults(values, steps) {
     .map((k) => `Thiếu cột "${header(COLUMNS, k)}"`);
   for (const [k, max] of Object.entries(LENGTHS)) {
     if (values[k]?.length > max) list.push(`Cột "${header(COLUMNS, k)}" dài quá ${max} ký tự`);
+  }
+  for (const k of ['l8Codes', 'l10Codes']) {
+    if (values[k]?.length > 30 || values[k]?.some((code) => code.length > 50)) list.push(`Cột "${header(COLUMNS, k)}" tối đa 30 mã, mỗi mã 50 ký tự`);
   }
   if (values.noticeDays > 3650) list.push('Số ngày báo trước tối đa 3650');
   if (steps.length > 60) list.push('Tối đa 60 đợt thanh toán một hợp đồng');

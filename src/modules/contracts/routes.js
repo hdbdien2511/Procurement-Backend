@@ -31,6 +31,7 @@ contractsRouter.get('/', requirePermission(...VIEW), h(async (req, res) => {
   res.json({
     ...buildReport({
       records, milestones, cases, today: todayVN(), reviews: await store.annualReviews(), unreadable: await store.unreadableCases(),
+      costCodes: (await pool.query('SELECT code FROM public_cost_codes')).rows.map((r) => r.code),
     }),
     reviewSides: sidesOf(req.user),
     canEdit: req.user.permissions.some((p) => EDIT.includes(p)),
