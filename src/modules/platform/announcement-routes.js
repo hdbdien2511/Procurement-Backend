@@ -1,10 +1,9 @@
 const { Router } = require('express');
 const { z } = require('zod');
 const { audit } = require('../audit/index');
-const { authenticate, can, requirePermission } = require('../identity/index');
+const { authenticate, can, requirePermission, isExternal } = require('../identity/index');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
-const { isExternal } = require('./audience');
 
 const announcementRouter = Router();
 announcementRouter.use(authenticate);

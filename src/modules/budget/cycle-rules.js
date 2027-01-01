@@ -54,6 +54,11 @@ function decisionError(request, userId, action, reason) {
   return null;
 }
 
+// Kỳ chưa phát hành mà mọi Phòng ban đã tự lập phiếu: vẫn phải mở được kỳ, nếu không thì kẹt (không phát hành, không khóa được).
+function openOnly({ status, pending, plans }) {
+  return status === 'DRAFT' && pending === 0 && plans > 0;
+}
+
 // Khóa tay: chỉ kỳ đang mở và không còn yêu cầu phát hành chờ duyệt. null là được khóa.
 function closeError(cycle) {
   if (cycle.status !== 'OPEN') return { code: 'BAD_STATE', message: 'Chỉ khóa được kỳ đang mở. Kỳ chưa phát hành thì xóa.' };
@@ -67,4 +72,4 @@ function lockedError(status, override) {
   return { code: 'CYCLE_LOCKED', message: 'Kỳ ngân sách đã khóa. Chỉ Quản trị mua sắm hoặc FAD sửa được.' };
 }
 
-module.exports = { DEADLINES, checkActuals, closeError, lockedError, decisionError, parseDeadlines };
+module.exports = { DEADLINES, checkActuals, closeError, lockedError, decisionError, openOnly, parseDeadlines };

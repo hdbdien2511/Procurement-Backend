@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { z } = require('zod');
-const { isExternal } = require('../src/modules/platform/audience');
+const { isExternal } = require('../src/modules/identity/external');
 const { gapText } = require('../src/modules/review/case-value');
 const { validationText } = require('../src/shared/validation-text');
 
@@ -22,4 +22,12 @@ test('lỗi mặc định của zod được đổi sang tiếng Việt, câu t�
 test('mã ngân sách sai được nêu tên và gợi ý mã đúng', () => {
   assert.equal(gapText({ budgetCode: true }, { code: 'X', allowed: ['A', 'B'] }), 'Mã ngân sách X không dùng được cho Phòng ban. Chọn một trong: A, B.');
   assert.match(gapText({ amount: true }), /thiếu giá trị/);
+});
+
+test('kỳ chưa phát hành mà mọi Phòng ban đã có phiếu thì vẫn mở được', () => {
+  const { openOnly } = require('../src/modules/budget/cycle-rules');
+  assert.equal(openOnly({ status: 'DRAFT', pending: 0, plans: 3 }), true);
+  assert.equal(openOnly({ status: 'DRAFT', pending: 1, plans: 3 }), false);
+  assert.equal(openOnly({ status: 'DRAFT', pending: 0, plans: 0 }), false);
+  assert.equal(openOnly({ status: 'OPEN', pending: 0, plans: 3 }), false);
 });

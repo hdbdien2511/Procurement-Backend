@@ -1,7 +1,7 @@
 const { Router } = require('express');
 const { z } = require('zod');
 const { audit } = require('../audit/index');
-const { authenticate, requirePermission } = require('../identity/index');
+const { authenticate, requirePermission, isExternal } = require('../identity/index');
 const { CONSULT_GROUPS, EXPENSE_TYPES } = require('./codes');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
@@ -64,7 +64,9 @@ const updateSchema = z.object({ ...orgFields, consultGroup, name: nameSchema, ac
 
 catalogRouter.get(
   '/',
-  h(async (_req, res) => {
+  h(async (req, res) => {
+    // Cơ cấu tổ chức và mã chi phí là dữ liệu nội bộ, tài khoản nhà cung cấp không đọc được.
+    if (isExternal(req.user)) throw new HttpError(403, 'FORBIDDEN', 'Bạn không có quyền xem danh mục nội bộ.');
     const list = (table) => {
       let extra = table === 'cost_codes' ? ', expense_type AS "expenseType", budget_level AS "budgetLevel", consult_group AS "consultGroup"' : '';
       if (table === 'divisions') {
