@@ -89,9 +89,6 @@ async function demoCatalog(c) {
   }
   for (const [code, name] of DEMO_COSTS) {
     await c.query('INSERT INTO cost_codes (code, name, budget_level) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING', [code, name, 'Chi phí hoạt động']);
-    for (const [division] of DEMO_DIVISIONS) {
-      await c.query('INSERT INTO division_cost_codes (division, cost_code) VALUES ($1,$2) ON CONFLICT DO NOTHING', [division, code]);
-    }
   }
   await insertPairs(c, 'cost_centers', DEMO_CENTERS);
   await insertPairs(c, 'projects', [['DM-PRJ1', 'Dự án nâng cấp giao dịch (mẫu)']]);

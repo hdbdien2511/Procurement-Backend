@@ -2,7 +2,7 @@ const { Router } = require('express');
 const { z } = require('zod');
 const { audit } = require('../audit/index');
 const { authenticate, requirePermission } = require('../identity/index');
-const { CONSULT_GROUPS, EXPENSE_TYPES } = require('./codes');
+const { CONSULT_GROUPS, EXPENSE_TYPES, usableBy } = require('./codes');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
 
@@ -29,28 +29,31 @@ const canEdit = (req, res, next) => requirePermission(req.params?.kind === 'divi
 const nameSchema = z.string().trim().min(1).max(200);
 const orgFields = {
   groupName: z.string().trim().max(100).nullish(),
-  costCodes: z.array(z.string()).max(500).nullish(),
   budgetControl: z.boolean().optional(),
 };
+// Đơn vị quản lý mã chi phí: một Khối hoặc một Phòng ban, trống cả hai là dùng chung.
+const ownerFields = {
+  ownerGroup: z.string().trim().max(100).nullish(),
+  ownerDivision: z.string().trim().max(30).nullish(),
+};
+const oneOwner = (b) => {
+  if (b.ownerGroup && b.ownerDivision) throw new HttpError(400, 'TWO_OWNERS', 'Mỗi mã chỉ có một đơn vị quản lý.');
+};
 
-// Khối và danh sách mã chi phí của Phòng ban.
+// Khối và cờ lập ngân sách của Phòng ban.
 async function saveDivision(c, code, b) {
   if (b.groupName && !(await c.query('SELECT 1 FROM division_groups WHERE name = $1', [b.groupName])).rowCount) {
     throw new HttpError(400, 'BAD_GROUP', 'Khối này chưa được khai.');
   }
   if (b.groupName !== undefined) await c.query('UPDATE divisions SET group_name = $2 WHERE code = $1', [code, b.groupName || null]);
   if (b.budgetControl !== undefined) await c.query('UPDATE divisions SET budget_control = $2 WHERE code = $1', [code, b.budgetControl]);
-  if (!b.costCodes) return;
-  await c.query('DELETE FROM division_cost_codes WHERE division = $1', [code]);
-  for (const cost of new Set(b.costCodes)) {
-    await c.query('INSERT INTO division_cost_codes (division, cost_code) VALUES ($1,$2)', [code, cost]);
-  }
 }
 
 const consultGroup = z.enum(CONSULT_GROUPS.map((g) => g.code)).nullish();
 
 const createSchema = z.object({
   ...orgFields,
+  ...ownerFields,
   consultGroup,
   code: z
     .string()
@@ -60,24 +63,50 @@ const createSchema = z.object({
   name: nameSchema,
   expenseType: z.enum(EXPENSE_TYPES).nullish(),
 });
-const updateSchema = z.object({ ...orgFields, consultGroup, name: nameSchema, active: z.boolean(), expenseType: z.enum(EXPENSE_TYPES).nullish() });
+const updateSchema = z.object({ ...orgFields, ...ownerFields, consultGroup, name: nameSchema, active: z.boolean(), expenseType: z.enum(EXPENSE_TYPES).nullish() });
 
 catalogRouter.get(
   '/',
   h(async (_req, res) => {
     const list = (table) => {
-      let extra = table === 'cost_codes' ? ', expense_type AS "expenseType", budget_level AS "budgetLevel", consult_group AS "consultGroup"' : '';
-      if (table === 'divisions') {
-        extra = `, group_name AS "groupName", budget_control AS "budgetControl",
-          COALESCE((SELECT array_agg(cost_code ORDER BY cost_code) FROM division_cost_codes WHERE division = code), '{}') AS "costCodes"`;
-      }
+      let extra = table === 'cost_codes' ? ', expense_type AS "expenseType", budget_level AS "budgetLevel", consult_group AS "consultGroup", owner_group AS "ownerGroup", owner_division AS "ownerDivision"' : '';
+      if (table === 'divisions') extra = ', group_name AS "groupName", budget_control AS "budgetControl"';
       return pool.query(`SELECT code, name, active${extra} FROM ${table} ORDER BY code`).then((r) => r.rows);
     };
     const [divisions, costCodes, costCenters, projects] = await Promise.all(
       ['divisions', 'cost_codes', 'cost_centers', 'projects'].map(list),
     );
+    // Màn lập ngân sách lọc mã theo danh sách này; null là không giới hạn.
+    const owned = costCodes.some((x) => x.ownerGroup || x.ownerDivision);
+    for (const d of divisions) d.costCodes = owned ? usableBy(costCodes, d).map((x) => x.code) : null;
     const groups = (await pool.query('SELECT name FROM division_groups ORDER BY name')).rows.map((r) => r.name);
     res.json({ divisions, costCodes, costCenters, projects, groups, consultGroups: CONSULT_GROUPS });
+  }),
+);
+
+// Giao hàng loạt: sau lệnh này đơn vị quản lý đúng các mã gửi lên, mã bỏ chọn trở thành dùng chung.
+catalogRouter.put(
+  '/owners',
+  requirePermission('catalog.manage'),
+  h(async (req, res) => {
+    const b = z.object({ ...ownerFields, codes: z.array(z.string()).max(5000) }).parse(req.body);
+    oneOwner(b);
+    if (!b.ownerGroup && !b.ownerDivision) throw new HttpError(400, 'NO_OWNER', 'Chọn Khối hoặc Phòng ban.');
+    const owner = [b.ownerGroup || null, b.ownerDivision || null];
+    await tx(async (c) => {
+      const unit = b.ownerGroup ? ['division_groups', 'name', b.ownerGroup] : ['divisions', 'code', b.ownerDivision];
+      if (!(await c.query(`SELECT 1 FROM ${unit[0]} WHERE ${unit[1]} = $1`, [unit[2]])).rowCount) {
+        throw new HttpError(400, 'BAD_OWNER', 'Đơn vị quản lý không tồn tại.');
+      }
+      await c.query(
+        `UPDATE cost_codes SET owner_group = NULL, owner_division = NULL
+         WHERE (owner_group = $1 OR owner_division = $2) AND NOT (code = ANY($3))`,
+        [...owner, b.codes],
+      );
+      await c.query('UPDATE cost_codes SET owner_group = $1, owner_division = $2 WHERE code = ANY($3)', [...owner, b.codes]);
+      await audit(c, req.user.id, 'CATALOG_UPDATE', 'cost_codes', unit[2], null, b);
+    });
+    res.json({ ok: true });
   }),
 );
 
@@ -119,6 +148,7 @@ catalogRouter.post(
   h(async (req, res) => {
     const table = tableOf(req.params.kind);
     const b = createSchema.parse(req.body);
+    oneOwner(b);
     await tx(async (c) => {
       const r = await c.query(`INSERT INTO ${table} (code, name) VALUES ($1,$2) ON CONFLICT DO NOTHING`, [b.code, b.name]);
       if (!r.rowCount) throw new HttpError(409, 'DUPLICATE', `Mã ${b.code} đã tồn tại.`);
@@ -127,6 +157,9 @@ catalogRouter.post(
       }
       if (table === 'cost_codes' && b.consultGroup) {
         await c.query('UPDATE cost_codes SET consult_group = $2 WHERE code = $1', [b.code, b.consultGroup]);
+      }
+      if (table === 'cost_codes' && (b.ownerGroup || b.ownerDivision)) {
+        await c.query('UPDATE cost_codes SET owner_group = $2, owner_division = $3 WHERE code = $1', [b.code, b.ownerGroup || null, b.ownerDivision || null]);
       }
       if (table === 'divisions') await saveDivision(c, b.code, b);
       await audit(c, req.user.id, 'CATALOG_CREATE', table, b.code, null, b);
@@ -141,8 +174,9 @@ catalogRouter.put(
   h(async (req, res) => {
     const table = tableOf(req.params.kind);
     const b = updateSchema.parse(req.body);
+    oneOwner(b);
     await tx(async (c) => {
-      const extra = table === 'cost_codes' ? ', expense_type AS "expenseType", consult_group AS "consultGroup"' : '';
+      const extra = table === 'cost_codes' ? ', expense_type AS "expenseType", consult_group AS "consultGroup", owner_group AS "ownerGroup", owner_division AS "ownerDivision"' : '';
       const old = await c.query(`SELECT name, active${extra} FROM ${table} WHERE code = $1 FOR UPDATE`, [req.params.code]);
       if (!old.rows[0]) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy mã.');
       await c.query(`UPDATE ${table} SET name = $2, active = $3 WHERE code = $1`, [req.params.code, b.name, b.active]);
@@ -151,6 +185,9 @@ catalogRouter.put(
       }
       if (table === 'cost_codes' && b.consultGroup !== undefined) {
         await c.query('UPDATE cost_codes SET consult_group = $2 WHERE code = $1', [req.params.code, b.consultGroup]);
+      }
+      if (table === 'cost_codes' && (b.ownerGroup !== undefined || b.ownerDivision !== undefined)) {
+        await c.query('UPDATE cost_codes SET owner_group = $2, owner_division = $3 WHERE code = $1', [req.params.code, b.ownerGroup || null, b.ownerDivision || null]);
       }
       if (table === 'divisions') await saveDivision(c, req.params.code, b);
       await audit(c, req.user.id, 'CATALOG_UPDATE', table, req.params.code, old.rows[0], b);

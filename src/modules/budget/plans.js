@@ -816,7 +816,7 @@ plansRouter.post(
       if (errors.length || body.dryRun) return { errors, plans, newCodes, created: false };
 
       if (manage) {
-        await createCodes(c, user.id, missing, codes.allowed);
+        await createCodes(c, user.id, missing);
         for (const row of body.rows) {
           if (row.budgetLevel) await fillBudgetLevel(c, row.costCode, row.budgetLevel);
         }

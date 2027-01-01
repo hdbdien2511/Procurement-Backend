@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { limitTo } = require('../src/modules/catalog/codes');
+const { usableBy } = require('../src/modules/catalog/codes');
 const { paymentProblem } = require('../src/modules/contracts/checks');
 const { roleConflicts } = require('../src/modules/identity/role-conflicts');
 const { gapOf } = require('../src/modules/review/case-value');
@@ -47,9 +47,10 @@ test('C9: thiếu người chấm phải có lý do', () => {
   assert.match(missingRaterNote(2, 1, 'Người còn lại đã nghỉ việc').note, /nghỉ việc/);
 });
 
-test('mã ngân sách theo Phòng ban: đã khai danh sách thì chỉ dùng mã trong đó', () => {
-  const active = [{ code: 'CP-IT' }, { code: 'CP-ADM' }];
-  assert.deepEqual(limitTo(active, ['CP-IT']), [{ code: 'CP-IT' }]);
-  assert.deepEqual(limitTo(active, []), active);
-  assert.deepEqual(limitTo(active, ['MÃ-NGỪNG']), []);
+test('mã đã giao đơn vị quản lý chỉ Phòng ban thuộc đơn vị đó dùng, mã chưa giao dùng chung', () => {
+  const codes = [{ code: 'A', ownerDivision: 'ITD' }, { code: 'B', ownerGroup: 'CN' }, { code: 'C' }, { code: 'D', ownerGroup: 'KD' }];
+  const usable = (d) => usableBy(codes, d).map((x) => x.code);
+  assert.deepEqual(usable({ code: 'ITD', groupName: 'CN' }), ['A', 'B', 'C']);
+  assert.deepEqual(usable({ code: 'DEV', groupName: 'CN' }), ['B', 'C']);
+  assert.deepEqual(usable({ code: 'HR', groupName: null }), ['C']);
 });
