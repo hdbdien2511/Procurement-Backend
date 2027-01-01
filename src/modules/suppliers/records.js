@@ -32,7 +32,11 @@ async function runningFlows(c) {
     `SELECT 'supplier_evaluation' AS type, id, status, flow, step_index AS "stepIndex", created_at AS since
      FROM supplier_evaluations WHERE status = 'PENDING'`,
   )).rows;
-  return [...suppliers, ...evaluations];
+  const lists = (await c.query(
+    `SELECT 'supplier_list' AS type, id, division, status, flow, step_index AS "stepIndex", created_at AS since
+     FROM supplier_list_submissions WHERE status = 'PENDING'`,
+  )).rows;
+  return [...suppliers, ...evaluations, ...lists];
 }
 
 module.exports = { RECORD_TYPES: Object.keys(TYPES), cancelRecord, runningFlows };

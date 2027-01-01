@@ -14,7 +14,7 @@ Một ứng dụng, một PostgreSQL, chia module theo nghiệp vụ. `test/modu
 | `workflow` | M0 | `workflows`, `approvals` | `startFlow`, `advance`, `assertCanDecide`, `record`, `history`, `getOptions`, `previewSteps` |
 | `platform` | M0 | `announcements`, `notice_mails`, `feedback`, `feedback_events`, `feedback_images`, `roadmap_marks`, `roadmap_file` | `announce` |
 | `budget` | M1 | `budget_plans`, `budget_lines`, `budget_ledger`, `budget_adjustments`, `budget_applications`, `budget_plan_versions`, `budget_signed_files`, `budget_cycles`, `budget_actual_batches`, `budget_actuals`, `budget_assignments`, `budget_attachments`, `budget_packages`, `budget_package_decisions` | `cancelRecord`, `reserve` |
-| `suppliers` | M2 (gồm đánh giá NCC) | `supplier_groups`, `suppliers`, `supplier_divisions`, `supplier_evaluations`, `evaluation_raters`, `evaluation_criteria` | `assertSupplierApproved`, `cancelRecord` |
+| `suppliers` | M2 (gồm đánh giá NCC) | `supplier_groups`, `suppliers`, `supplier_divisions`, `supplier_evaluations`, `evaluation_raters`, `evaluation_criteria`, `supplier_list_cycles`, `supplier_list_packages`, `supplier_list_votes`, `supplier_list_submissions`, `supplier_list_items` | `assertSupplierApproved`, `cancelRecord` |
 | `purchasing` | M3 Yêu cầu mua sắm (đợt 1) | `purchase_settings`, `purchase_requests` | `openProposalHolds` |
 | `contracts` | Theo dõi hợp đồng (N15, một phần M5); đọc hồ sơ rà soát qua view `public_review_contracts` | `contract_records`, `contract_milestones`, `contract_reminders`, `contract_scans`, `contract_annual_reviews`, `contract_corrections` | - |
 | `review` | QT-03 tiếp nhận và rà soát hồ sơ | `review_counters`, `review_cases`, `review_parts`, `review_files`, `review_templates`, `review_decisions`, `review_messages`, `review_mail_outbox`, `review_mail_inbound`, `review_mail_settings`, `review_rules`, `review_outcomes`, `review_rule_dismissed`, `review_negotiations`, `review_notifications`, `review_exports`, `review_settings` | `runJobs`, `pollMailIfDue` |
@@ -100,6 +100,11 @@ erDiagram
   supplier_groups ||--o{ evaluation_criteria : defines
   suppliers ||--o{ supplier_evaluations : rated
   suppliers ||--o{ supplier_divisions : listed
+  supplier_list_cycles ||--o{ supplier_list_submissions : collects
+  supplier_list_submissions ||--o{ supplier_list_items : snapshots
+  suppliers ||--o{ supplier_list_items : listed_in
+  supplier_list_packages |o--o{ supplier_list_submissions : bundles
+  supplier_list_packages ||--o{ supplier_list_votes : votes
   supplier_evaluations ||--o{ evaluation_raters : invites
   divisions ||..o{ supplier_divisions : keeps
   users ||..o{ evaluation_raters : rates

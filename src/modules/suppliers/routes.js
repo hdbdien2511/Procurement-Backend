@@ -3,4 +3,5 @@ module.exports = {
   ...require('./divisions'),
   ...require('./evaluations'),
   ...require('./criteria'),
+  ...require('./annual-list'),
 };

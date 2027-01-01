@@ -8,7 +8,7 @@ const { REVIEW_TYPES, allTemplates, roleStepHolders } = require('./modules/workf
 const { pool } = require('./shared/db');
 const { h } = require('./shared/http');
 
-const FLOW_TYPES = ['budget_plan', 'budget_adjustment', 'supplier', 'supplier_evaluation', ...REVIEW_TYPES];
+const FLOW_TYPES = ['budget_plan', 'budget_adjustment', 'supplier', 'supplier_evaluation', 'supplier_list', ...REVIEW_TYPES];
 // Trạng thái đang đứng ở một bước của luồng; còn lại là chờ ngoài luồng (rà soát, chờ ký).
 const ON_STEP = ['PENDING', 'CHO_DUYET'];
 

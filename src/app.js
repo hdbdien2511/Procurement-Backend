@@ -71,6 +71,7 @@ app.use('/api/contracts', contracts.contractsRouter);
 app.use('/api/supplier-criteria', suppliers.criteriaRouter);
 app.use('/api/supplier-evaluations', suppliers.evaluationsRouter);
 app.use('/api/supplier-divisions', suppliers.supplierDivisionsRouter);
+app.use('/api/supplier-list', suppliers.annualListRouter);
 
 app.use(errorHandler);
 

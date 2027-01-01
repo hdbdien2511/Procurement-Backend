@@ -6,6 +6,7 @@ const APPROVER_ROLES = {
   budget_adjustment: ['BUDGET_OWNER', 'FAD_BUDGET', 'APPROVER', 'EXECUTIVE'],
   supplier: ['BMS_MANAGER', 'FAD_SUPPLIER', 'APPROVER', 'EXECUTIVE'],
   supplier_evaluation: ['BMS_MANAGER', 'APPROVER', 'EXECUTIVE'],
+  supplier_list: ['BUDGET_OWNER', 'FAD_BUDGET', 'GROUP_DIRECTOR'],
   to_trinh: ['SUBMISSION_CONFIRMER', 'BUDGET_OWNER', 'GROUP_DIRECTOR', 'APPROVER', 'EXECUTIVE'],
   hop_dong: ['CONTRACT_CONFIRMER', 'BUDGET_OWNER', 'GROUP_DIRECTOR', 'APPROVER', 'EXECUTIVE'],
   phu_luc: ['CONTRACT_CONFIRMER', 'BUDGET_OWNER', 'GROUP_DIRECTOR', 'APPROVER', 'EXECUTIVE'],
@@ -20,7 +21,7 @@ const MAX_STEPS = 30;
 const STEP_KINDS = ['CONTROL', 'APPROVE'];
 
 // Loại hồ sơ gắn Phòng ban: được đặt mẫu riêng theo Khối/Phòng và điều kiện theo dòng ngân sách.
-const SCOPED_TYPES = ['budget_plan', 'budget_adjustment', ...REVIEW_TYPES];
+const SCOPED_TYPES = ['budget_plan', 'budget_adjustment', 'supplier_list', ...REVIEW_TYPES];
 const SCOPE_TYPES = ['DEFAULT', 'GROUP', 'DIVISION'];
 // Số ngày làm việc xử lý một bước khi mẫu không khai riêng.
 const DEFAULT_SLA_DAYS = 5;
@@ -53,6 +54,11 @@ function defaultSteps(type, adHocThreshold) {
       step('s2', 'Người phê duyệt', 'APPROVER', 'APPROVE', adHocThreshold),
     ],
     supplier_evaluation: [step('s1', 'Ban Mua sắm phê duyệt', 'BMS_MANAGER', 'APPROVE')],
+    supplier_list: [
+      step('s1', 'GĐNV rà soát', 'BUDGET_OWNER', 'CONTROL'),
+      step('s2', 'FAD rà soát', 'FAD_BUDGET', 'CONTROL'),
+      step('s3', 'GĐĐH Khối duyệt', 'GROUP_DIRECTOR', 'APPROVE', null, { optional: true }),
+    ],
     to_trinh: [reviewStep('FINANCE', 'FAD_CHECKER_1', 3), step('s1', 'FAD phê duyệt', 'SUBMISSION_CONFIRMER', 'APPROVE')],
     hop_dong: [reviewStep('FINANCE', 'FAD_ACCOUNTANT', 5), reviewStep('LEGAL', 'LEGAL_REVIEWER', 5), step('s1', 'FAD phê duyệt', 'CONTRACT_CONFIRMER', 'APPROVE')],
     phu_luc: [reviewStep('FINANCE', 'FAD_ACCOUNTANT', 3), reviewStep('LEGAL', 'LEGAL_REVIEWER', 3), step('s1', 'FAD phê duyệt', 'CONTRACT_CONFIRMER', 'APPROVE')],
@@ -119,6 +125,8 @@ function validateSteps(type, steps, allowedRoles, consultGroups = []) {
     }
     if (type !== 'budget_plan' && (s.canAdjust !== undefined || s.deadlineKey)) return `${at}: chỉnh số và mốc nhắc hạn chỉ dùng cho phiếu ngân sách.`;
     if (s.consultGroup && !consultGroups.includes(s.consultGroup)) return `${at}: nhóm thẩm định không hợp lệ.`;
+    if (type === 'supplier_list' && (s.onlyNew || s.consultGroup)) return `${at}: điều kiện này chỉ dùng cho ngân sách.`;
+    if (type === 'supplier_list' && (hasMin(s) || hasMax(s))) return `${at}: danh sách NCC không có giá trị tiền, không đặt ngưỡng.`;
     if (type === 'supplier_evaluation' && (hasMin(s) || hasMax(s))) return `${at}: đánh giá NCC không có giá trị tiền, không đặt ngưỡng.`;
   }
   return null;

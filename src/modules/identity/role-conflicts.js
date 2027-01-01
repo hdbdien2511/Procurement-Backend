@@ -10,6 +10,7 @@ const PAIRS = [
   [['budget_plan.edit'], ['budget_plan.approve'], 'Xung đột vai trò: vừa lập, vừa duyệt phiếu ngân sách.'],
   [['budget_adjustment.create'], ['budget_adjustment.approve'], 'Xung đột vai trò: vừa lập, vừa duyệt điều chỉnh ngân sách.'],
   [['supplier.create'], ['supplier.approve'], 'Xung đột vai trò: vừa thêm, vừa duyệt nhà cung cấp.'],
+  [['supplier_list.manage'], ['supplier_list.decide'], 'Xung đột vai trò: vừa lập, vừa biểu quyết danh sách NCC.'],
 ];
 
 // roles: [{code, permissions}] là các vai trò người đó đang giữ.

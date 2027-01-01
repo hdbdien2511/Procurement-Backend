@@ -27,6 +27,9 @@ const PERMISSIONS = [
   ['supplier_group.manage', 'Nhà cung cấp', 'Quản lý nhóm nhà cung cấp', true],
   ['supplier_list.view', 'Nhà cung cấp', 'Xem danh mục NCC theo Phòng ban', true],
   ['supplier_list.manage', 'Nhà cung cấp', 'Cập nhật danh mục NCC của Phòng ban', true],
+  ['supplier_list.approve', 'Nhà cung cấp', 'Rà soát, duyệt danh sách NCC năm', true],
+  ['supplier_list.package', 'Nhà cung cấp', 'Mở kỳ, gộp danh sách trình Ban mua sắm', true],
+  ['supplier_list.decide', 'Nhà cung cấp', 'Biểu quyết danh sách NCC (Ban mua sắm)', true],
   ['supplier_eval.fad', 'Đánh giá NCC', 'Chấm phần FAD: chứng từ thanh toán, công nợ', true],
   ['supplier_evaluation.view', 'Đánh giá NCC', 'Xem đợt đánh giá và điểm', true],
   ['supplier_eval.manage', 'Đánh giá NCC', 'Mở đợt, mời người chấm, cấu hình tiêu chí mở rộng', true],
@@ -79,7 +82,7 @@ const SYSTEM_ROLES = {
   },
 };
 
-const APPROVE_TYPES = ['budget_plan', 'budget_adjustment', 'supplier', 'supplier_evaluation'];
+const APPROVE_TYPES = ['budget_plan', 'budget_adjustment', 'supplier', 'supplier_evaluation', 'supplier_list'];
 
 const isSystemRole = (code) => Object.prototype.hasOwnProperty.call(SYSTEM_ROLES, code);
 
