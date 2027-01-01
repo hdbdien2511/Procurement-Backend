@@ -1,8 +1,8 @@
 // Việc nền: nhắc hạn của các kỳ đang mở. Mỗi người nhận tối đa một thư một ngày cho một hồ sơ.
 const { tx } = require('../../shared/db');
 const { approversOf, decidersFor, leadersOf, mail } = require('./notify');
-const { deadlineKey, localDate, shouldRemind } = require('./reminder-rules');
-const { creatorsOf } = require('./repo');
+const { deadlineKey, dueParts, localDate, shouldRemind } = require('./reminder-rules');
+const { assignmentsOf, creatorsOf } = require('./repo');
 
 const vn = (d) => d.split('-').reverse().join('/');
 
@@ -22,6 +22,22 @@ async function runReminders(now = new Date()) {
            WHERE year = $1 AND status IN ('DRAFT','RETURNED','PENDING') AND NOT fad_draft`, [year],
         )).rows;
         for (const plan of plans) {
+          // Hạn riêng của người được ủy quyền, độc lập với hạn chung của kỳ.
+          if (plan.status !== 'PENDING') {
+            for (const due of dueParts(await assignmentsOf(c, plan.id), today)) {
+              const text = {
+                subject: `Nhắc hạn ${vn(due.dueAt)}: phần được giao, ngân sách ${plan.division} năm ${year}`,
+                body: `Phiếu #${plan.id}, phần chưa nộp: ${due.parts.join(', ')}. Hạn ${vn(due.dueAt)}.`,
+                path: `/plans/${plan.id}`,
+              };
+              await mail(c, [due.userId], { ...text, key: `remind:part:${plan.id}:${today}` });
+              // Quá hạn thì báo cả người giao việc.
+              if (due.overdue) {
+                const leaders = (await leadersOf(c, [plan.division])).filter((id) => id !== due.userId);
+                await mail(c, leaders, { ...text, subject: `Quá hạn phần được giao: ngân sách ${plan.division} năm ${year}`, key: `remind:partlate:${plan.id}:${due.userId}:${today}` });
+              }
+            }
+          }
           const deadline = deadlines[deadlineKey({ ...plan, stepIndex: plan.step_index })];
           if (!shouldRemind(deadline, today)) continue;
           const to = plan.status === 'PENDING'

@@ -10,7 +10,7 @@ const { h, HttpError } = require('../../shared/http');
 const { getObject, putObject } = require('../../shared/storage');
 const { prepare } = require('../../shared/upload');
 const { EDITABLE, assertVisible, assignmentsOf, loadPlan } = require('./repo');
-const { inScope, restrictionOf } = require('./scope');
+const { inScope, restrictionOf, viewRestrictionOf } = require('./scope');
 
 const attachmentsRouter = express.Router();
 attachmentsRouter.use(authenticate);
@@ -20,7 +20,8 @@ const idOf = (value) => z.coerce.number().int().positive().parse(value);
 // Người bị giới hạn phạm vi chỉ đụng được tệp của mã chi phí mình được giao. writing: chỉ tính phần chưa nộp.
 async function assertCode(c, plan, user, costCode, writing) {
   if (!costCode) return;
-  const mine = restrictionOf(await assignmentsOf(c, plan.id), user);
+  const assignments = await assignmentsOf(c, plan.id);
+  const mine = writing ? restrictionOf(assignments, user) : viewRestrictionOf(assignments, user, isNamed(plan.flow, user));
   if (!mine) return;
   const code = (await c.query('SELECT budget_level AS "budgetLevel" FROM public_cost_codes WHERE code = $1', [costCode])).rows[0];
   const open = writing ? mine.filter((a) => !a.submittedAt) : mine;
@@ -53,7 +54,7 @@ attachmentsRouter.get('/', requirePermission('budget_plan.view', 'budget_cycle.m
     `${SELECT} WHERE a.plan_id = $1 OR (a.category = 'TEMPLATE' AND a.year = $2) ORDER BY a.category, a.cost_code NULLS FIRST, a.name, a.version DESC`,
     [plan.id, plan.year],
   )).rows;
-  const mine = restrictionOf(await assignmentsOf(pool, plan.id), req.user);
+  const mine = viewRestrictionOf(await assignmentsOf(pool, plan.id), req.user, isNamed(plan.flow, req.user));
   if (!mine) {
     res.json(rows);
     return;

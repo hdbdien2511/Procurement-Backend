@@ -21,6 +21,24 @@ const annualReviews = async (c = pool) => (await c.query(
    FROM contract_annual_reviews a LEFT JOIN public_users u ON u.id = a.reviewed_by`,
 )).rows;
 
+const corrections = async (c = pool) => (await c.query(
+  `SELECT x.id, x.record_id AS "recordId", x.field, x.old_value AS old, x.new_value AS next, x.reason, x.status,
+     x.requested_by AS "requestedBy", a.full_name AS "requestedName", b.full_name AS "decidedName", x.decision_note AS "decisionNote",
+     (x.requested_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date::text AS "requestedDate"
+   FROM contract_corrections x LEFT JOIN public_users a ON a.id = x.requested_by LEFT JOIN public_users b ON b.id = x.decided_by
+   ORDER BY x.id DESC LIMIT 2000`,
+)).rows;
+
+// Áp một giá trị đã được duyệt.
+async function applyValue(c, recordId, field, value, userId) {
+  const set = field === 'amount' ? { amount: value.amount, currency: value.currency } : { [field]: value };
+  const keys = Object.keys(set).filter((k) => FIELDS.includes(k));
+  await c.query(
+    `UPDATE contract_records SET ${keys.map((k, i) => `${columnOf(k)} = $${i + 3}`).join(', ')}, updated_by = $2, updated_at = now() WHERE id = $1`,
+    [recordId, userId, ...keys.map((k) => set[k])],
+  );
+}
+
 // Hồ sơ đã ký mà app không đọc được văn bản.
 const unreadableCases = async (c = pool) => (await c.query("SELECT case_id FROM contract_scans WHERE result = 'UNREADABLE'")).rows.map((r) => r.case_id);
 
@@ -34,7 +52,7 @@ const saveAnnualReview = (c, recordId, cycle, side, decision, note, userId) => c
 const cases = async (c = pool) => (await c.query(
   `SELECT v.id, v.code, v.title, v.doc_type AS "docType", v.status, v.division, v.supplier_name AS "supplierName",
      v.amount::float8 AS amount, v.currency, v.signed_amount::float8 AS "signedAmount", v.signed_date::text AS "signedDate",
-     v.document_no AS "documentNo", v.signer, v.budget_code AS "budgetCode", v.round, v.source_case_id AS "sourceCaseId", v.overdue,
+     v.document_no AS "documentNo", v.signer, v.budget_code AS "budgetCode", v.requester_id AS "requesterId", v.round, v.source_case_id AS "sourceCaseId", v.overdue,
      (v.created_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date::text AS "createdDate",
      (v.confirmed_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date::text AS "confirmedDate",
      (v.updated_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date::text AS "updatedDate"
@@ -70,4 +88,4 @@ async function save(c, id, data, userId) {
   return id;
 }
 
-module.exports = { annualReviews, cases, milestones, records, save, saveAnnualReview, unreadableCases };
+module.exports = { annualReviews, applyValue, cases, corrections, milestones, records, save, saveAnnualReview, unreadableCases };

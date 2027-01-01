@@ -34,6 +34,7 @@ const body = z.object({
   l8Codes: z.array(text(50)).max(30).default([]),
   l10Codes: z.array(text(50)).max(30).default([]),
   reviewedOutside: z.boolean().default(false),
+  correctionReason: optional(500),
   note: optional(2000),
   milestones: z.array(z.object({
     kind: z.enum(['TAM_UNG', 'THANH_TOAN', 'GIU_LAI']),

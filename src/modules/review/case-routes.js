@@ -90,6 +90,16 @@ function registerCaseRoutes(router) {
     res.status(201).json({ id: kase.id, code: kase.code });
   }));
 
+  // Đính chính từ bước theo dõi hợp đồng về hồ sơ này; chỉ người xem được hồ sơ.
+  router.get('/cases/:id/corrections', requirePermission(...ANY), wrap(async (req, res) => {
+    const id = idOf(req.params.id);
+    await queries.visibleFiles(req.user, id);
+    res.json((await pool.query(
+      `SELECT id, number, field, old_value AS old, new_value AS next, reason, status, requested_name AS "requestedName",
+         decided_name AS "decidedName" FROM public_contract_corrections WHERE case_id = $1 OR source_case_id = $1 ORDER BY id DESC`, [id],
+    )).rows);
+  }));
+
   router.get('/cases/:id', requirePermission(...ANY), wrap(async (req, res) => {
     const id = idOf(req.params.id);
     const detail = await queries.caseDetail(req.user, id);

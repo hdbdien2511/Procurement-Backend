@@ -5,6 +5,8 @@ const { actorsOf, audit } = require('../audit/index');
 const { assertViewDivision, budgetSignerRoles, can, requirePermission, roleHolders } = require('../identity/index');
 const { planOptions, record } = require('../workflow/index');
 const { pool, tx } = require('../../shared/db');
+const { assignmentsOf } = require('./repo');
+const { viewRestrictionOf } = require('./scope');
 const { h, HttpError } = require('../../shared/http');
 const { getObject, putObject } = require('../../shared/storage');
 const { prepare } = require('../../shared/upload');
@@ -113,6 +115,10 @@ function registerSigning(router, { loadPlan, snapshot }) {
     const id = idOf(req.params.id);
     const plan = await loadPlan(pool, id);
     assertViewDivision(req.user, plan.division);
+    // Bản ký là toàn bộ phiếu: người chỉ được giao một phần không tải được.
+    if (viewRestrictionOf(await assignmentsOf(pool, id), req.user)) {
+      throw new HttpError(403, 'OUT_OF_SCOPE', 'Bạn chỉ xem được phần được giao, không tải được bản ký của cả phiếu.');
+    }
     const file = (await pool.query('SELECT name, mime, sha256, object_key FROM budget_signed_files WHERE id = $1 AND plan_id = $2',
       [idOf(req.params.fileId), id])).rows[0];
     if (!file) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy tệp.');

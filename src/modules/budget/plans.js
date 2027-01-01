@@ -19,7 +19,8 @@ const { registerAssignments } = require('./assignments');
 const { leadersOf, mail, notifyAdjusted, notifyPlan } = require('./notify');
 const { EDITABLE, assertNotPackaged, snapshotPlan, assertNotes, assignmentsOf, comparison, creatorsOf, editorIds, loadLines, loadPlan, assertVisible, seesDrafts, awaitingPublish } = require('./repo');
 const { lineHistory } = require('./history-rules');
-const { inScope, restrictionOf } = require('./scope');
+const { inScope, restrictionOf, viewRestrictionOf } = require('./scope');
+const { stageOf } = require('./stage-rules');
 const { referenceOf } = require('./reference');
 const { worksheetOf } = require('./worksheet');
 
@@ -132,7 +133,9 @@ plansRouter.get(
       const canDecide = confirming || signing || (p.status === 'PENDING' && !blockReason(p.flow, p.step_index, user, {
         creatorIds: await creatorsOf(pool, p), division: p.division, type: 'budget_plan',
       }));
-      items.push({ ...planDto(p), total: p.total, canDecide });
+      const limit = viewRestrictionOf(await assignmentsOf(pool, p.id), user, isNamed(p.flow, user));
+      const total = limit ? (await loadLines(pool, p.id)).filter((l) => inScope(limit, l)).reduce((sum, l) => sum + l.amount, 0) : p.total;
+      items.push({ ...planDto(p), total, canDecide });
     }
     res.json(items);
   }),
@@ -170,6 +173,10 @@ plansRouter.post(
     const id = await tx(async (c) => {
       const src = await loadPlan(c, body.fromPlanId);
       assertWriteDivision(user, src.division);
+      // Kế thừa là chép cả phiếu: người chỉ được xem một phần thì không chép được.
+      if (viewRestrictionOf(await assignmentsOf(c, src.id), user)) {
+        throw new HttpError(403, 'OUT_OF_SCOPE', 'Bạn chỉ xem được phần được giao, không kế thừa được cả phiếu.');
+      }
       const lines = await loadLines(c, src.id);
       await assertLines(c, src.division, lines);
       await freeSlot(c, body.year, src.division, user.id);
@@ -206,12 +213,22 @@ plansRouter.get(
        FROM budget_plans p WHERE p.year = $1 AND p.status NOT IN ('CANCELLED','REJECTED') AND p.division = ANY($2) AND ($3 OR NOT p.fad_draft)`,
       [year, codes, seesDrafts(req.user)],
     )).rows;
-    const lines = (await pool.query(
-      `SELECT p.division, l.cost_code AS "costCode", l.amount::float8 AS amount
+    const all = (await pool.query(
+      `SELECT p.id AS "planId", p.division, l.cost_code AS "costCode", l.amount::float8 AS amount,
+              (SELECT budget_level FROM public_cost_codes WHERE code = l.cost_code) AS "budgetLevel"
        FROM budget_lines l JOIN budget_plans p ON p.id = l.plan_id
        WHERE p.year = $1 AND p.status NOT IN ('CANCELLED','REJECTED') AND p.division = ANY($2) AND ($3 OR NOT p.fad_draft)`,
       [year, codes, seesDrafts(req.user)],
     )).rows;
+    // Người được ủy quyền chỉ cộng phần của mình.
+    const limits = new Map();
+    for (const plan of plans) {
+      const limit = viewRestrictionOf(await assignmentsOf(pool, plan.id), req.user);
+      if (!limit) continue;
+      limits.set(plan.id, limit);
+      plan.total = all.filter((l) => l.planId === plan.id && inScope(limit, l)).reduce((sum, l) => sum + l.amount, 0);
+    }
+    const lines = all.filter((l) => !limits.has(l.planId) || inScope(limits.get(l.planId), l));
     const applications = (await pool.query(
       `SELECT a.id, a.reference, a.plan_count AS "planCount", a.total::float8 AS total, a.applied_at AS "appliedAt", u.full_name AS "appliedBy"
        FROM budget_applications a JOIN public_users u ON u.id = a.applied_by WHERE a.year = $1 ORDER BY a.id`,
@@ -343,7 +360,8 @@ plansRouter.get(
     const id = z.coerce.number().int().parse(req.params.id);
     const plan = await loadPlan(pool, id);
     if (!isNamed(plan.flow, req.user)) assertViewDivision(req.user, plan.division);
-    const file = await worksheetOf(pool, plan);
+    const limit = viewRestrictionOf(await assignmentsOf(pool, id), req.user, isNamed(plan.flow, req.user));
+    const file = await worksheetOf(pool, plan, limit);
     if (!file) throw new HttpError(404, 'NO_CYCLE', 'Năm của phiếu chưa mở kỳ ngân sách nên chưa có tệp tổng hợp.');
     res.json({
       name: file.name,
@@ -372,20 +390,40 @@ plansRouter.get(
         creatorIds, division: plan.division, type: 'budget_plan',
       })
       : 'BAD_STATE';
-    const versions = (await pool.query(
+    const limit = viewRestrictionOf(assignments, user, isNamed(plan.flow, user));
+    const seen = (l) => !limit || inScope(limit, l);
+    const shown = lines.filter(seen);
+    const reference = await referenceOf(pool, plan);
+    const pack = reference && (await pool.query(
+      `SELECT status, level FROM budget_packages
+       WHERE year = $1 AND snapshot @> jsonb_build_array(jsonb_build_object('planId', $2::int)) ORDER BY version DESC LIMIT 1`,
+      [plan.year, id],
+    )).rows[0];
+    let versions = (await pool.query(
       `SELECT v.version, v.reason, v.lines, v.total::float8 AS total, v.created_at AS "createdAt", u.full_name AS "createdBy"
        FROM budget_plan_versions v JOIN public_users u ON u.id = v.created_by WHERE v.plan_id = $1 ORDER BY v.version DESC`,
       [id],
     )).rows;
+    if (limit) {
+      // Dòng ở phiên bản cũ chưa chắc có Main Item: tra lại theo danh mục.
+      const levels = new Map((await pool.query('SELECT code, budget_level FROM public_cost_codes')).rows.map((r) => [r.code, r.budget_level]));
+      versions = versions.map((v) => {
+        const own = v.lines.filter((l) => inScope(limit, { costCode: l.costCode, budgetLevel: levels.get(l.costCode) }));
+        return { ...v, lines: own, total: own.reduce((sum, l) => sum + l.amount, 0) };
+      });
+    }
     const creator = (await pool.query('SELECT full_name AS "fullName" FROM public_users WHERE id = $1', [plan.created_by])).rows[0];
     res.json({
-      ...planDto(plan), versions, lines, approvals, editorIds: editors,
+      ...planDto(plan), versions, lines: shown, approvals, editorIds: editors,
+      // Đang chỉ xem phần được giao.
+      scoped: Boolean(limit),
+      stage: reference ? stageOf({ status: plan.status, fadDraft: plan.fad_draft, pack }) : null,
       createdByName: creator ? creator.fullName.replace(/\s*\(.*\)$/, '') : null,
       assignments,
       // null: được sửa cả phiếu; ngược lại là danh sách việc của chính người xem.
       myAssignments: mine,
-      comparison: await comparison(pool, plan, lines),
-      reference: await referenceOf(pool, plan),
+      comparison: await comparison(pool, plan, shown),
+      reference: reference && limit ? { ...reference, rows: reference.rows.filter(seen) } : reference,
       canDecide: !code,
       failActions: code ? [] : ['RETURN', 'REJECT'].filter((d) => failAllowed(plan.flow[plan.step_index], d)),
       blockedMessage: plan.status === 'PENDING' && code ? MESSAGES[code] : null,
@@ -393,6 +431,7 @@ plansRouter.get(
         ? await externalInfo(pool, plan.flow, plan.step_index, user, { creatorIds, division: plan.division })
         : null,
       ...(await signingInfo(plan, user)),
+      ...(limit ? { signedFiles: [] } : {}),
     });
   }),
 );
@@ -408,7 +447,7 @@ plansRouter.get(
     if (!isNamed(plan.flow, user)) assertViewDivision(user, plan.division);
     await assertVisible(pool, user, id);
     const actions = ['PLAN_UPDATE', 'PLAN_FAD_ADJUST', 'PLAN_IMPORT', ...(seesDrafts(user) ? ['PLAN_DRAFT_UPDATE'] : [])];
-    const history = lineHistory(await entriesOf(pool, 'budget_plan', id, actions), restrictionOf(await assignmentsOf(pool, id), user));
+    const history = lineHistory(await entriesOf(pool, 'budget_plan', id, actions), viewRestrictionOf(await assignmentsOf(pool, id), user, isNamed(plan.flow, user)));
     const names = new Map((await pool.query(
       'SELECT id, full_name FROM public_users WHERE id = ANY($1)', [[...new Set(history.map((e) => e.actorId))]],
     )).rows.map((u) => [u.id, u.full_name.replace(/\s*\(.*\)$/, '')]));

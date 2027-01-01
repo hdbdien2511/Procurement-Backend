@@ -43,7 +43,9 @@ function catalogue(r, { source, parent, kind, costCodes }) {
   };
 }
 
-function buildReport({ records, milestones, cases, today, reviews = [], unreadable = [], costCodes = null }) {
+function buildReport({ records, milestones, cases, today, reviews = [], unreadable = [], costCodes = null, corrections = [] }) {
+  const waiting = new Set(corrections.filter((x) => x.status === 'PENDING').map((x) => x.recordId));
+  const corrected = new Set(corrections.filter((x) => x.status === 'APPROVED').map((x) => x.recordId));
   const caseById = new Map(cases.map((k) => [k.id, k]));
   const full = records.map((r) => ({ ...r, milestones: milestones.filter((m) => m.recordId === r.id) }));
   const declared = new Set(full.map((r) => r.caseId).filter(Boolean));
@@ -68,13 +70,15 @@ function buildReport({ records, milestones, cases, today, reviews = [], unreadab
     return {
       ...r,
       ...listed.fields,
+      corrected: corrected.has(r.id),
       review,
       caseCode: source?.code || null,
       kind,
       cycleDays: source?.confirmedDate ? daysBetween(source.createdDate, source.confirmedDate) : null,
       rounds: source?.round ?? null,
       ...out,
-      flags: [...out.flags, ...renewalFlags(r, review, unreadable.includes(r.caseId)), ...listed.flags],
+      flags: [...out.flags, ...renewalFlags(r, review, unreadable.includes(r.caseId)), ...listed.flags,
+        ...(waiting.has(r.id) ? [{ code: 'CORRECTION_PENDING', group: 'DATA', level: 'warn', text: 'Có đính chính chờ duyệt' }] : [])],
     };
   });
 

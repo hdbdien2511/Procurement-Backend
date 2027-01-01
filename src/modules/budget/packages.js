@@ -11,7 +11,7 @@ const { h, HttpError } = require('../../shared/http');
 const { putObject } = require('../../shared/storage');
 const { prepare } = require('../../shared/upload');
 const { decidersFor, leadersOf, mail, withPermission } = require('./notify');
-const { LEVELS, LEVEL_LABEL, decide, mayDecide } = require('./package-rules');
+const { LEVELS, LEVEL_LABEL, decide, diffPackages, mayDecide } = require('./package-rules');
 const { loadLines, snapshotPlan } = require('./repo');
 
 const packagesRouter = express.Router();
@@ -63,6 +63,15 @@ packagesRouter.get('/', viewers, h(async (req, res) => {
     ready: ready.length,
     missing,
   });
+}));
+
+packagesRouter.get('/compare', viewers, h(async (req, res) => {
+  const ids = [idOf(req.query.from), idOf(req.query.to)];
+  const found = (await pool.query('SELECT id, year, version, snapshot FROM budget_packages WHERE id = ANY($1)', [ids])).rows;
+  const [from, to] = ids.map((id) => found.find((p) => p.id === id));
+  if (!from || !to) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy gói trình.');
+  if (from.year !== to.year) throw new HttpError(400, 'VALIDATION', 'Chỉ so được hai gói của cùng một năm.');
+  res.json({ fromVersion: from.version, toVersion: to.version, ...diffPackages(from.snapshot, to.snapshot) });
 }));
 
 packagesRouter.post('/', requirePermission('budget_package.manage'), h(async (req, res) => {

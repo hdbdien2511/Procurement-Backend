@@ -23,4 +23,17 @@ function deadlineKey(plan) {
   return 'departmentSubmit';
 }
 
-module.exports = { deadlineKey, localDate, shouldRemind };
+// Phần đã giao có hạn riêng đến lúc nhắc, gom theo người. assignments: [{userId, dueAt, submittedAt, ...}].
+function dueParts(assignments, today) {
+  const byUser = new Map();
+  for (const a of assignments) {
+    if (a.submittedAt || !shouldRemind(a.dueAt, today)) continue;
+    const item = byUser.get(a.userId) || { userId: a.userId, parts: [], dueAt: a.dueAt };
+    item.parts.push(a.costCode || a.budgetLevel);
+    if (a.dueAt < item.dueAt) item.dueAt = a.dueAt;
+    byUser.set(a.userId, item);
+  }
+  return [...byUser.values()].map((x) => ({ ...x, overdue: x.dueAt < today }));
+}
+
+module.exports = { deadlineKey, dueParts, localDate, shouldRemind };

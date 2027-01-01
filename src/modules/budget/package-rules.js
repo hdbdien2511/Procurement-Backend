@@ -22,4 +22,30 @@ function mayDecide({ roles = [], rolePerms = {} }, level) {
   return other || roles.includes(level);
 }
 
-module.exports = { LEVELS, LEVEL_LABEL, decide, mayDecide };
+// So hai gói trình theo Phòng ban, mã chi phí, BAU/NEW. Chỉ trả về dòng có số khác nhau.
+function diffPackages(before, after) {
+  const sums = (snapshot) => {
+    const map = new Map();
+    for (const plan of snapshot) {
+      for (const l of plan.lines) {
+        const key = JSON.stringify([plan.division, l.costCode, l.expenseType || 'BAU']);
+        const row = map.get(key) || { division: plan.division, costCode: l.costCode, costName: l.costName || null, expenseType: l.expenseType || 'BAU', amount: 0 };
+        row.amount += l.amount;
+        map.set(key, row);
+      }
+    }
+    return map;
+  };
+  const old = sums(before);
+  const now = sums(after);
+  const total = (map) => [...map.values()].reduce((s, r) => s + r.amount, 0);
+  const rows = [...new Set([...old.keys(), ...now.keys()])].sort().flatMap((key) => {
+    const { amount: _skip, ...info } = now.get(key) || old.get(key);
+    const from = old.get(key)?.amount ?? null;
+    const to = now.get(key)?.amount ?? null;
+    return from === to ? [] : [{ ...info, from, to, diff: (to || 0) - (from || 0) }];
+  });
+  return { rows, from: total(old), to: total(now), diff: total(now) - total(old) };
+}
+
+module.exports = { LEVELS, LEVEL_LABEL, decide, diffPackages, mayDecide };

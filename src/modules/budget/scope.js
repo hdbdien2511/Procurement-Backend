@@ -11,6 +11,15 @@ function restrictionOf(assignments, user) {
   return assignments.filter((a) => a.userId === user.id);
 }
 
+// Quyền có việc phải xem cả phiếu: giao việc, duyệt, áp dụng, điều hành kỳ, gói trình.
+const OVERSIGHT = ['budget_plan.assign', 'budget_plan.apply', 'budget_plan.approve', 'budget_cycle.manage', 'budget_package.manage', 'budget_package.decide'];
+
+// Phạm vi được XEM: chỉ người lập được ủy quyền bị giới hạn. named: được chỉ định đích danh trong luồng.
+function viewRestrictionOf(assignments, user, named = false) {
+  if (named || !user.permissions.includes('budget_plan.edit') || OVERSIGHT.some((p) => user.permissions.includes(p))) return null;
+  return restrictionOf(assignments, user);
+}
+
 // So tổng từng mã chi phí với thực chi năm trước. actuals: Map mã -> số tiền VND.
 function compare(lines, actuals, variancePct) {
   const planned = new Map();
@@ -29,4 +38,4 @@ function missingNotes(lines, rows, only = () => true) {
   return lines.flatMap((l, i) => (needed.has(l.costCode) && only(l) && !l.justification?.trim() ? [i + 1] : []));
 }
 
-module.exports = { compare, inScope, missingNotes, restrictionOf };
+module.exports = { compare, inScope, missingNotes, restrictionOf, viewRestrictionOf };

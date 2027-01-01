@@ -6,8 +6,27 @@ const { pool } = require('../../shared/db');
 const { h } = require('../../shared/http');
 const { approversOf } = require('./notify');
 const { assignmentsOf, comparison, loadLines, seesDrafts } = require('./repo');
-const { restrictionOf, inScope, missingNotes } = require('./scope');
-const { summarize } = require('./dashboard-rules');
+const { viewRestrictionOf, inScope, missingNotes } = require('./scope');
+const { partsOf, summarize, viewsOf } = require('./dashboard-rules');
+
+// Gói trình mới nhất của năm, quyết định đã ghi và lịch sử bị từ chối.
+async function latestPackage(year) {
+  const packs = (await pool.query(
+    'SELECT id, version, status, level, total::float8 AS total FROM budget_packages WHERE year = $1 ORDER BY version DESC', [year],
+  )).rows;
+  if (!packs.length) return null;
+  const decisions = (await pool.query(
+    `SELECT d.package_id AS "packageId", d.level, d.decision, d.document_no AS "documentNo", d.reason
+     FROM budget_package_decisions d WHERE d.package_id = ANY($1) ORDER BY d.id`, [packs.map((p) => p.id)],
+  )).rows;
+  const [latest] = packs;
+  return {
+    ...latest,
+    decisions: decisions.filter((d) => d.packageId === latest.id),
+    rejections: decisions.filter((d) => d.decision === 'REJECT')
+      .map((d) => ({ version: packs.find((p) => p.id === d.packageId).version, level: d.level, reason: d.reason })),
+  };
+}
 
 const dashboardRouter = express.Router();
 dashboardRouter.use(authenticate);
@@ -36,7 +55,7 @@ dashboardRouter.get('/', requirePermission('budget_plan.view'), h(async (req, re
   const started = new Set(plans.map((p) => p.division));
   // Gói trình chỉ người lập hoặc ghi quyết định mới xem.
   const pack = can(user, 'budget_package.manage', 'budget_package.decide')
-    ? (await pool.query('SELECT version, status, level FROM budget_packages WHERE year = $1 ORDER BY version DESC LIMIT 1', [year])).rows[0] || null
+    ? await latestPackage(year)
     : null;
   // Số của từng phiếu, giới hạn theo phần được giao.
   const levels = new Map((await pool.query('SELECT code, budget_level FROM public_cost_codes')).rows.map((r) => [r.code, r.budget_level]));
@@ -48,7 +67,7 @@ dashboardRouter.get('/', requirePermission('budget_plan.view'), h(async (req, re
   for (const p of plans) {
     const lines = await loadLines(pool, p.id);
     const assignments = await assignmentsOf(pool, p.id);
-    const restriction = restrictionOf(assignments, user);
+    const restriction = viewRestrictionOf(assignments, user);
     const seen = (l) => !restriction || inScope(restriction, l);
     const info = await comparison(pool, { ...p, year }, lines);
     const files = (await pool.query(
@@ -61,10 +80,12 @@ dashboardRouter.get('/', requirePermission('budget_plan.view'), h(async (req, re
       missingNotes: info?.rows ? missingNotes(lines, info.rows, seen).length : 0,
       evidence: files.filter((f) => !f.costCode || seen({ costCode: f.costCode, budgetLevel: levels.get(f.costCode) })).length,
       assignments: restriction || assignments,
+      all: assignments,
     });
   }
   const figures = { ...summarize(detail), actualMonths: new Set(prior.map((a) => a.month)).size };
-  res.json({ divisionCount: divisions.length, figures, cycle, counts, notStarted: divisions.filter((d) => !started.has(d)).sort(), mine, pack });
+  const parts = partsOf(detail.map((p) => ({ ...p, assignments: p.all })), user.id);
+  res.json({ views: viewsOf(user.permissions), parts, divisionCount: divisions.length, figures, cycle, counts, notStarted: divisions.filter((d) => !started.has(d)).sort(), mine, pack });
 }));
 
 module.exports = { dashboardRouter };
