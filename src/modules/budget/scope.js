@@ -20,6 +20,9 @@ function viewRestrictionOf(assignments, user, named = false) {
   return restrictionOf(assignments, user);
 }
 
+// Phòng ban được lập đề nghị điều chỉnh, null là mọi Phòng ban. Khớp assertDivision: ủy quyền không mở thêm quyền lập.
+const createDivisions = (user) => (user.readAll ? null : user.divisions);
+
 // So tổng từng mã chi phí với thực chi năm trước. actuals: Map mã -> số tiền VND.
 function compare(lines, actuals, variancePct) {
   const planned = new Map();
@@ -38,4 +41,4 @@ function missingNotes(lines, rows, only = () => true) {
   return lines.flatMap((l, i) => (needed.has(l.costCode) && only(l) && !l.justification?.trim() ? [i + 1] : []));
 }
 
-module.exports = { compare, inScope, missingNotes, restrictionOf, viewRestrictionOf };
+module.exports = { compare, createDivisions, inScope, missingNotes, restrictionOf, viewRestrictionOf };

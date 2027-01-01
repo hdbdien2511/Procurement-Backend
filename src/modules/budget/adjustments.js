@@ -7,6 +7,7 @@ const { E6_MESSAGE, h, HttpError } = require('../../shared/http');
 const { advance, blockReason, assertCanDecide, startFlow, describeFlow, record, isNamed, namedIds } = require('../workflow/index');
 const { adjustmentLines, flowContext } = require('./context');
 const { hasEnough, lockActiveLine } = require('./ledger');
+const { createDivisions } = require('./scope');
 
 const adjustmentsRouter = Router();
 adjustmentsRouter.use(authenticate);
@@ -44,14 +45,11 @@ adjustmentsRouter.post(
     if (!shapeOk) throw new HttpError(400, 'VALIDATION', 'Nguồn/đích không phù hợp với loại đề nghị.');
 
     const id = await tx(async (c) => {
+      // Mọi dòng của đề nghị, kể cả dòng đích khi điều chuyển, phải thuộc phạm vi của người lập.
+      for (const lineId of [src, tgt].filter((x) => x !== null)) assertDivision(user, await lineDivision(c, lineId));
       if (src !== null) {
-        assertDivision(user, await lineDivision(c, src));
         const bal = await hasEnough(c, src, b.amount);
         if (!bal.ok) throw new HttpError(422, 'BUDGET_INSUFFICIENT', E6_MESSAGE);
-      }
-      if (tgt !== null) {
-        const d = await lineDivision(c, tgt);
-        if (src === null) assertDivision(user, d);
       }
       const flow = await startFlow(c, 'budget_adjustment', await flowContext(c, {
         division: await lineDivision(c, src ?? tgt),
@@ -68,6 +66,28 @@ adjustmentsRouter.post(
       return r.rows[0].id;
     });
     res.status(201).json({ id });
+  }),
+);
+
+// Dòng đang hiệu lực để lập đề nghị: đúng phạm vi mà POST chấp nhận, chỉ trả trường form cần.
+adjustmentsRouter.get(
+  '/lines',
+  requirePermission('budget_adjustment.create'),
+  h(async (req, res) => {
+    const r = await pool.query(
+      `SELECT l.id AS "lineId", p.year, p.division, l.cost_code AS "costCode", l.cost_center AS "costCenter",
+              l.project_code AS "projectCode", l.expense_type AS "expenseType",
+              COALESCE(SUM(CASE WHEN g.type IN ('APPROVE','ADJUST_IN','RELEASE') THEN g.amount
+                                WHEN g.type IN ('ADJUST_OUT','RESERVE','ACTUAL') THEN -g.amount END), 0)::float8 AS remaining
+       FROM budget_lines l
+       JOIN budget_plans p ON p.id = l.plan_id AND p.status = 'ACTIVE'
+       LEFT JOIN budget_ledger g ON g.line_id = l.id
+       WHERE $1::text[] IS NULL OR p.division = ANY($1)
+       GROUP BY l.id, p.id
+       ORDER BY p.year DESC, p.division, l.cost_code, l.cost_center`,
+      [createDivisions(req.user)],
+    );
+    res.json(r.rows);
   }),
 );
 
@@ -121,8 +141,10 @@ adjustmentsRouter.post(
       .parse(req.body);
     const ids = [b.sourceLineId, b.targetLineId].filter((x) => x != null);
     if (!ids.length) throw new HttpError(400, 'VALIDATION', 'Chưa chọn dòng ngân sách.');
-    const division = await lineDivision(pool, ids[0]);
-    assertDivision(user, division);
+    const divisions = [];
+    for (const lineId of ids) divisions.push(await lineDivision(pool, lineId));
+    divisions.forEach((d) => assertDivision(user, d));
+    const division = divisions[0];
     const flow = await startFlow(pool, 'budget_adjustment', await flowContext(pool, {
       division, amount: b.amount, lines: await adjustmentLines(pool, ids), creatorIds: [user.id],
     }));
