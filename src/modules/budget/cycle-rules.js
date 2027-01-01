@@ -80,6 +80,13 @@ const releasesDirectly = (optionsByDivision) => {
 };
 
 // Khóa tay: chỉ kỳ đang mở và không còn yêu cầu phát hành chờ duyệt. null là được khóa.
+// Xóa được khi chưa Phòng ban nào nhận phiếu, kể cả kỳ đã mở.
+function deleteError(status, released) {
+  if (status === 'CLOSED') return { code: 'BAD_STATE', message: 'Kỳ đã khóa, không xóa được.' };
+  if (released > 0) return { code: 'BAD_STATE', message: 'Đã có Phòng ban nhận phiếu, không xóa được kỳ.' };
+  return null;
+}
+
 function closeError(cycle) {
   if (cycle.status !== 'OPEN') return { code: 'BAD_STATE', message: 'Chỉ khóa được kỳ đang mở. Kỳ chưa phát hành thì xóa.' };
   if (cycle.request) return { code: 'PENDING_PUBLISH', message: 'Đang có yêu cầu phát hành chờ duyệt. Duyệt, trả lại hoặc rút lại trước.' };
@@ -110,4 +117,4 @@ function releaseText(options, part, { year, division = '', due }) {
 }
 
 module.exports = {
-  RELEASE_TEMPLATE, releaseText, DEADLINES, checkActuals, closeError, lockedError, decisionError, parseDeadlines, roleGateError, releasesDirectly, personError };
+  RELEASE_TEMPLATE, releaseText, DEADLINES, checkActuals, closeError, deleteError, lockedError, decisionError, parseDeadlines, roleGateError, releasesDirectly, personError };

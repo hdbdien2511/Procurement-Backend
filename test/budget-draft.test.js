@@ -16,8 +16,9 @@ test('bản nháp chưa phát hành thì không gửi duyệt được', () => {
   assert.match(read('plans.js'), /NOT_PUBLISHED/);
 });
 
-test('chỉ xóa được kỳ chưa phát hành, và chỉ xóa phiếu nháp của FAD', () => {
+test('chỉ xóa được kỳ chưa phát hành cho Phòng ban nào, và chỉ xóa phiếu nháp của FAD', () => {
   const src = read('cycles.js');
-  assert.match(src, /cycle\.status !== 'DRAFT'/);
+  assert.match(src, /from_cycle AND NOT fad_draft AND status <> 'CANCELLED'/);
+  assert.match(src, /deleteError\(cycle\.status, released\)/);
   assert.match(src, /WHERE year = \$1 AND fad_draft FOR UPDATE/);
 });

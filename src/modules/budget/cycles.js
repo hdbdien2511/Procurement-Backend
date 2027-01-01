@@ -6,7 +6,7 @@ const { authenticate, can, holdersOf, requirePermission, roleHolders, userProfil
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
 const { getPlanOptions, listTemplates, namedIds, pickTemplate, planOptions } = require('../workflow/index');
-const { checkActuals, closeError, lockedError, parseDeadlines, releasesDirectly, roleGateError, RELEASE_TEMPLATE, releaseText } = require('./cycle-rules');
+const { checkActuals, closeError, deleteError, lockedError, parseDeadlines, releasesDirectly, roleGateError, RELEASE_TEMPLATE, releaseText } = require('./cycle-rules');
 
 const { leadersOf, mail, withPermission } = require('./notify');
 const { decisionError } = require('./cycle-rules');
@@ -89,13 +89,17 @@ cyclesRouter.post('/:id/close', requirePermission('budget_cycle.manage'), h(asyn
   res.json({ ok: true });
 }));
 
-// Chỉ xóa được kỳ chưa phát hành. Bản nháp của FAD bị xóa theo; phiếu đã tạo ngoài kỳ, thực chi và tệp mẫu của năm giữ nguyên.
+// Chỉ xóa được kỳ chưa phát hành cho Phòng ban nào. Bản nháp của FAD bị xóa theo; phiếu đã tạo ngoài kỳ, thực chi và tệp mẫu của năm giữ nguyên.
 cyclesRouter.delete('/:id', requirePermission('budget_cycle.manage'), h(async (req, res) => {
   const id = z.coerce.number().int().parse(req.params.id);
   await tx(async (c) => {
     const cycle = (await c.query('SELECT year, status, deadlines FROM budget_cycles WHERE id = $1 FOR UPDATE', [id])).rows[0];
     if (!cycle) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy kỳ ngân sách.');
-    if (cycle.status !== 'DRAFT') throw new HttpError(409, 'BAD_STATE', 'Kỳ đã phát hành, không xóa được.');
+    const released = (await c.query(
+      "SELECT count(*)::int AS n FROM budget_plans WHERE year = $1 AND from_cycle AND NOT fad_draft AND status <> 'CANCELLED'", [cycle.year],
+    )).rows[0].n;
+    const problem = deleteError(cycle.status, released);
+    if (problem) throw new HttpError(409, problem.code, problem.message);
     const plans = (await c.query('SELECT id, division FROM budget_plans WHERE year = $1 AND fad_draft FOR UPDATE', [cycle.year])).rows;
     const ids = plans.map((p) => p.id);
     await c.query('DELETE FROM budget_attachments WHERE plan_id = ANY($1)', [ids]);

@@ -60,3 +60,11 @@ test('thư phát hành: dùng mẫu đã sửa, bỏ trống thì dùng mẫu h�
   assert.equal(releaseText({ mailBody: '{phong_ban} nộp trước {han_nop}, so với {nam_truoc} {sai}' }, 'mailBody', values), 'ITD nộp trước 31/10/2026, so với 2026 {sai}');
   assert.match(releaseText(null, 'noticeBody', { year: 2027 }), /hạn nộp chưa đặt/);
 });
+
+test('xóa kỳ: kỳ đã mở vẫn xóa được khi chưa Phòng ban nào nhận phiếu', () => {
+  const { deleteError } = require('../src/modules/budget/cycle-rules');
+  assert.equal(deleteError('DRAFT', 0), null);
+  assert.equal(deleteError('OPEN', 0), null);
+  assert.equal(deleteError('OPEN', 1).code, 'BAD_STATE');
+  assert.equal(deleteError('CLOSED', 0).code, 'BAD_STATE');
+});
