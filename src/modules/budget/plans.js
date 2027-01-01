@@ -27,10 +27,17 @@ const { worksheetOf } = require('./worksheet');
 const plansRouter = Router();
 plansRouter.use(authenticate);
 // Mọi đường dẫn theo mã phiếu đều chặn người không được xem bản nháp của FAD.
+// Đọc mã đúng như route sẽ đọc (z.coerce.number): "0000000001", "1.0", "0x1", "%31" đều là phiếu 1.
+function pathPlanId(path) {
+  let first = String(path || '').split('/')[1] || '';
+  try { first = decodeURIComponent(first); } catch { return null; }
+  const id = Number(first);
+  return Number.isInteger(id) && id > 0 && id <= 2147483647 ? id : null;
+}
 plansRouter.use((req, _res, next) => {
-  const id = String(req.path || '').match(/^\/(\d{1,9})(\/|$)/)?.[1];
+  const id = pathPlanId(req.path);
   if (!id) next();
-  else assertVisible(pool, req.user, Number(id)).then(() => next(), next);
+  else assertVisible(pool, req.user, id).then(() => next(), next);
 });
 
 // Mẫu ngân sách dùng mã có dấu chấm, ví dụ SW_1.1.
@@ -55,12 +62,17 @@ const planSchema = z.object({
   lines: z.array(lineSchema).min(1),
 });
 
+// Cột số tiền giữ 2 số lẻ, số VND làm tròn đến đồng và phải lớn hơn 0: 0.001 hay 12 tháng đều 0 là không hợp lệ.
+const hasValue = (priced) => priced.amount > 0 && Math.round(priced.originalAmount * 100) > 0;
+const NO_VALUE = 'số tiền quy đổi phải từ 1 đồng trở lên';
+
 // lines.amount là nguyên tệ; cột amount luôn lưu VND theo tỷ giá hiện hành.
 async function insertLines(c, planId, lines) {
   const rates = await activeRates(c);
   for (const [i, line] of lines.entries()) {
     const l = priceLine(rates, line.months ? { ...line, amount: sumMonths(line.months) } : line);
     if (!l) throw new HttpError(400, 'INVALID_CURRENCY', `Dòng ${i + 1}: loại tiền ${line.currency} không có hoặc đã ngừng dùng.`);
+    if (!hasValue(l)) throw new HttpError(400, 'VALIDATION', `Dòng ${i + 1}: ${NO_VALUE}.`);
     await c.query(
       `INSERT INTO budget_lines (plan_id, cost_code, cost_center, project_code, amount, currency, fx_rate, original_amount, expense_type, monthly, attributes, justification)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8, COALESCE($9::text, (SELECT expense_type FROM public_cost_codes WHERE code = $2)), $10, $11, $12)`,
@@ -753,6 +765,7 @@ plansRouter.post(
         if (!user.writeAll && !user.divisions.includes(row.division)) messages.push(`Bạn không có quyền ghi Phòng ban ${row.division}`);
         const priced = priceLine(rates, row);
         if (!priced) messages.push(`Loại tiền ${row.currency} không có hoặc đã ngừng dùng`);
+        else if (!hasValue(priceLine(rates, row.months ? { ...row, amount: sumMonths(row.months) } : row))) messages.push(NO_VALUE);
         if (row.months && Math.abs(sumMonths(row.months) - row.amount) > 0.01) messages.push('Số tiền không bằng tổng 12 tháng');
         const key = `${row.year}|${row.division}|${lineKey(codes, row)}`;
         if (seen.has(key)) messages.push(`Trùng với dòng ${seen.get(key)}`);

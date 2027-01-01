@@ -1,9 +1,10 @@
 // Ràng buộc dữ liệu hợp đồng, dùng chung cho khai tay và nhập từ Excel.
 const { z } = require('zod');
+const { isIsoDate } = require('../../shared/dates');
 
 const text = (max) => z.string().trim().min(1).max(max);
 const optional = (max) => z.string().trim().max(max).nullish().transform((v) => v || null);
-const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isIsoDate, 'Ngày không tồn tại.');
 const maybeDate = date.nullish().or(z.literal('').transform(() => null));
 const money = z.number().min(0).max(1e15);
 

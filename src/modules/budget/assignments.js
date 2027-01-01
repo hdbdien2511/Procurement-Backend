@@ -8,6 +8,7 @@ const { h, HttpError } = require('../../shared/http');
 const { EDITABLE, assertNotes, assignmentsOf, loadLines, loadPlan } = require('./repo');
 const { clashes, inScope } = require('./scope');
 const { leadersOf, mail } = require('./notify');
+const { isIsoDate } = require('../../shared/dates');
 
 const idOf = (value) => z.coerce.number().int().positive().parse(value);
 
@@ -15,7 +16,7 @@ const assignSchema = z.object({
   userId: z.number().int().positive(),
   budgetLevel: z.string().trim().min(1).max(200).nullish(),
   costCode: z.string().trim().min(1).max(50).nullish(),
-  dueAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
+  dueAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(isIsoDate, 'Ngày không tồn tại.').nullish(),
   // Thu hồi luôn các phần đang trùng rồi giao.
   replace: z.boolean().optional(),
 }).refine((b) => Boolean(b.budgetLevel) !== Boolean(b.costCode), 'Chọn một Main Item hoặc một mã chi phí.');

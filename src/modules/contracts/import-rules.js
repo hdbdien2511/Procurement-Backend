@@ -1,5 +1,6 @@
 // Đọc bảng Excel/CSV hợp đồng cũ: mỗi hợp đồng một hoặc nhiều dòng (mỗi dòng thêm một đợt thanh toán).
 const { problem } = require('./checks');
+const { isIsoDate } = require('../../shared/dates');
 
 const MAX_ROWS = 3000;
 // [khóa, tiêu đề cột, kiểu]. Tiêu đề phải khớp tệp mẫu ở Frontend.
@@ -47,8 +48,7 @@ function toDate(v) {
   else if ((m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s))) parts = [m[1], m[2], m[3]];
   else return undefined;
   const iso = `${parts[0]}-${parts[1].padStart(2, '0')}-${parts[2].padStart(2, '0')}`;
-  const at = Date.parse(iso);
-  return Number.isNaN(at) || new Date(at).toISOString().slice(0, 10) !== iso ? undefined : iso;
+  return isIsoDate(iso) ? iso : undefined;
 }
 
 // Nhận 1250000, "1.250.000", "1,250,000", "1.250.000,5".

@@ -103,7 +103,7 @@ const createSchema = z
     bankAccount: z.string().trim().regex(/^\d{6,20}$/, 'Số tài khoản gồm 6-20 chữ số.'),
     groupId: z.number().int(),
     approvalType: z.enum(['ANNUAL', 'AD_HOC']),
-    linkedValue: z.number().positive().max(1e15).nullish(),
+    linkedValue: z.number().min(0.01).max(1e15).nullish(),
     adhocReason: z.string().trim().min(1).max(1000).nullish(),
   })
   .refine((v) => v.approvalType === 'ANNUAL' || (v.linkedValue != null && v.adhocReason), {

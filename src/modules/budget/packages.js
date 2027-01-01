@@ -10,6 +10,7 @@ const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
 const { putObject } = require('../../shared/storage');
 const { prepare } = require('../../shared/upload');
+const { isIsoDate } = require('../../shared/dates');
 const { decidersFor, leadersOf, mail, withPermission } = require('./notify');
 const { LEVELS, LEVEL_LABEL, UNREADY_STATUSES, decide, diffPackages, mayDecide } = require('./package-rules');
 const { loadLines, snapshotPlan } = require('./repo');
@@ -154,7 +155,7 @@ const decisionSchema = z.object({
   level: z.enum(LEVELS),
   decision: z.enum(['APPROVE', 'REJECT']),
   documentNo: z.string().trim().min(1, 'Cần số văn bản.').max(100),
-  documentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Cần ngày văn bản.'),
+  documentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Cần ngày văn bản.').refine(isIsoDate, 'Ngày không tồn tại.'),
   reason: z.string().trim().max(1000).nullish(),
   returnTo: z.enum(['FAD', 'DIVISION']).nullish(),
   divisions: z.array(z.string().max(50)).max(200).nullish(),

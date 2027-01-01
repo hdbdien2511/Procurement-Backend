@@ -1,7 +1,7 @@
 // WebDAV tối thiểu để Word, Excel mở và lưu tệp: /api/dav/<mã liên kết>/<tên tệp>.
 // Word không gửi được header đăng nhập của ứng dụng nên mã liên kết nằm trong đường dẫn; không ghi đường dẫn vào log.
 const express = require('express');
-const { HttpError } = require('../../shared/http');
+const { HttpError, clientError } = require('../../shared/http');
 const { MAX_FILE_BYTES, TYPES, extensionOf } = require('../../shared/file-policy');
 const sessions = require('./word-sessions');
 
@@ -100,8 +100,9 @@ async function handle(req, res) {
 const davRouter = express.Router();
 davRouter.use((req, res) => {
   handle(req, res).catch((e) => {
-    const status = e.status || 500;
+    const status = e.status || clientError(e)?.status || 500;
     if (status >= 500) console.error('WebDAV', req.method, e);
+    else if (e.code && !e.status) console.warn('WebDAV bad input', req.method, e.code, e.message);
     res.status(status).end();
   });
 });
