@@ -6,9 +6,15 @@ const { authenticate, can, requirePermission } = require('./middleware');
 const { APPROVE_TYPES, isSystemRole } = require('./permissions');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
+const { isIsoDate } = require('../../shared/dates');
 
 const delegationsRouter = Router();
 delegationsRouter.use(authenticate);
+
+// z.coerce.date() tự cuộn 2027-02-30 sang tháng 3, nên kiểm phần ngày trước khi đổi.
+const dateTime = z.string()
+  .refine((v) => isIsoDate(v.slice(0, 10)) && !Number.isNaN(Date.parse(v)), 'Ngày giờ không hợp lệ.')
+  .transform((v) => new Date(v));
 
 const APPROVE = [...APPROVE_TYPES, 'review_case'].map((t) => `${t}.approve`);
 
@@ -56,8 +62,8 @@ delegationsRouter.post(
       .object({
         toUserId: z.number().int(),
         roleCode: z.string(),
-        startsAt: z.coerce.date(),
-        endsAt: z.coerce.date(),
+        startsAt: dateTime,
+        endsAt: dateTime,
         reason: z.string().trim().max(500).nullish(),
       })
       .parse(req.body);

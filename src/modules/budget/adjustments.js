@@ -26,7 +26,7 @@ const createSchema = z.object({
   type: z.enum(['SUPPLEMENT', 'TRANSFER', 'ADJUST']),
   sourceLineId: z.number().int().nullish(),
   targetLineId: z.number().int().nullish(),
-  amount: z.number().positive().max(1e15),
+  amount: z.number().min(0.01).max(1e15),
   reason: z.string().trim().min(1).max(1000),
 });
 
@@ -137,7 +137,7 @@ adjustmentsRouter.post(
   h(async (req, res) => {
     const user = req.user;
     const b = z
-      .object({ sourceLineId: z.number().int().nullish(), targetLineId: z.number().int().nullish(), amount: z.number().positive().max(1e15) })
+      .object({ sourceLineId: z.number().int().nullish(), targetLineId: z.number().int().nullish(), amount: z.number().min(0.01).max(1e15) })
       .parse(req.body);
     const ids = [b.sourceLineId, b.targetLineId].filter((x) => x != null);
     if (!ids.length) throw new HttpError(400, 'VALIDATION', 'Chưa chọn dòng ngân sách.');
