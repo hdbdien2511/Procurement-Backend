@@ -8,12 +8,13 @@ const { MESSAGES, confirmExternal, externalBlock, externalNote, planOptions, rec
 const { tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
 const { prepare } = require('../../shared/upload');
+const { isIsoDate } = require('../../shared/dates');
 const { files, saveFiles } = require('./signing');
 
 const recordSchema = z.object({
   files,
   signer: z.string().trim().min(1, 'Cần nhập người ký.').max(200),
-  signedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày dạng YYYY-MM-DD.'),
+  signedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày dạng YYYY-MM-DD.').refine(isIsoDate, 'Ngày không tồn tại.'),
   documentNo: z.string().trim().max(100).nullish(),
   reason: z.string().trim().min(10, 'Cần ghi lý do tối thiểu 10 ký tự.').max(1000),
 });

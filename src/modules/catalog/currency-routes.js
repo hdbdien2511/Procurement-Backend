@@ -10,7 +10,7 @@ currencyRouter.use(authenticate);
 
 const body = z.object({
   name: z.string().trim().min(1).max(100),
-  rate: z.number().positive().max(1e9),
+  rate: z.number().min(0.000001).max(1e9),
   active: z.boolean(),
 });
 

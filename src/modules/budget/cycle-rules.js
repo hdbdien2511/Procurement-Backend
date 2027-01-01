@@ -1,7 +1,7 @@
 // Kiểm tra kỳ ngân sách và dữ liệu thực chi. Không phụ thuộc DB.
+const { isIsoDate } = require('../../shared/dates');
 const DEADLINES = ['departmentSubmit', 'fadReview', 'groupApproval', 'seniorApproval'];
 
-const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && new Date(`${s}T00:00:00Z`).toISOString().slice(0, 10) === s;
 
 // Trả về {value} đã bỏ ô trống, hoặc {error}. Các mốc phải tăng dần theo thứ tự quy trình.
 function parseDeadlines(input) {
@@ -10,7 +10,7 @@ function parseDeadlines(input) {
   for (const key of DEADLINES) {
     const date = input?.[key];
     if (!date) continue;
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !isDate(date)) return { error: 'Hạn không phải ngày hợp lệ.' };
+    if (!isIsoDate(date)) return { error: 'Hạn không phải ngày hợp lệ.' };
     if (date < previous) return { error: 'Hạn sau không được sớm hơn hạn trước.' };
     previous = date;
     value[key] = date;

@@ -3,6 +3,7 @@ const { requirePermission } = require('../identity/index');
 const { pool, tx } = require('../../shared/db');
 const { HttpError } = require('../../shared/http');
 const { getObject } = require('../../shared/storage');
+const { isIsoDate } = require('../../shared/dates');
 const wordSessions = require('./word-sessions');
 const approval = require('./approval');
 const cases = require('./cases');
@@ -30,7 +31,7 @@ const newCase = z.object({
   title: z.string().trim().min(5, 'Tiêu đề từ 5 ký tự.').max(250),
   urgent: z.boolean().nullish(),
   urgentReason: optional(500),
-  neededBy: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày dạng YYYY-MM-DD.').nullish(),
+  neededBy: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày dạng YYYY-MM-DD.').refine(isIsoDate, 'Ngày không tồn tại.').nullish(),
   prCode: optional(50),
   budgetCode: optional(50),
   amount: z.number().min(0).max(1e15).nullish(),
@@ -158,12 +159,12 @@ function registerCaseRoutes(router) {
     const b = z.object({
       decision: z.enum(['APPROVE', 'RETURN', 'REJECT']),
       signer: optional(200),
-      signedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày dạng YYYY-MM-DD.').nullish(),
+      signedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày dạng YYYY-MM-DD.').refine(isIsoDate, 'Ngày không tồn tại.').nullish(),
       documentNo: optional(100),
       amount: z.number().min(0).max(1e15).nullish(),
       reason: optional(2000),
       lineId: z.number().int().positive().nullish(),
-      reserveAmount: z.number().positive().max(1e15).nullish(),
+      reserveAmount: z.number().min(0.01).max(1e15).nullish(),
       noReserveReason: optional(500),
       noSourceReason: optional(500),
     }).parse(req.body);
@@ -177,7 +178,7 @@ function registerCaseRoutes(router) {
       decision: z.enum(['APPROVE', 'RETURN', 'REJECT']),
       reason: optional(2000),
       lineId: z.number().int().positive().nullish(),
-      reserveAmount: z.number().positive().max(1e15).nullish(),
+      reserveAmount: z.number().min(0.01).max(1e15).nullish(),
       noReserveReason: optional(500),
       noSourceReason: optional(500),
     }).parse(req.body);
@@ -190,7 +191,7 @@ function registerCaseRoutes(router) {
     const b = z.object({
       files,
       signer: z.string().trim().min(1, 'Cần nhập người ký.').max(200),
-      signedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày dạng YYYY-MM-DD.'),
+      signedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày dạng YYYY-MM-DD.').refine(isIsoDate, 'Ngày không tồn tại.'),
       documentNo: optional(100),
       reason: z.string().trim().min(10, 'Cần ghi lý do tối thiểu 10 ký tự.').max(1000),
     }).parse(req.body);
@@ -205,7 +206,7 @@ function registerCaseRoutes(router) {
       decision: z.enum(['CONFIRM', 'REJECT']),
       reason: optional(2000),
       lineId: z.number().int().positive().nullish(),
-      reserveAmount: z.number().positive().max(1e15).nullish(),
+      reserveAmount: z.number().min(0.01).max(1e15).nullish(),
       noReserveReason: optional(500),
       noSourceReason: optional(500),
     }).parse(req.body);

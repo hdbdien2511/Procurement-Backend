@@ -45,7 +45,7 @@ async function reserve(c, userId, b) {
 
 const moveSchema = z.object({
   lineId: z.number().int(),
-  amount: z.number().positive().max(1e15),
+  amount: z.number().min(0.01).max(1e15),
   refType: z.string().min(1).max(50),
   refId: z.string().min(1).max(100),
   note: z.string().max(500).nullish(),
