@@ -5,7 +5,8 @@ const { announce } = require('../platform/index');
 const { authenticate, can, holdersOf, requirePermission, roleHolders } = require('../identity/index');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
-const { checkActuals, closeError, lockedError, parseDeadlines } = require('./cycle-rules');
+const { listTemplates, pickTemplate, planOptions } = require('../workflow/index');
+const { checkActuals, closeError, lockedError, parseDeadlines, roleGateError } = require('./cycle-rules');
 
 const { leadersOf, mail, withPermission } = require('./notify');
 const { decisionError } = require('./cycle-rules');
@@ -114,6 +115,18 @@ async function openCycle(c, id) {
   return cycle;
 }
 
+// Cấu hình luồng ngân sách đang áp dụng cho từng Phòng ban.
+async function flowOptions(c, divisions) {
+  const templates = await listTemplates(c, 'budget_plan');
+  const rows = (await c.query('SELECT code, group_name AS "groupName" FROM public_divisions WHERE code = ANY($1)', [divisions])).rows;
+  return Object.fromEntries(rows.map((d) => [d.code, planOptions(pickTemplate(templates, { division: d.code, groupName: d.groupName })?.options)]));
+}
+
+async function assertFlowRole(c, divisions, user, key) {
+  const problem = roleGateError(await flowOptions(c, divisions), user.roles, key);
+  if (problem) throw new HttpError(403, problem.code, problem.message);
+}
+
 // Tạo phiếu còn thiếu. divisions: null là mọi Phòng ban trong phạm vi.
 const createPlans = async (c, cycle, userId, divisions, draft) => (await c.query(
   `INSERT INTO budget_plans (year, division, note, created_by, from_cycle, fad_draft)
@@ -146,6 +159,7 @@ cyclesRouter.post('/:id/draft', requirePermission('budget_cycle.manage'), h(asyn
   const { divisions } = z.object({ divisions: codesSchema }).parse(req.body);
   const created = await tx(async (c) => {
     const cycle = await openCycle(c, id);
+    await assertFlowRole(c, divisions, req.user, 'draftRole');
     const plans = await createPlans(c, cycle, req.user.id, divisions, true);
     await audit(c, req.user.id, 'CYCLE_DRAFT', 'budget_cycle', String(id), null, { plans });
     return plans.length;
@@ -178,8 +192,15 @@ cyclesRouter.post('/:id/publish', requirePermission('budget_cycle.manage'), h(as
     if (cycle.request) throw new HttpError(409, 'PENDING_PUBLISH', 'Đang có yêu cầu phát hành chờ duyệt. Duyệt, trả lại hoặc rút lại trước.');
     const divisions = await pendingDivisions(c, cycle.year, chosen);
     if (!divisions.length) throw new HttpError(409, 'NOTHING_TO_PUBLISH', 'Các Phòng ban đã chọn đều được phát hành rồi.');
-    const others = await approvers(c, req.user.id);
-    if (!others.length) throw new HttpError(409, 'NO_APPROVER', 'Chưa có người thứ hai để duyệt phát hành. Gán thêm một người vào vai trò Ngân sách - Kiểm soát (FAD).');
+    await assertFlowRole(c, divisions, req.user, 'draftRole');
+    // Người duyệt phải giữ đủ vai trò phê duyệt phát hành mà luồng của các Phòng ban đã chọn yêu cầu.
+    let others = await approvers(c, req.user.id);
+    const needed = new Set(Object.values(await flowOptions(c, divisions)).map((o) => o.publishRole).filter(Boolean));
+    for (const role of needed) {
+      const holders = await roleHolders(c, role, null);
+      others = others.filter((userId) => holders.includes(userId));
+    }
+    if (!others.length) throw new HttpError(409, 'NO_APPROVER', 'Chưa có người thứ hai đủ vai trò để duyệt phát hành. Gán thêm người vào vai trò đặt ở bước phê duyệt phát hành của luồng ngân sách.');
     const request = { divisions, by: req.user.id, byName: req.user.fullName, at: new Date().toISOString() };
     await c.query('UPDATE budget_cycles SET publish_request = $2 WHERE id = $1', [id, JSON.stringify(request)]);
     await audit(c, req.user.id, 'CYCLE_PUBLISH_REQUEST', 'budget_cycle', String(id), null, request);
@@ -201,6 +222,7 @@ cyclesRouter.post('/:id/publish/approve', requirePermission('budget_cycle.manage
     const problem = decisionError(cycle.request, req.user.id, 'approve');
     if (problem) throw new HttpError(409, problem.code, problem.message);
     const { divisions } = cycle.request;
+    await assertFlowRole(c, divisions, req.user, 'publishRole');
     const released = (await c.query(
       `UPDATE budget_plans SET fad_draft = false
        WHERE year = $1 AND fad_draft AND status <> 'CANCELLED' AND division = ANY($2)
@@ -241,6 +263,7 @@ cyclesRouter.post('/:id/publish/reject', requirePermission('budget_cycle.manage'
     const problem = decisionError(cycle.request, req.user.id, 'reject', reason);
     if (problem) throw new HttpError(409, problem.code, problem.message);
     const { by } = cycle.request;
+    if (by !== req.user.id) await assertFlowRole(c, cycle.request.divisions, req.user, 'publishRole');
     await c.query('UPDATE budget_cycles SET publish_request = NULL WHERE id = $1', [id]);
     await audit(c, req.user.id, by === req.user.id ? 'CYCLE_PUBLISH_WITHDRAW' : 'CYCLE_PUBLISH_RETURN', 'budget_cycle', String(id), cycle.request, { reason });
     if (by !== req.user.id) {

@@ -32,6 +32,7 @@ workflowRouter.get(
         ...(isPlan ? {
           creatorRoles: await rolesWithPermission(pool, 'budget_plan.edit'),
           confirmRoles: await budgetSignerRoles(pool),
+          cycleRoles: await rolesWithPermission(pool, 'budget_cycle.manage'),
         } : {}),
         roles: roles.map((r) => r.code),
         approvers: (await approverRoles(pool, type)).map((r) => r.code),
@@ -77,9 +78,17 @@ const optionsSchema = z.object({
   creatorRole: z.string().nullable().default(null),
   approveName: stepName,
   confirmRole: z.string().nullable().default(null),
+  draftName: stepName,
+  draftRole: z.string().nullable().default(null),
+  publishName: stepName,
+  publishRole: z.string().nullable().default(null),
 });
 
-async function assertOptionRoles(c, { creatorRole, confirmRole }) {
+async function assertOptionRoles(c, { creatorRole, confirmRole, draftRole, publishRole }) {
+  const cycleRoles = (await rolesWithPermission(c, 'budget_cycle.manage')).map((r) => r.code);
+  if ([draftRole, publishRole].some((role) => role && !cycleRoles.includes(role))) {
+    throw new HttpError(400, 'BAD_WORKFLOW', 'Vai trò tổng hợp, phát hành phải có quyền quản lý kỳ ngân sách.');
+  }
   if (creatorRole && !(await rolesWithPermission(c, 'budget_plan.edit')).some((r) => r.code === creatorRole)) {
     throw new HttpError(400, 'BAD_WORKFLOW', 'Vai trò lập phiếu không có quyền lập ngân sách.');
   }
@@ -180,6 +189,7 @@ workflowRouter.get(
     // Phiếu dự toán: ai lập ở từng Phòng ban, ai xác nhận bản ký, theo từng vai trò chọn được.
     let creators = null;
     let confirmers = null;
+    let cycleHolders = null;
     if (type === 'budget_plan') {
       creators = {};
       for (const { code } of await rolesWithPermission(pool, 'budget_plan.edit')) {
@@ -188,8 +198,10 @@ workflowRouter.get(
       }
       confirmers = {};
       for (const { code } of await budgetSignerRoles(pool)) confirmers[code] = await holdersIn(code, null);
+      cycleHolders = {};
+      for (const { code } of await rolesWithPermission(pool, 'budget_cycle.manage')) cycleHolders[code] = await holdersIn(code, null);
     }
-    res.json({ holders, members, confirmers, creators });
+    res.json({ holders, members, confirmers, creators, cycleHolders });
   }),
 );
 

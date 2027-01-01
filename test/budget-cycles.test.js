@@ -34,3 +34,11 @@ test('chỉ người có quyền quản lý kỳ mới tạo kỳ, nạp thực 
   }
   assert.ok(allows(route('GET', '/api/budget-cycles'), user(['budget_plan.view'])));
 });
+
+test('vai trò tổng hợp, phát hành đặt ở luồng: chặn người không giữ vai trò', () => {
+  const { roleGateError } = require('../src/modules/budget/cycle-rules');
+  const options = { ITD: { publishRole: 'FAD_BUDGET', draftRole: null }, HR: { publishRole: null } };
+  assert.equal(roleGateError(options, ['FAD_BUDGET'], 'publishRole'), null);
+  assert.match(roleGateError(options, ['BMS_MANAGER'], 'publishRole').message, /ITD/);
+  assert.equal(roleGateError(options, [], 'draftRole'), null);
+});

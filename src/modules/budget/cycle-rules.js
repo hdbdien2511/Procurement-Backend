@@ -54,6 +54,15 @@ function decisionError(request, userId, action, reason) {
   return null;
 }
 
+// Vai trò đặt ở luồng ngân sách cho bước FAD tổng hợp (draftRole) và FAD phê duyệt phát hành (publishRole).
+// optionsByDivision: {mã Phòng ban: options}. null là được làm; chưa đặt vai trò thì ai có quyền quản lý kỳ cũng được.
+function roleGateError(optionsByDivision, userRoles, key) {
+  const blocked = Object.keys(optionsByDivision).filter((d) => optionsByDivision[d][key] && !userRoles.includes(optionsByDivision[d][key]));
+  if (!blocked.length) return null;
+  const step = key === 'publishRole' ? 'phê duyệt phát hành' : 'tổng hợp';
+  return { code: 'FORBIDDEN_ROLE', message: `Luồng ngân sách giao bước ${step} của ${blocked.join(', ')} cho vai trò khác.` };
+}
+
 // Khóa tay: chỉ kỳ đang mở và không còn yêu cầu phát hành chờ duyệt. null là được khóa.
 function closeError(cycle) {
   if (cycle.status !== 'OPEN') return { code: 'BAD_STATE', message: 'Chỉ khóa được kỳ đang mở. Kỳ chưa phát hành thì xóa.' };
@@ -67,4 +76,4 @@ function lockedError(status, override) {
   return { code: 'CYCLE_LOCKED', message: 'Kỳ ngân sách đã khóa. Chỉ Quản trị mua sắm hoặc FAD sửa được.' };
 }
 
-module.exports = { DEADLINES, checkActuals, closeError, lockedError, decisionError, parseDeadlines };
+module.exports = { DEADLINES, checkActuals, closeError, lockedError, decisionError, parseDeadlines, roleGateError };
