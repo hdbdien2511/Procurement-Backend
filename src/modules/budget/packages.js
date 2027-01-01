@@ -71,6 +71,27 @@ packagesRouter.get('/', viewers, h(async (req, res) => {
   });
 }));
 
+// Việc gói trình, phát hành, áp dụng đang chờ chính người gọi. Chỉ để hiển thị, quyền vẫn kiểm ở từng thao tác.
+packagesRouter.get('/pending', requirePermission('budget_package.decide', 'budget_cycle.manage', 'budget_plan.apply'), h(async (req, res) => {
+  const { user } = req;
+  const has = (p) => user.permissions.includes(p);
+  const decide = has('budget_package.decide')
+    ? (await pool.query("SELECT year, version, level FROM budget_packages WHERE status = 'PENDING' ORDER BY year")).rows.filter((p) => mayDecide(user, p.level))
+    : [];
+  const publish = has('budget_cycle.manage')
+    ? (await pool.query("SELECT year, publish_request AS request FROM budget_cycles WHERE publish_request IS NOT NULL AND status <> 'CLOSED' ORDER BY year")).rows
+      .filter((c) => c.request.by !== user.id).map((c) => ({ year: c.year }))
+    : [];
+  const apply = has('budget_plan.apply') && user.writeAll
+    ? (await pool.query(
+      `SELECT DISTINCT p.year FROM budget_packages p JOIN budget_plans b ON b.status = 'APPROVED'
+         AND p.snapshot @> jsonb_build_array(jsonb_build_object('planId', b.id))
+       WHERE p.status = 'APPROVED' ORDER BY p.year`,
+    )).rows
+    : [];
+  res.json({ decide, publish, apply });
+}));
+
 packagesRouter.get('/compare', viewers, h(async (req, res) => {
   const ids = [idOf(req.query.from), idOf(req.query.to)];
   const found = (await pool.query('SELECT id, year, version, snapshot FROM budget_packages WHERE id = ANY($1)', [ids])).rows;

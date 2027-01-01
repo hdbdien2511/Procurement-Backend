@@ -62,6 +62,10 @@ function registerCaseRoutes(router) {
     res.json(await cases.previewRoute(pool, req.user, docType));
   }));
 
+  router.get('/source-options', requirePermission(...SUBMIT), wrap(async (req, res) => {
+    res.json(await cases.sourceOptions(pool, req.user));
+  }));
+
   router.get('/cases', requirePermission(...ANY), wrap(async (req, res) => {
     const q = z.object({
       scope: z.enum(['mine', 'queue', 'all']).default('mine'),

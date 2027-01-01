@@ -1,7 +1,7 @@
 // Vòng đời hồ sơ. Mọi hàm chạy trong giao dịch của nơi gọi.
 const { HttpError } = require('../../shared/http');
 const { userProfile, usersWithPermission, userAccess } = require('../identity/index');
-const { findCostCode } = require('../catalog/index');
+const { costCodesFor, findCostCode } = require('../catalog/index');
 const approval = require('./approval');
 const { gapOf, gapText, valueGap } = require('./case-value');
 const notify = require('./notify');
@@ -25,11 +25,34 @@ async function nextCode(c, now) {
   return `REV-${year}-${String(r.rows[0].last_no).padStart(4, '0')}`;
 }
 
-// Tờ trình nguồn phải là của chính người đề xuất và chưa bị từ chối, hủy hay gộp.
-async function assertSource(c, actor, b) {
+// Tờ trình của chính mình (chưa bị từ chối, hủy, gộp), hoặc tờ trình đã duyệt của cùng Phòng ban.
+const APPROVED_SOURCE = ['DA_KY_DUYET', 'HOAN_TAT'];
+const linkable = (userId, division, source) => source.docType === 'TO_TRINH' && !DEAD_SOURCE.includes(source.status)
+  && (source.requesterId === userId || (Boolean(division) && source.division === division && APPROVED_SOURCE.includes(source.status)));
+
+const divisionOf = async (c, actor) => (await userProfile(c, actor.id)).department || actor.divisions?.[0] || null;
+
+// Danh sách tờ trình chọn được, kèm số đã khai để điền sẵn hợp đồng.
+async function sourceOptions(c, actor) {
+  const division = await divisionOf(c, actor);
+  const rows = (await c.query(
+    `SELECT id FROM review_cases WHERE doc_type = 'TO_TRINH' AND (requester_id = $1 OR division = $2) ORDER BY id DESC LIMIT 500`,
+    [actor.id, division],
+  )).rows;
+  const out = [];
+  for (const { id } of rows) {
+    const s = await repo.getCase(c, id);
+    if (linkable(actor.id, division, s)) {
+      out.push({ id: s.id, code: s.code, title: s.title, status: s.status, docType: s.docType, amount: s.amount, currency: s.currency,
+        supplierName: s.supplierName, prCode: s.prCode, budgetCode: s.budgetCode });
+    }
+  }
+  return out;
+}
+
+async function assertSource(c, actor, b, division) {
   const source = await repo.getCase(c, b.sourceCaseId);
-  if (b.docType === 'TO_TRINH' || source.docType !== 'TO_TRINH' || source.requesterId !== actor.id
-    || DEAD_SOURCE.includes(source.status)) {
+  if (b.docType === 'TO_TRINH' || !linkable(actor.id, division, source)) {
     throw new HttpError(400, 'BAD_SOURCE', 'Tờ trình liên quan không hợp lệ.');
   }
 }
@@ -82,14 +105,16 @@ async function addParts(c, kase, now) {
 
 async function createCase(c, actor, b, files, channel = 'PORTAL') {
   const now = new Date();
-  if (b.sourceCaseId) await assertSource(c, actor, b);
-  const profile = await userProfile(c, actor.id);
-  const division = profile.department || actor.divisions?.[0] || null;
+  const division = await divisionOf(c, actor);
+  if (b.sourceCaseId) await assertSource(c, actor, b, division);
   // Thư không mang theo giá trị và mã ngân sách: nhận hồ sơ, chặn ở bước trình, duyệt, ký.
   if (channel !== 'EMAIL') {
     const found = b.budgetCode ? await findCostCode(c, b.budgetCode, division) : null;
     const gap = gapOf(b, Boolean(found));
-    if (gap) throw new HttpError(400, 'VALUE_MISSING', gapText(gap));
+    if (gap) {
+      const wrong = gap.budgetCode && b.budgetCode ? { code: b.budgetCode, allowed: (await costCodesFor(c, division)).map((x) => x.code) } : null;
+      throw new HttpError(400, 'VALUE_MISSING', gapText(gap, wrong));
+    }
     if (found) b = { ...b, budgetCode: found };
   }
   const code = await nextCode(c, now);
@@ -312,6 +337,6 @@ async function merge(c, actor, sourceId, targetId) {
   if (same && moved.length) await announceRound(c, target, round);
 }
 
-module.exports = {
+module.exports = { sourceOptions,
   addPart, addReviewFiles, addVersion, cancel, classify, createCase, fillValue, formatTime, merge, previewRoute, removeFile, setRelated, reopen, withdraw,
 };

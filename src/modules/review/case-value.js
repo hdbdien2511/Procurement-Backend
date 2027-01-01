@@ -13,7 +13,12 @@ function gapOf(kase, codeOk) {
 
 const valueGap = async (c, kase) => gapOf(kase, Boolean(kase.budgetCode && await findCostCode(c, kase.budgetCode, kase.division)));
 
-function gapText(gap) {
+// wrong: {code, allowed} khi người dùng có nhập mã nhưng Phòng ban không dùng được, để báo đúng lỗi.
+function gapText(gap, wrong) {
+  if (gap.budgetCode && wrong?.code) {
+    const list = wrong.allowed.slice(0, 10).join(', ');
+    return `${gap.amount ? 'Hồ sơ còn thiếu giá trị hồ sơ. ' : ''}Mã ngân sách ${wrong.code} không dùng được cho Phòng ban.${list ? ` Chọn một trong: ${list}.` : ''}`;
+  }
   const missing = [gap.amount && 'giá trị hồ sơ', gap.budgetCode && 'mã ngân sách đang dùng của Phòng ban'].filter(Boolean);
   return `Hồ sơ còn thiếu ${missing.join(' và ')}.`;
 }

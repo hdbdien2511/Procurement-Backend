@@ -154,7 +154,9 @@ async function caseDetail(user, caseId) {
     canFillValue: rel.isRequester || user.permissions.includes('review.coordinate'),
     slaHours: repo.slaHours(kase.docType) || null, urgentReason: kase.urgentReason, neededBy: kase.neededBy, prCode: kase.prCode, budgetCode: kase.budgetCode,
     amount: kase.amount, currency: kase.currency, supplierName: kase.supplierName, mergedInto: kase.mergedInto,
-    source: source && { id: source.id, code: source.code, title: source.title, status: source.status },
+    // canOpen: tờ trình của người khác cùng Phòng ban gắn được nhưng không hẳn xem được.
+    source: source && { id: source.id, code: source.code, title: source.title, status: source.status,
+      canOpen: relate(user, source, await repo.partsOf(pool, [source.id])).canView },
     sourceBlocksSigning: kase.docType !== 'TO_TRINH' && blocksSigning(source),
     approvalSteps,
     external: kase.status === 'CHO_DUYET' && !rel.isRequester
