@@ -1,4 +1,5 @@
 // Dữ liệu hiển thị, lọc theo quyền trên từng hồ sơ (QT03-BR-07).
+const { valueGap } = require('./case-value');
 const { describeFlow, evaluate, externalBlock, externalInfo, failAllowed, history } = require('../workflow/index');
 const approval = require('./approval');
 const { closingView } = require('./closing-view');
@@ -146,6 +147,10 @@ async function caseDetail(user, caseId) {
     : [];
   return {
     ...summary(user, kase, parts, rel, now),
+    // Thiếu giá trị hoặc mã ngân sách: hiện cảnh báo, người đề xuất hoặc điều phối bổ sung được.
+    valueGap: ['MOI_NHAN', 'DANG_REVIEW', 'CHO_BO_SUNG', 'CHO_CHOT', 'CHO_VENDOR', 'CHO_DUYET', 'DAT_YEU_CAU'].includes(kase.status) && !awaitsFinalCopy(kase)
+      ? await valueGap(pool, kase) : null,
+    canFillValue: rel.isRequester || user.permissions.includes('review.coordinate'),
     slaHours: repo.slaHours(kase.docType) || null, urgentReason: kase.urgentReason, neededBy: kase.neededBy, prCode: kase.prCode, budgetCode: kase.budgetCode,
     amount: kase.amount, currency: kase.currency, supplierName: kase.supplierName, mergedInto: kase.mergedInto,
     source: source && { id: source.id, code: source.code, title: source.title, status: source.status },

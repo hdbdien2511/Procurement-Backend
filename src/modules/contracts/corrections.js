@@ -2,11 +2,14 @@
 const { usersWithPermission } = require('../identity/index');
 const { notifyInApp } = require('../review/index');
 const { HttpError } = require('../../shared/http');
+const { paymentProblem } = require('./checks');
 const { FIELDS, changesOf, fromCase, fromRecord, holdBack } = require('./correction-rules');
 const store = require('./store');
 
 const APPROVE = 'review.confirm_contract';
 const json = (v) => (v === null || v === undefined ? null : JSON.stringify(v));
+
+const todayVN = () => new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
 
 // Lưu hợp đồng: phần bổ sung, sửa thường áp ngay; phần phải duyệt giữ giá trị cũ và chờ duyệt.
 async function saveWithHistory(c, id, data, user) {
@@ -27,7 +30,12 @@ async function saveWithHistory(c, id, data, user) {
   if (waiting.length && !data.correctionReason) {
     throw new HttpError(400, 'VALIDATION', `Nhập lý do đính chính: ${waiting.map((x) => FIELDS[x.field]).join(', ')}.`);
   }
-  const saved = await store.save(c, id, holdBack(data, changes), user.id);
+  const kept = holdBack(data, changes);
+  // Giá trị đang chờ duyệt chưa được tính: các đợt phải nằm trong cả giá trị đang hiệu lực lẫn giá trị đề nghị.
+  const previous = id ? { amount: base.amount, milestones: (await store.milestones(c)).filter((m) => m.recordId === id) } : null;
+  const error = paymentProblem({ milestones: data.milestones, amount: Math.min(data.amount, kept.amount) }, todayVN(), previous);
+  if (error) throw new HttpError(400, 'VALIDATION', error);
+  const saved = await store.save(c, id, kept, user.id);
   if (!saved) return null;
   for (const x of changes) {
     if (x.approval) {
@@ -66,6 +74,11 @@ async function decide(c, user, correctionId, decision, note) {
     // Giá trị đã đổi sau khi đề nghị thì không áp đè.
     if (changesOf({ [x.field]: x.old, ...(x.field === 'amount' ? x.old : {}) }, current).some((d) => d.field === x.field)) {
       throw new HttpError(409, 'STALE', 'Giá trị đã thay đổi từ lúc đề nghị. Hãy từ chối và đề nghị lại.');
+    }
+    if (x.field === 'amount') {
+      const milestones = (await store.milestones(c)).filter((m) => m.recordId === x.recordId);
+      const error = paymentProblem({ milestones, amount: x.next.amount }, todayVN(), { amount: record.amount, milestones });
+      if (error) throw new HttpError(409, 'VALIDATION', error);
     }
     await store.applyValue(c, x.recordId, x.field, x.next, user.id);
   }

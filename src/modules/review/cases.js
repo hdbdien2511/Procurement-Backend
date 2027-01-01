@@ -1,7 +1,9 @@
 // Vòng đời hồ sơ. Mọi hàm chạy trong giao dịch của nơi gọi.
 const { HttpError } = require('../../shared/http');
 const { userProfile, usersWithPermission, userAccess } = require('../identity/index');
+const { findCostCode } = require('../catalog/index');
 const approval = require('./approval');
+const { gapText, valueGap } = require('./case-value');
 const notify = require('./notify');
 const repo = require('./repo');
 const { CONTRACT_DOCS, canMoveFile, canRemoveFile, DEAD_SOURCE, OPEN_STATUSES, PART_LABELS, REQUIRED_PARTS, confirmPermission, eligible, fileSet, relation } = require('./rules');
@@ -37,6 +39,31 @@ async function namedReviewer(c, kase, step) {
   if (!step.userId || step.userId === kase.requesterId) return null;
   const user = await userAccess(c, step.userId);
   return user?.active && eligible(user, step.part, kase.docType, step.role) ? step.userId : null;
+}
+
+async function fillValue(c, actor, caseId, b) {
+  const kase = await repo.lockCase(c, caseId);
+  if (kase.requesterId !== actor.id && !actor.permissions.includes('review.coordinate')) {
+    throw forbidden('Chỉ người đề xuất hoặc điều phối bổ sung được.');
+  }
+  if (![...OPEN_STATUSES, 'CHO_DUYET', 'DAT_YEU_CAU'].includes(kase.status)) throw badState('Hồ sơ đã kết thúc hoặc đã duyệt, không bổ sung được.');
+  const gap = await valueGap(c, kase);
+  if (!gap) throw badState('Hồ sơ không thiếu giá trị hay mã ngân sách.');
+  const done = [];
+  if (gap.amount) {
+    if (!b.amount) throw new HttpError(400, 'VALIDATION', 'Cần nhập giá trị hồ sơ.');
+    const currency = b.currency || kase.currency || 'VND';
+    await c.query('UPDATE review_cases SET amount = $2, currency = $3, updated_at = now() WHERE id = $1', [caseId, b.amount, currency]);
+    done.push(`Giá trị ${b.amount.toLocaleString('vi-VN')} ${currency}`);
+  }
+  if (gap.budgetCode) {
+    const code = b.budgetCode ? await findCostCode(c, b.budgetCode) : null;
+    if (!code) throw new HttpError(400, 'VALIDATION', 'Mã ngân sách không có trong danh mục đang dùng.');
+    await c.query('UPDATE review_cases SET budget_code = $2, updated_at = now() WHERE id = $1', [caseId, code]);
+    done.push(`Mã ngân sách ${code}`);
+  }
+  await repo.addMessage(c, caseId, { authorId: actor.id, body: `Bổ sung: ${done.join(', ')}.`, visibility: 'SHARED' });
+  await log(c, actor.id, 'FILL_VALUE', caseId, { amount: gap.amount ? b.amount : undefined, currency: b.currency, budgetCode: b.budgetCode, before: { amount: kase.amount, budgetCode: kase.budgetCode } });
 }
 
 // Tạo phiếu rà soát đúng theo các bước rà soát của luồng. Trả về số phiếu.
@@ -278,5 +305,5 @@ async function merge(c, actor, sourceId, targetId) {
 }
 
 module.exports = {
-  addPart, addReviewFiles, addVersion, cancel, classify, createCase, formatTime, merge, previewRoute, removeFile, setRelated, reopen, withdraw,
+  addPart, addReviewFiles, addVersion, cancel, classify, createCase, fillValue, formatTime, merge, previewRoute, removeFile, setRelated, reopen, withdraw,
 };

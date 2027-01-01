@@ -1,5 +1,5 @@
 // Đọc bảng Excel/CSV hợp đồng cũ: mỗi hợp đồng một hoặc nhiều dòng (mỗi dòng thêm một đợt thanh toán).
-const { problem } = require('./checks');
+const { paymentProblem, problem } = require('./checks');
 const { isIsoDate } = require('../../shared/dates');
 
 const MAX_ROWS = 3000;
@@ -155,7 +155,7 @@ function build(g, divisions) {
     ...DEFAULTS, ...values, division: found?.code || null,
     milestones: g.steps.map(({ row, ...s }) => ({ ...STEP_DEFAULTS, ...s })),
   };
-  const error = problem(data);
+  const error = problem(data) || paymentProblem(data, new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10));
   return error ? { error } : { data, parentNumber: parentNumber || null };
 }
 

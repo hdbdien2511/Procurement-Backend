@@ -6,6 +6,7 @@ const { audit, hasActivity } = require('../audit/index');
 const { authenticate, requirePermission } = require('./middleware');
 const { ADMIN, APPROVE_TYPES, PERMISSIONS, SUPER_ADMIN, isSystemRole } = require('./permissions');
 const { roleCodesWith } = require('./directory');
+const { roleConflicts } = require('./role-conflicts');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
 const { getSteps } = require('../workflow/index');
@@ -162,6 +163,24 @@ adminRouter.put(
   }),
 );
 
+async function conflictsOf(c, userId) {
+  const r = await c.query(
+    `SELECT ur.role_code AS code, COALESCE(array_agg(rp.permission_code) FILTER (WHERE rp.permission_code IS NOT NULL), '{}') AS permissions
+     FROM user_roles ur JOIN roles r ON r.code = ur.role_code AND r.active
+     LEFT JOIN role_permissions rp ON rp.role_code = ur.role_code WHERE ur.user_id = $1 GROUP BY ur.role_code`,
+    [userId],
+  );
+  return roleConflicts(r.rows);
+}
+
+// Vai trò ngừng dùng không gán mới được; vai trò đã giữ từ trước thì để nguyên cho tới khi bỏ.
+async function assertActiveRoles(c, codes) {
+  if (!codes.length) return;
+  const r = await c.query('SELECT code FROM roles WHERE active AND code = ANY($1)', [codes]);
+  const bad = codes.filter((code) => !r.rows.some((x) => x.code === code));
+  if (bad.length) throw new HttpError(409, 'ROLE_INACTIVE', `Vai trò không tồn tại hoặc đã ngừng dùng: ${bad.join(', ')}.`);
+}
+
 adminRouter.put(
   '/users/:id/access',
   requirePermission('access.assign'),
@@ -170,18 +189,20 @@ adminRouter.put(
     const b = access.parse(req.body);
     if (id === req.user.id) throw new HttpError(403, 'SELF_EDIT', 'Không được tự đổi quyền của chính mình.');
     if (b.roles.some(isSystemRole)) throw new HttpError(403, 'SYSTEM_ROLE', 'Chỉ SUPER_ADMIN chỉ định vai trò hệ thống.');
-    await tx(async (c) => {
+    const warnings = await tx(async (c) => {
       const before = await findUser(c, id);
       if (before.roles.some(isSystemRole)) {
         throw new HttpError(403, 'SYSTEM_ACCOUNT', 'Tài khoản quản trị không nhận vai trò nghiệp vụ.');
       }
+      await assertActiveRoles(c, [...new Set(b.roles)].filter((r) => !before.roles.includes(r)));
       await c.query('DELETE FROM user_roles WHERE user_id = $1', [id]);
       await c.query('DELETE FROM user_scopes WHERE user_id = $1', [id]);
       for (const r of new Set(b.roles)) await c.query('INSERT INTO user_roles (user_id, role_code) VALUES ($1,$2)', [id, r]);
       for (const d of new Set(b.divisions)) await c.query('INSERT INTO user_scopes (user_id, division) VALUES ($1,$2)', [id, d]);
       await audit(c, req.user.id, 'USER_ACCESS_UPDATE', 'user_access', id, { roles: before.roles, divisions: before.divisions }, b);
+      return conflictsOf(c, id);
     });
-    res.json({ ok: true });
+    res.json({ ok: true, warnings });
   }),
 );
 
@@ -193,7 +214,7 @@ async function changeRole(req, add) {
   if (isSystemRole(code)) throw new HttpError(403, 'SYSTEM_ROLE', 'Chỉ SUPER_ADMIN chỉ định vai trò hệ thống.');
   // Phạm vi Phòng ban chỉ thêm, không bỏ: phạm vi dùng chung cho mọi vai trò của người đó.
   const divisions = add ? z.array(z.string()).default([]).parse(req.body?.divisions) : [];
-  await tx(async (c) => {
+  return tx(async (c) => {
     const before = await findUser(c, id);
     if (before.roles.some(isSystemRole)) {
       throw new HttpError(403, 'SYSTEM_ACCOUNT', 'Tài khoản quản trị không nhận vai trò nghiệp vụ.');
@@ -211,6 +232,7 @@ async function changeRole(req, add) {
     const after = await findUser(c, id);
     await audit(c, req.user.id, 'USER_ACCESS_UPDATE', 'user_access', id,
       { roles: before.roles, divisions: before.divisions }, { roles: after.roles, divisions: after.divisions });
+    return add ? conflictsOf(c, id) : [];
   });
 }
 
@@ -218,8 +240,7 @@ adminRouter.put(
   '/users/:id/roles/:code',
   requirePermission('access.assign'),
   h(async (req, res) => {
-    await changeRole(req, true);
-    res.json({ ok: true });
+    res.json({ ok: true, warnings: await changeRole(req, true) });
   }),
 );
 

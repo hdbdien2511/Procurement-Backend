@@ -7,7 +7,7 @@ const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
 const { advance, blockReason, assertCanDecide, startFlow, describeFlow, history, record } = require('../workflow/index');
 const { listExtra } = require('./criteria');
-const { points, result, snapshot, validateExtra, validateScores } = require('./scoring');
+const { missingRaterNote, points, result, snapshot, validateExtra, validateScores } = require('./scoring');
 
 const evaluationsRouter = Router();
 evaluationsRouter.use(authenticate);
@@ -28,7 +28,7 @@ const notFound = () => new HttpError(404, 'NOT_FOUND', 'Không tìm thấy đợ
 
 const SELECT = `SELECT e.id, e.supplier_id AS "supplierId", s.legal_name AS "supplierName", g.name AS "groupName",
     e.year, e.type, e.criteria, e.status, e.score::float8 AS score, e.rank, e.flow, e.step_index AS "stepIndex",
-    e.created_by AS "createdBy", e.submitted_by AS "submittedBy", e.decision_comment AS "decisionComment",
+    e.created_by AS "createdBy", e.submitted_by AS "submittedBy", e.decision_comment AS "decisionComment", e.submit_note AS "submitNote",
     cu.full_name AS "createdByName",
     e.fad_document AS "fadDocument", e.fad_credit AS "fadCredit", e.fad_note AS "fadNote", e.fad_by AS "fadBy",
     (SELECT count(*)::int FROM evaluation_raters WHERE evaluation_id = e.id) AS "raterCount",
@@ -260,6 +260,7 @@ evaluationsRouter.post(
   requirePermission('supplier_eval.manage'),
   h(async (req, res) => {
     const id = idOf(req);
+    const { reason } = z.object({ reason: z.string().max(1000).nullish() }).parse(req.body || {});
     const out = await tx(async (c) => {
       const e = await lockEvaluation(c, id);
       if (e.status !== 'OPEN') throw new HttpError(409, 'BAD_STATE', 'Đợt đánh giá đã chốt.');
@@ -273,13 +274,16 @@ evaluationsRouter.post(
       const fad = { document: e.fad_document, credit: e.fad_credit };
       const total = result(e.criteria, sheets.rows.map((x) => x.scores), fad);
       if (!total) throw new HttpError(422, 'NO_SCORES', 'Chưa có ai nộp phiếu chấm.');
+      const invited = (await c.query('SELECT count(*)::int AS n FROM evaluation_raters WHERE evaluation_id = $1', [id])).rows[0].n;
+      const gap = missingRaterNote(invited, sheets.rows.length, reason);
+      if (gap.error) throw new HttpError(400, 'REASON_REQUIRED', gap.error);
       const flow = await startFlow(c, 'supplier_evaluation', 0);
       await c.query(
         `UPDATE supplier_evaluations SET status = 'PENDING', score = $2, rank = $3, flow = $4, step_index = 0,
-           submitted_by = $5, submitted_at = now() WHERE id = $1`,
-        [id, total.score, total.rank, JSON.stringify(flow), req.user.id],
+           submitted_by = $5, submitted_at = now(), submit_note = $6 WHERE id = $1`,
+        [id, total.score, total.rank, JSON.stringify(flow), req.user.id, gap.note],
       );
-      await audit(c, req.user.id, 'EVAL_SUBMIT', 'supplier_evaluation', id, { status: e.status }, { ...total, flow });
+      await audit(c, req.user.id, 'EVAL_SUBMIT', 'supplier_evaluation', id, { status: e.status }, { ...total, flow, note: gap.note });
       return total;
     });
     res.json(out);

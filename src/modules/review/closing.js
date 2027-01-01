@@ -1,4 +1,5 @@
 // Sau khi đạt rà soát: chốt bản thống nhất (10.1), kiểm cổng chặn (10.3), trình duyệt (P-13), rút trình (P-17).
+const { assertValue } = require('./case-value');
 const { getObject } = require('../../shared/storage');
 const { userProfile } = require('../identity/index');
 const { HttpError } = require('../../shared/http');
@@ -97,6 +98,7 @@ function blockers({ kase, parts, open, source }) {
 
 async function submit(c, actor, caseId, overrideReason) {
   const kase = await lockFor(c, actor, caseId, ['CHO_CHOT'], 'Hồ sơ không ở trạng thái chờ trình duyệt.');
+  await assertValue(c, kase);
   const parts = await repo.partsOf(c, [caseId]);
   const found = blockers({ kase, parts, open: await openThreads(c, caseId), source: await repo.sourceOf(c, kase) });
   const hard = found.filter((b) => !b.overridable);

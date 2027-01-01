@@ -1,4 +1,5 @@
 // Phê duyệt trên hệ thống: sau khi đạt rà soát, hồ sơ đi qua các bước cấu hình ở "Luồng phê duyệt".
+const { assertValue } = require('./case-value');
 const { activeRates, priceLine } = require('../catalog/index');
 const { userProfile } = require('../identity/index');
 const { MESSAGES, advance, assertCanDecide, confirmExternal, externalBlock, externalNote, setExternal, failAllowed, previewSteps, record, reviewSteps, roleStepHolders, startFlow, stepCount } = require('../workflow/index');
@@ -83,6 +84,7 @@ async function decide(c, actor, caseId, b) {
   let done = false;
   let note = reason;
   if (approving) {
+    await assertValue(c, kase);
     ({ flow, done } = advance(kase.flow, index, actor.id, onBehalfOf));
     if (done) note = await finalNote(c, actor, kase, b, reason);
     await c.query('UPDATE review_cases SET flow = $2, step_index = $3, updated_at = now() WHERE id = $1', [caseId, JSON.stringify(flow), index + 1]);
@@ -154,6 +156,7 @@ async function decideExternal(c, actor, caseId, b) {
   let flow = setExternal(kase.flow, index, null);
   let done = false;
   let stepIndex = index;
+  if (confirming) await assertValue(c, kase);
   if (confirming) ({ flow, done, stepIndex } = confirmExternal(kase.flow, index, actor.id));
   const note = [confirming ? externalNote(step.external) : null, done ? await finalNote(c, actor, kase, b, reason) : reason].filter(Boolean).join('\n');
   await c.query('UPDATE review_cases SET flow = $2, step_index = $3, updated_at = now() WHERE id = $1', [caseId, JSON.stringify(flow), stepIndex]);

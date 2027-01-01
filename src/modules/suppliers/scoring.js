@@ -79,4 +79,14 @@ function summarize(criteria, sheets, fadDocument, fadCredit) {
   };
 }
 
-module.exports = { EXTRA_WEIGHT, FAD_SHARE, STANDARD, points, rankOf, result, snapshot, summarize, validateExtra, validateScores };
+// Còn người được mời chưa nộp thì phải ghi lý do trình. Trả về lý do để lưu vết, hoặc null nếu đủ người.
+function missingRaterNote(invited, submitted, reason) {
+  if (submitted >= invited) return { note: null };
+  const text = (reason || '').trim();
+  if (text.length < 10) {
+    return { error: `Mới ${submitted}/${invited} người đã nộp phiếu chấm. Ghi lý do trình duyệt tối thiểu 10 ký tự.` };
+  }
+  return { note: `Trình khi mới ${submitted}/${invited} người chấm: ${text}` };
+}
+
+module.exports = { missingRaterNote, EXTRA_WEIGHT, FAD_SHARE, STANDARD, points, rankOf, result, snapshot, summarize, validateExtra, validateScores };

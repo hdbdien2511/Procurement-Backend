@@ -5,7 +5,9 @@ const { HttpError } = require('../../shared/http');
 const { getObject } = require('../../shared/storage');
 const { isIsoDate } = require('../../shared/dates');
 const wordSessions = require('./word-sessions');
+const { findCostCode } = require('../catalog/index');
 const approval = require('./approval');
+const { gapOf, gapText } = require('./case-value');
 const cases = require('./cases');
 const changes = require('./changes');
 const discussion = require('./discussion');
@@ -86,9 +88,25 @@ function registerCaseRoutes(router) {
       throw new HttpError(403, 'FORBIDDEN', 'Bạn không có quyền gửi loại hồ sơ này.');
     }
     if (b.urgent && !b.urgentReason) throw new HttpError(400, 'VALIDATION', 'Hồ sơ khẩn phải có lý do.');
+    const code = b.budgetCode ? await findCostCode(pool, b.budgetCode) : null;
+    const gap = gapOf(b, Boolean(code));
+    if (gap) throw new HttpError(400, 'VALUE_MISSING', gapText(gap));
+    if (code) b.budgetCode = code;
     const prepared = withRelated(await uploads.prepare(b.files), b.files);
     const kase = await tx((c) => cases.createCase(c, req.user, b, prepared));
     res.status(201).json({ id: kase.id, code: kase.code });
+  }));
+
+  // Bổ sung giá trị, mã ngân sách còn thiếu (hồ sơ vào bằng email, hồ sơ cũ). Giá trị đã có thì không sửa ở đây.
+  router.put('/cases/:id/value', requirePermission(...SUBMIT, 'review.coordinate'), wrap(async (req, res) => {
+    const id = idOf(req.params.id);
+    const b = z.object({
+      amount: z.number().positive().max(1e15).nullish(),
+      currency: z.enum(['VND', 'USD', 'HKD']).nullish(),
+      budgetCode: optional(50),
+    }).parse(req.body);
+    await tx((c) => cases.fillValue(c, req.user, id, b));
+    res.json({ ok: true });
   }));
 
   // Đính chính từ bước theo dõi hợp đồng về hồ sơ này; chỉ người xem được hồ sơ.

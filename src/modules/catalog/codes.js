@@ -29,6 +29,12 @@ async function activeCodes(c) {
   };
 }
 
+// Mã chi phí đang dùng, không phân biệt hoa thường. Trả về mã đúng như danh mục, hoặc null.
+async function findCostCode(c, code) {
+  const r = await c.query('SELECT code FROM cost_codes WHERE active AND lower(code) = lower($1)', [String(code || '').trim()]);
+  return r.rows[0]?.code || null;
+}
+
 // Mọi mã đã có, kể cả mã ngừng dùng.
 async function knownCodes(c) {
   const get = async (table) => new Set((await c.query(`SELECT code FROM ${table}`)).rows.map((r) => r.code));
@@ -57,4 +63,4 @@ async function fillBudgetLevel(c, code, budgetLevel) {
   await c.query('UPDATE cost_codes SET budget_level = $2 WHERE code = $1 AND budget_level IS NULL', [code, budgetLevel]);
 }
 
-module.exports = { CONSULT_GROUPS, EXPENSE_TYPES, activeCodes, createCodes, fillBudgetLevel, knownCodes };
+module.exports = { CONSULT_GROUPS, EXPENSE_TYPES, activeCodes, createCodes, fillBudgetLevel, findCostCode, knownCodes };

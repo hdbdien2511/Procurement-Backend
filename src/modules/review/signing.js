@@ -4,6 +4,7 @@ const { activeRates, priceLine } = require('../catalog/index');
 const { userProfile, usersWithPermission } = require('../identity/index');
 const { HttpError } = require('../../shared/http');
 const notify = require('./notify');
+const { assertValue } = require('./case-value');
 const repo = require('./repo');
 const { awaitsFinalCopy, blocksSigning, confirmPermission, CONTRACT_DOCS, signingOpen } = require('./rules');
 const uploads = require('./uploads');
@@ -98,6 +99,7 @@ async function approve(c, actor, kase, b) {
   if (new Date(`${b.signedDate}T00:00:00+07:00`) > new Date()) throw new HttpError(400, 'VALIDATION', 'Ngày ký không được ở tương lai.');
   // Bản ký cuối sau khi đã duyệt trên hệ thống: ngân sách và tờ trình nguồn đã xét ở bước duyệt.
   const final = awaitsFinalCopy(kase);
+  if (!final) await assertValue(c, kase);
   checkSignedAmount(kase, b.amount);
   if (!(final ? kase.requesterSigned : kase.signedFiles)) throw new HttpError(409, 'NO_SIGNED_FILE', 'Chưa có bản đã ký của vòng này.');
   const exception = final ? null : await sourceException(c, kase, b);

@@ -28,6 +28,13 @@ async function lineDivision(c, lineId) {
   return r.rows[0].division;
 }
 
+// Ngân sách không chuyển từ Phòng ban này sang Phòng ban khác, kể cả với vai trò xem toàn công ty.
+async function assertSameDivision(c, sourceId, targetId) {
+  if (await lineDivision(c, sourceId) !== await lineDivision(c, targetId)) {
+    throw new HttpError(409, 'DIVISION_MISMATCH', 'Không được chuyển ngân sách giữa hai Phòng ban. Chỉ điều chuyển trong cùng một Phòng ban.');
+  }
+}
+
 const createSchema = z.object({
   type: z.enum(['SUPPLEMENT', 'TRANSFER', 'ADJUST']),
   sourceLineId: z.number().int().nullish(),
@@ -53,11 +60,14 @@ adjustmentsRouter.post(
     const id = await tx(async (c) => {
       // Mọi dòng của đề nghị, kể cả dòng đích khi điều chuyển, phải thuộc phạm vi của người lập.
       for (const lineId of [src, tgt].filter((x) => x !== null)) assertDivision(user, await lineDivision(c, lineId));
+      if (src !== null && tgt !== null) await assertSameDivision(c, src, tgt);
       if (src !== null) {
         const bal = await hasEnough(c, src, b.amount);
         if (!bal.ok) throw new HttpError(422, 'BUDGET_INSUFFICIENT', E6_MESSAGE);
       }
-      if (src !== null && tgt !== null) await assertSameYear(c, [src, tgt]);
+      if (src !== null && tgt !== null) {
+        await assertSameYear(c, [src, tgt]);
+      }
       const flow = await startFlow(c, 'budget_adjustment', await flowContext(c, {
         division: await lineDivision(c, src ?? tgt),
         amount: b.amount,
@@ -151,6 +161,7 @@ adjustmentsRouter.post(
     const divisions = [];
     for (const lineId of ids) divisions.push(await lineDivision(pool, lineId));
     divisions.forEach((d) => assertDivision(user, d));
+    if (ids.length === 2) await assertSameDivision(pool, ids[0], ids[1]);
     const division = divisions[0];
     const flow = await startFlow(pool, 'budget_adjustment', await flowContext(pool, {
       division, amount: b.amount, lines: await adjustmentLines(pool, ids), creatorIds: [user.id],
@@ -208,6 +219,10 @@ adjustmentsRouter.post(
         creatorIds: [a.created_by], division, type: 'budget_adjustment',
         amount: b.decision === 'APPROVE' ? Number(a.amount) : undefined,
       });
+      // Đề nghị liên Phòng ban lập từ trước: không duyệt được, vẫn từ chối được.
+      if (b.decision === 'APPROVE' && a.source_line_id !== null && a.target_line_id !== null) {
+        await assertSameDivision(c, a.source_line_id, a.target_line_id);
+      }
       const step = a.flow[a.step_index].role;
       const moved = advance(a.flow, a.step_index, user.id, onBehalfOf);
       if (b.decision === 'APPROVE' && !moved.done) {

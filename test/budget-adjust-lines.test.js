@@ -97,3 +97,13 @@ for (const [name, body] of refused) {
     }
   });
 }
+
+test('chặn điều chuyển giữa hai Phòng ban, kể cả vai trò xem toàn công ty', async () => {
+  const wide = user({ readAll: true, writeAll: true, divisions: ['DM-IT', 'DM-OPS'] });
+  for (const path of ['/', '/route-preview']) {
+    calls.length = 0;
+    const out = await call('POST', path, wide, { type: 'TRANSFER', sourceLineId: 1, targetLineId: 2, amount: 10, reason: 'x' });
+    assert.equal(out.error?.code, 'DIVISION_MISMATCH', path);
+    assert.ok(!calls.some((c) => /INSERT INTO/.test(c.sql)));
+  }
+});
