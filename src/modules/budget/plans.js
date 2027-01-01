@@ -240,7 +240,7 @@ plansRouter.get(
   }),
 );
 
-// Chỉ áp dụng gói trình đã được ĐHĐCĐ duyệt. Áp dụng xong thì khóa kỳ: số gốc và tệp không đổi nữa.
+// Chỉ áp dụng gói trình đã được ĐHĐCĐ duyệt. Mọi Phòng ban đã áp dụng thì khóa kỳ.
 plansRouter.post(
   '/apply',
   requirePermission('budget_plan.apply'),
@@ -278,7 +278,13 @@ plansRouter.post(
         );
         await audit(c, user.id, 'PLAN_APPLY', 'budget_plan', id, { status: 'APPROVED' }, { status: 'ACTIVE', application, reference });
       }
-      await c.query("UPDATE budget_cycles SET status = 'CLOSED' WHERE year = $1", [body.year]);
+      // Còn Phòng ban chưa ban hành thì kỳ vẫn mở.
+      await c.query(
+        `UPDATE budget_cycles SET status = 'CLOSED' WHERE year = $1 AND NOT EXISTS (
+           SELECT 1 FROM public_divisions d WHERE d.active AND d.budget_control
+             AND NOT EXISTS (SELECT 1 FROM budget_plans p WHERE p.year = $1 AND p.division = d.code AND p.status = 'ACTIVE'))`,
+        [body.year],
+      );
       await announce(c, `Ngân sách năm ${body.year} đã áp dụng`, `${plans.length} phiếu đã vào Budget Control. Văn bản: ${reference}`, user.id);
       const applied = (await c.query('SELECT DISTINCT division FROM budget_plans WHERE id = ANY($1)', [plans])).rows.map((r) => r.division);
       await mail(c, await leadersOf(c, applied), {

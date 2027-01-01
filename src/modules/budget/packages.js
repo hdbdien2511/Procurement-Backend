@@ -11,7 +11,7 @@ const { h, HttpError } = require('../../shared/http');
 const { putObject } = require('../../shared/storage');
 const { prepare } = require('../../shared/upload');
 const { decidersFor, leadersOf, mail, withPermission } = require('./notify');
-const { LEVELS, LEVEL_LABEL, decide, diffPackages, mayDecide } = require('./package-rules');
+const { LEVELS, LEVEL_LABEL, UNREADY_STATUSES, decide, diffPackages, mayDecide } = require('./package-rules');
 const { loadLines, snapshotPlan } = require('./repo');
 
 const packagesRouter = express.Router();
@@ -28,9 +28,14 @@ const SELECT = `SELECT p.id, p.year, p.version, p.status, p.level, p.total::floa
 
 // Phiếu chờ trình, và những Phòng ban chưa sẵn sàng của năm.
 async function readiness(c, year) {
-  const ready = (await c.query("SELECT id, division, status FROM budget_plans WHERE year = $1 AND status = 'APPROVED' ORDER BY division", [year])).rows;
+  // Phiếu đã nằm trong gói được ĐHĐCĐ duyệt thì không trình lại.
+  const ready = (await c.query(
+    `SELECT p.id, p.division, p.status FROM budget_plans p WHERE p.year = $1 AND p.status = 'APPROVED'
+       AND NOT EXISTS (SELECT 1 FROM budget_packages k WHERE k.status = 'APPROVED' AND k.snapshot @> jsonb_build_array(jsonb_build_object('planId', p.id)))
+     ORDER BY p.division`, [year],
+  )).rows;
   const unfinished = (await c.query(
-    "SELECT division FROM budget_plans WHERE year = $1 AND status IN ('DRAFT','PENDING','RETURNED','CHO_KY')", [year],
+    'SELECT division FROM budget_plans WHERE year = $1 AND status = ANY($2)', [year, UNREADY_STATUSES],
   )).rows.map((r) => r.division);
   const absent = (await c.query(
     `SELECT d.code FROM public_divisions d WHERE d.active AND d.budget_control

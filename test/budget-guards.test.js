@@ -1,0 +1,24 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { UNREADY_STATUSES } = require('../src/modules/budget/package-rules');
+const { overlapping } = require('../src/modules/budget/scope');
+
+test('phiếu bị từ chối được tính là Phòng ban còn thiếu khi lập gói trình', () => {
+  assert.ok(UNREADY_STATUSES.includes('REJECTED'));
+  assert.ok(!UNREADY_STATUSES.includes('APPROVED'));
+  assert.ok(!UNREADY_STATUSES.includes('CANCELLED'));
+});
+
+const levels = new Map([['SW_1', 'Software'], ['SW_2', 'Software'], ['HW_1', 'Hardware']]);
+
+test('không giao chồng Main Item và mã chi phí cho hai người', () => {
+  const byLevel = [{ userId: 1, budgetLevel: 'Software' }];
+  assert.ok(overlapping(byLevel, { userId: 2, costCode: 'SW_1' }, levels));
+  assert.equal(overlapping(byLevel, { userId: 2, costCode: 'HW_1' }, levels), undefined);
+  assert.equal(overlapping(byLevel, { userId: 2, budgetLevel: 'Hardware' }, levels), undefined);
+  assert.equal(overlapping(byLevel, { userId: 1, costCode: 'SW_1' }, levels), undefined);
+
+  const byCode = [{ userId: 1, costCode: 'SW_1' }];
+  assert.ok(overlapping(byCode, { userId: 2, budgetLevel: 'Software' }, levels));
+  assert.equal(overlapping(byCode, { userId: 2, costCode: 'SW_2' }, levels), undefined);
+});

@@ -2,6 +2,9 @@
 const LEVELS = ['CEO', 'BOARD', 'AGM'];
 const LEVEL_LABEL = { CEO: 'CEO', BOARD: 'HĐQT', AGM: 'ĐHĐCĐ' };
 
+// Phiếu chưa sẵn sàng để trình: Phòng ban đó được tính là còn thiếu.
+const UNREADY_STATUSES = ['DRAFT', 'PENDING', 'RETURNED', 'CHO_KY', 'REJECTED'];
+
 // Trả về {code, message} nếu không ghi nhận được, ngược lại {status, level} sau quyết định.
 function decide(pack, input) {
   const fail = (code, message) => ({ error: { code, message } });
@@ -48,4 +51,4 @@ function diffPackages(before, after) {
   return { rows, from: total(old), to: total(now), diff: total(now) - total(old) };
 }
 
-module.exports = { LEVELS, LEVEL_LABEL, decide, diffPackages, mayDecide };
+module.exports = { LEVELS, LEVEL_LABEL, UNREADY_STATUSES, decide, diffPackages, mayDecide };

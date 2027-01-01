@@ -11,6 +11,12 @@ const { hasEnough, lockActiveLine } = require('./ledger');
 const adjustmentsRouter = Router();
 adjustmentsRouter.use(authenticate);
 
+// Điều chuyển chỉ trong ngân sách của cùng một năm.
+async function assertSameYear(c, ids) {
+  const r = await c.query('SELECT count(DISTINCT p.year)::int AS n FROM budget_lines l JOIN budget_plans p ON p.id = l.plan_id WHERE l.id = ANY($1)', [ids]);
+  if (r.rows[0].n > 1) throw new HttpError(400, 'YEAR_MISMATCH', 'Chỉ điều chuyển được giữa hai dòng của cùng một năm ngân sách.');
+}
+
 async function lineDivision(c, lineId) {
   const r = await c.query(
     `SELECT p.division FROM budget_lines l JOIN budget_plans p ON p.id = l.plan_id
@@ -53,6 +59,7 @@ adjustmentsRouter.post(
         const d = await lineDivision(c, tgt);
         if (src === null) assertDivision(user, d);
       }
+      if (src !== null && tgt !== null) await assertSameYear(c, [src, tgt]);
       const flow = await startFlow(c, 'budget_adjustment', await flowContext(c, {
         division: await lineDivision(c, src ?? tgt),
         amount: b.amount,
@@ -196,6 +203,7 @@ adjustmentsRouter.post(
       if (b.decision === 'APPROVE') {
         const lockIds = [a.source_line_id, a.target_line_id].filter((x) => x !== null).sort((x, y) => x - y);
         for (const lid of lockIds) await lockActiveLine(c, lid);
+        await assertSameYear(c, lockIds);
         if (a.source_line_id !== null) {
           const bal = await hasEnough(c, a.source_line_id, Number(a.amount));
           if (!bal.ok) throw new HttpError(422, 'BUDGET_INSUFFICIENT', E6_MESSAGE);

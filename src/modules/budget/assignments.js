@@ -6,7 +6,7 @@ const { announce } = require('../platform/index');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
 const { EDITABLE, assertNotes, assignmentsOf, loadLines, loadPlan } = require('./repo');
-const { inScope } = require('./scope');
+const { inScope, overlapping } = require('./scope');
 const { leadersOf, mail } = require('./notify');
 
 const idOf = (value) => z.coerce.number().int().positive().parse(value);
@@ -54,7 +54,13 @@ function registerAssignments(router) {
         throw new HttpError(400, 'BAD_USER', 'Người này không có quyền lập phiếu của Phòng ban.');
       }
       const same = (a) => (body.costCode ? a.costCode === body.costCode : a.budgetLevel === body.budgetLevel);
-      if ((await assignmentsOf(c, id)).some(same)) throw new HttpError(409, 'DUPLICATE', 'Phần này đã giao cho người khác. Thu hồi trước khi giao lại.');
+      const current = await assignmentsOf(c, id);
+      if (current.some(same)) throw new HttpError(409, 'DUPLICATE', 'Phần này đã giao cho người khác. Thu hồi trước khi giao lại.');
+      const levels = new Map((await c.query('SELECT code, budget_level FROM public_cost_codes')).rows.map((r) => [r.code, r.budget_level]));
+      const clash = overlapping(current, body, levels);
+      if (clash) {
+        throw new HttpError(409, 'OVERLAP', `Trùng dòng với phần ${scopeName(clash)} đã giao cho ${clash.userName}. Thu hồi phần đó trước khi giao.`);
+      }
       await c.query(
         'INSERT INTO budget_assignments (plan_id, user_id, budget_level, cost_code, due_at, created_by) VALUES ($1,$2,$3,$4,$5,$6)',
         [id, body.userId, body.budgetLevel || null, body.costCode || null, body.dueAt || null, req.user.id],
