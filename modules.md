@@ -15,6 +15,7 @@ Một ứng dụng, một PostgreSQL, chia module theo nghiệp vụ. `test/modu
 | `platform` | M0 | `announcements`, `notice_mails`, `feedback`, `feedback_events`, `feedback_images`, `roadmap_marks`, `roadmap_file` | `announce` |
 | `budget` | M1 | `budget_plans`, `budget_lines`, `budget_ledger`, `budget_adjustments`, `budget_applications`, `budget_plan_versions`, `budget_signed_files`, `budget_cycles`, `budget_actual_batches`, `budget_actuals`, `budget_assignments`, `budget_attachments`, `budget_packages`, `budget_package_decisions` | `cancelRecord`, `reserve` |
 | `suppliers` | M2 (gồm đánh giá NCC) | `supplier_groups`, `suppliers`, `supplier_divisions`, `supplier_evaluations`, `evaluation_raters`, `evaluation_criteria` | `assertSupplierApproved`, `cancelRecord` |
+| `purchasing` | M3 Yêu cầu mua sắm (đợt 1) | `purchase_settings`, `purchase_requests` | `openProposalHolds` |
 | `contracts` | Theo dõi hợp đồng (N15, một phần M5); đọc hồ sơ rà soát qua view `public_review_contracts` | `contract_records`, `contract_milestones`, `contract_reminders`, `contract_scans`, `contract_annual_reviews`, `contract_corrections` | - |
 | `review` | QT-03 tiếp nhận và rà soát hồ sơ | `review_counters`, `review_cases`, `review_parts`, `review_files`, `review_templates`, `review_decisions`, `review_messages`, `review_mail_outbox`, `review_mail_inbound`, `review_mail_settings`, `review_rules`, `review_outcomes`, `review_rule_dismissed`, `review_negotiations`, `review_notifications`, `review_exports`, `review_settings` | `runJobs`, `pollMailIfDue` |
 
@@ -26,7 +27,7 @@ Một ứng dụng, một PostgreSQL, chia module theo nghiệp vụ. `test/modu
 ## 2. Quy tắc
 
 1. Module chỉ đọc, ghi bảng của mình.
-2. Đọc dữ liệu của module khác qua view công khai: `public_users`, `public_divisions`, `public_cost_codes` (migration 013).
+2. Đọc dữ liệu của module khác qua view công khai: `public_users`, `public_divisions`, `public_cost_codes` (migration 013), `public_contracts` (migration 062).
 3. Ghi, hoặc đọc có logic, thì gọi hàm trong `index.js` của module sở hữu. Truyền kết nối `c` để chung một giao dịch.
 4. Module khác chỉ được `require` file `index.js`. `routes.js` chỉ dành cho `app.js`.
 5. Module nền tảng (M0) không phụ thuộc module nghiệp vụ. Module nghiệp vụ không gọi nhau vòng tròn.
@@ -52,7 +53,8 @@ flowchart TD
   catalog --> identity & audit
   platform --> identity & audit
   audit --> identity
-  review --> budget & workflow & catalog & identity & audit
+  review --> budget & purchasing & workflow & catalog & identity & audit
+  purchasing --> budget & identity & audit
 ```
 
 Mũi tên hai chiều (`identity` với `audit`, `workflow`) chỉ ở lớp route. Ở mức file không có vòng tròn.

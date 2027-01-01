@@ -43,6 +43,43 @@ async function reserve(c, userId, b) {
   await audit(c, userId, 'RESERVE', 'budget_line', b.lineId, { remaining: bal.remaining }, b);
 }
 
+// Trả lại phần đang giữ của một hồ sơ. Nơi gọi chịu trách nhiệm kiểm quyền và mở giao dịch.
+async function release(c, userId, b) {
+  await c.query('SELECT id FROM budget_lines WHERE id = $1 FOR UPDATE', [b.lineId]);
+  const r = await c.query(
+    `SELECT COALESCE(SUM(CASE WHEN type = 'RESERVE' THEN amount WHEN type = 'RELEASE' THEN -amount END), 0)
+              >= $4::numeric AS ok
+     FROM budget_ledger WHERE line_id = $1 AND ref_type = $2 AND ref_id = $3`,
+    [b.lineId, b.refType, b.refId, b.amount],
+  );
+  if (!r.rows[0].ok) throw new HttpError(422, 'RELEASE_EXCEEDS_RESERVED', 'Số hoàn trả lớn hơn số đang tạm giữ của hồ sơ này.');
+  await c.query(
+    `INSERT INTO budget_ledger (line_id, type, amount, ref_type, ref_id, note, created_by)
+     VALUES ($1,'RELEASE',$2,$3,$4,$5,$6)`,
+    [b.lineId, b.amount, b.refType, b.refId, b.note || null, userId],
+  );
+  await audit(c, userId, 'RELEASE', 'budget_line', b.lineId, null, b);
+}
+
+// Dòng đang hiệu lực của các Phòng ban, kèm số còn lại, cho nơi đề nghị chi.
+async function activeLines(c, divisions, fromYear) {
+  const r = await c.query(
+    `SELECT l.id AS "lineId", p.year, p.division, l.cost_code AS "costCode", l.cost_center AS "costCenter",
+            l.project_code AS "projectCode", l.expense_type AS "expenseType",
+            (SELECT name FROM public_cost_codes WHERE code = l.cost_code) AS "costName",
+            COALESCE(SUM(CASE WHEN g.type IN ('APPROVE','ADJUST_IN','RELEASE') THEN g.amount
+                              WHEN g.type IN ('ADJUST_OUT','RESERVE','ACTUAL') THEN -g.amount END), 0)::float8 AS remaining
+     FROM budget_lines l
+     JOIN budget_plans p ON p.id = l.plan_id AND p.status = 'ACTIVE'
+     LEFT JOIN budget_ledger g ON g.line_id = l.id
+     WHERE p.division = ANY($1) AND p.year >= $2
+     GROUP BY l.id, p.id
+     ORDER BY p.year, p.division, l.cost_code, l.cost_center`,
+    [divisions, fromYear],
+  );
+  return r.rows;
+}
+
 const moveSchema = z.object({
   lineId: z.number().int(),
   amount: z.number().min(0.01).max(1e15),
@@ -77,21 +114,7 @@ ledgerRouter.post(
       await lockActiveLine(c, b.lineId);
       const d = await c.query('SELECT p.division FROM budget_lines l JOIN budget_plans p ON p.id = l.plan_id WHERE l.id = $1', [b.lineId]);
       assertWriteDivision(user, d.rows[0].division);
-      const r = await c.query(
-        `SELECT COALESCE(SUM(CASE WHEN type = 'RESERVE' THEN amount WHEN type = 'RELEASE' THEN -amount END), 0)
-                  >= $4::numeric AS ok
-         FROM budget_ledger WHERE line_id = $1 AND ref_type = $2 AND ref_id = $3`,
-        [b.lineId, b.refType, b.refId, b.amount],
-      );
-      if (!r.rows[0].ok) {
-        throw new HttpError(422, 'RELEASE_EXCEEDS_RESERVED', 'Số hoàn trả lớn hơn số đang tạm giữ của hồ sơ này.');
-      }
-      await c.query(
-        `INSERT INTO budget_ledger (line_id, type, amount, ref_type, ref_id, note, created_by)
-         VALUES ($1,'RELEASE',$2,$3,$4,$5,$6)`,
-        [b.lineId, b.amount, b.refType, b.refId, b.note || null, user.id],
-      );
-      await audit(c, user.id, 'RELEASE', 'budget_line', b.lineId, null, b);
+      await release(c, user.id, b);
     });
     res.status(201).json({ ok: true });
   }),
@@ -142,4 +165,4 @@ async function lineInfo(c, lineId) {
   return r.rows[0] || null;
 }
 
-module.exports = { ledgerRouter, lockActiveLine, hasEnough, lineInfo, reserve };
+module.exports = { ledgerRouter, lockActiveLine, hasEnough, lineInfo, release, reserve, activeLines };

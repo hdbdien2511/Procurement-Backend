@@ -1,5 +1,6 @@
 // Vòng ký: người đề xuất đính bản đã ký, FAD kiểm tra và xác nhận. Không duyệt từng cấp trên hệ thống.
 const { lineInfo, reserve } = require('../budget/index');
+const { openProposalHolds } = require('../purchasing/index');
 const { activeRates, priceLine } = require('../catalog/index');
 const { userProfile, usersWithPermission } = require('../identity/index');
 const { HttpError } = require('../../shared/http');
@@ -67,6 +68,11 @@ async function checkHoldLine(c, kase, b) {
   }
   if (kase.budgetCode && kase.budgetCode.trim().toUpperCase() !== line.costCode.toUpperCase()) {
     differences.push(`Mã chi phí của dòng (${line.costCode}) khác mã trên tờ trình (${kase.budgetCode}).`);
+  }
+  const holds = await openProposalHolds(c, b.lineId);
+  if (holds.length) {
+    const list = holds.map((x) => `${x.code} (${x.amount.toLocaleString('vi-VN')} VND)`).join(', ');
+    differences.push(`Dòng này đang giữ chỗ cho yêu cầu mua ${list}. Nếu tờ trình này thuộc yêu cầu đó thì đừng chọn dòng, để không giữ hai lần.`);
   }
   return differences;
 }
