@@ -7,6 +7,7 @@ const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
 const { MESSAGES, advance, failAllowed, blockReason, assertCanDecide, startFlow, describeFlow, externalBlock, externalInfo, getPlanOptions, history, planOptions, record, isNamed, namedIds, sendBack, returnTarget, adjustStep } = require('../workflow/index');
 const { consolidate } = require('./consolidate');
+const { personError } = require('./cycle-rules');
 const { announce } = require('../platform/index');
 const { rolesWithPermission } = require('../identity/index');
 const { flowContext } = require('./context');
@@ -263,6 +264,8 @@ plansRouter.post(
     const body = z.object({ year: z.number().int().min(2000).max(2100) }).parse(req.body);
     if (!user.writeAll) throw new HttpError(403, 'FORBIDDEN_SCOPE', 'Cần quyền ghi mọi Phòng ban để áp dụng ngân sách.');
     const count = await tx(async (c) => {
+      const named = personError((await getPlanOptions(c, {})).applyUserId, namedIds(user), 'Áp dụng chính thức');
+      if (named) throw new HttpError(403, named.code, named.message);
       const approved = (await c.query(
         `SELECT p.id, p.version, p.snapshot,
                 (SELECT document_no FROM budget_package_decisions d WHERE d.package_id = p.id AND d.level = 'AGM' AND d.decision = 'APPROVE') AS "documentNo"
@@ -485,6 +488,8 @@ plansRouter.get(
 
 // Cấu hình luồng có thể giới hạn vai trò được gửi duyệt; trả về lý do chặn hoặc null.
 async function submitBlock(c, options, user) {
+  const named = personError(options.prepareUserId, namedIds(user), 'Phòng ban nộp');
+  if (named) return named.message;
   if (!options.creatorRole || user.roles.includes(options.creatorRole)) return null;
   const role = (await rolesWithPermission(c, 'budget_plan.edit')).find((r) => r.code === options.creatorRole);
   return `Luồng này chỉ cho vai trò ${role?.name || options.creatorRole} gửi duyệt.`;

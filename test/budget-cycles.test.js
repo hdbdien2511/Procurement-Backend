@@ -42,3 +42,13 @@ test('vai trò tổng hợp, phát hành đặt ở luồng: chặn người kh�
   assert.match(roleGateError(options, ['BMS_MANAGER'], 'publishRole').message, /ITD/);
   assert.equal(roleGateError(options, [], 'draftRole'), null);
 });
+
+test('bước chỉ định người: chỉ người đó hoặc người được họ ủy quyền', () => {
+  const { personError, roleGateError } = require('../src/modules/budget/cycle-rules');
+  assert.equal(personError(null, [1], 'x'), null);
+  assert.equal(personError(2, [1, 2], 'x'), null);
+  assert.equal(personError(2, [1], 'x').code, 'FORBIDDEN_PERSON');
+  const options = { ITD: { publishUserId: 7 }, HR: {} };
+  assert.equal(roleGateError(options, [], 'publishRole', [7]), null);
+  assert.match(roleGateError(options, [], 'publishRole', [8]).message, /ITD/);
+});

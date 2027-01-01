@@ -56,11 +56,20 @@ function decisionError(request, userId, action, reason) {
 
 // Vai trò đặt ở luồng ngân sách cho bước FAD tổng hợp (draftRole) và FAD phê duyệt phát hành (publishRole).
 // optionsByDivision: {mã Phòng ban: options}. null là được làm; chưa đặt vai trò thì ai có quyền quản lý kỳ cũng được.
-function roleGateError(optionsByDivision, userRoles, key) {
-  const blocked = Object.keys(optionsByDivision).filter((d) => optionsByDivision[d][key] && !userRoles.includes(optionsByDivision[d][key]));
+// userIds: người đang thao tác và những người đã ủy quyền cho họ, để xét bước chỉ định người.
+function roleGateError(optionsByDivision, userRoles, key, userIds = []) {
+  const userKey = key.replace('Role', 'UserId');
+  const blocked = Object.keys(optionsByDivision).filter((d) => (optionsByDivision[d][key] && !userRoles.includes(optionsByDivision[d][key]))
+    || personError(optionsByDivision[d][userKey], userIds, ''));
   if (!blocked.length) return null;
   const step = key === 'publishRole' ? 'phê duyệt phát hành' : 'tổng hợp';
-  return { code: 'FORBIDDEN_ROLE', message: `Luồng ngân sách giao bước ${step} của ${blocked.join(', ')} cho vai trò khác.` };
+  return { code: 'FORBIDDEN_ROLE', message: `Luồng ngân sách giao bước ${step} của ${blocked.join(', ')} cho người hoặc vai trò khác.` };
+}
+
+// Bước đã chỉ định một người thì chỉ người đó (hoặc người được họ ủy quyền) làm được.
+function personError(chosen, userIds, step) {
+  if (!chosen || userIds.includes(chosen)) return null;
+  return { code: 'FORBIDDEN_PERSON', message: `Luồng ngân sách chỉ định người khác làm bước ${step}.` };
 }
 
 // Phát hành thẳng khi luồng của mọi Phòng ban được chọn đã gỡ bước phê duyệt phát hành.
@@ -82,4 +91,4 @@ function lockedError(status, override) {
   return { code: 'CYCLE_LOCKED', message: 'Kỳ ngân sách đã khóa. Chỉ Quản trị mua sắm hoặc FAD sửa được.' };
 }
 
-module.exports = { DEADLINES, checkActuals, closeError, lockedError, decisionError, parseDeadlines, roleGateError, releasesDirectly };
+module.exports = { DEADLINES, checkActuals, closeError, lockedError, decisionError, parseDeadlines, roleGateError, releasesDirectly, personError };

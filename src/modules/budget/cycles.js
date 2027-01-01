@@ -5,7 +5,7 @@ const { announce } = require('../platform/index');
 const { authenticate, can, holdersOf, requirePermission, roleHolders } = require('../identity/index');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
-const { listTemplates, pickTemplate, planOptions } = require('../workflow/index');
+const { listTemplates, namedIds, pickTemplate, planOptions } = require('../workflow/index');
 const { checkActuals, closeError, lockedError, parseDeadlines, releasesDirectly, roleGateError } = require('./cycle-rules');
 
 const { leadersOf, mail, withPermission } = require('./notify');
@@ -123,7 +123,7 @@ async function flowOptions(c, divisions) {
 }
 
 async function assertFlowRole(c, divisions, user, key) {
-  const problem = roleGateError(await flowOptions(c, divisions), user.roles, key);
+  const problem = roleGateError(await flowOptions(c, divisions), user.roles, key, namedIds(user));
   if (problem) throw new HttpError(403, problem.code, problem.message);
 }
 
@@ -238,6 +238,8 @@ cyclesRouter.post('/:id/publish', requirePermission('budget_cycle.manage'), h(as
       const holders = await roleHolders(c, role, null);
       others = others.filter((userId) => holders.includes(userId));
     }
+    const chosenApprovers = Object.values(await flowOptions(c, divisions)).map((o) => o.publishUserId).filter(Boolean);
+    for (const chosenId of chosenApprovers) others = others.filter((userId) => userId === chosenId);
     if (!others.length) throw new HttpError(409, 'NO_APPROVER', 'Chưa có người thứ hai đủ vai trò để duyệt phát hành. Gán thêm người vào vai trò đặt ở bước phê duyệt phát hành của luồng ngân sách.');
     await c.query('UPDATE budget_cycles SET publish_request = $2 WHERE id = $1', [id, JSON.stringify(request)]);
     await audit(c, req.user.id, 'CYCLE_PUBLISH_REQUEST', 'budget_cycle', String(id), null, request);

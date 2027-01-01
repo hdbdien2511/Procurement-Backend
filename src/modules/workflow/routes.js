@@ -72,6 +72,13 @@ const currentSteps = async (c, type, scope) => (scope.scopeType === 'DEFAULT'
   ? getSteps(c, type)
   : (await listTemplates(c, type)).find((t) => t.scopeType === scope.scopeType && t.scopeValue === scope.scopeValue)?.steps || null);
 
+// Bước chỉ định người ngoài các bước duyệt: khóa trong options -> quyền mà người đó phải có.
+const PERSON_STEPS = {
+  draftUserId: 'budget_cycle.manage', publishUserId: 'budget_cycle.manage', prepareUserId: 'budget_plan.edit',
+  packageUserId: 'budget_package.manage', ceoUserId: 'budget_package.decide', boardUserId: 'budget_package.decide',
+  agmUserId: 'budget_package.decide', applyUserId: 'budget_plan.apply',
+};
+
 const stepName = z.string().trim().max(100).default('');
 const optionsSchema = z.object({
   prepareName: stepName,
@@ -87,9 +94,26 @@ const optionsSchema = z.object({
   publishOff: z.boolean().default(false),
   notifyOff: z.boolean().default(false),
   prepareOff: z.boolean().default(false),
+  // Người được chỉ định cho từng bước; bỏ trống là mọi người đủ quyền.
+  ...Object.fromEntries(Object.keys(PERSON_STEPS).map((key) => [key, z.number().int().positive().nullable().default(null)])),
 });
 
-async function assertOptionRoles(c, { creatorRole, confirmRole, draftRole, publishRole }) {
+// Người giữ bất kỳ vai trò nào có quyền này.
+async function usersWith(c, permission) {
+  const ids = new Set();
+  for (const { code } of await rolesWithPermission(c, permission)) {
+    for (const id of await roleHolders(c, code, null)) ids.add(id);
+  }
+  return [...ids];
+}
+
+async function assertOptionRoles(c, options) {
+  const { creatorRole, confirmRole, draftRole, publishRole } = options;
+  for (const [key, permission] of Object.entries(PERSON_STEPS)) {
+    if (options[key] && !(await usersWith(c, permission)).includes(options[key])) {
+      throw new HttpError(400, 'BAD_WORKFLOW', 'Người được chỉ định không còn quyền làm bước đó, hãy chọn người khác.');
+    }
+  }
   const cycleRoles = (await rolesWithPermission(c, 'budget_cycle.manage')).map((r) => r.code);
   if ([draftRole, publishRole].some((role) => role && !cycleRoles.includes(role))) {
     throw new HttpError(400, 'BAD_WORKFLOW', 'Vai trò tổng hợp, phát hành phải có quyền quản lý kỳ ngân sách.');
@@ -195,6 +219,8 @@ workflowRouter.get(
     let creators = null;
     let confirmers = null;
     let cycleHolders = null;
+    // Người chọn được cho từng bước ngoài các bước duyệt.
+    let actors = null;
     if (type === 'budget_plan') {
       creators = {};
       for (const { code } of await rolesWithPermission(pool, 'budget_plan.edit')) {
@@ -205,8 +231,13 @@ workflowRouter.get(
       for (const { code } of await budgetSignerRoles(pool)) confirmers[code] = await holdersIn(code, null);
       cycleHolders = {};
       for (const { code } of await rolesWithPermission(pool, 'budget_cycle.manage')) cycleHolders[code] = await holdersIn(code, null);
+      actors = {};
+      for (const [key, permission] of Object.entries(PERSON_STEPS)) {
+        actors[key] = (await usersWith(pool, permission)).filter((id) => names.has(id))
+          .map((id) => ({ id, name: names.get(id) })).sort((a, b) => a.name.localeCompare(b.name));
+      }
     }
-    res.json({ holders, members, confirmers, creators, cycleHolders });
+    res.json({ holders, members, confirmers, creators, cycleHolders, actors });
   }),
 );
 

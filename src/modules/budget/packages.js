@@ -5,7 +5,8 @@ const { z } = require('zod');
 const { audit } = require('../audit/index');
 const { authenticate, requirePermission } = require('../identity/index');
 const { announce } = require('../platform/index');
-const { record } = require('../workflow/index');
+const { getPlanOptions, namedIds, record } = require('../workflow/index');
+const { personError } = require('./cycle-rules');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
 const { putObject } = require('../../shared/storage');
@@ -83,6 +84,7 @@ packagesRouter.get('/compare', viewers, h(async (req, res) => {
 packagesRouter.post('/', requirePermission('budget_package.manage'), h(async (req, res) => {
   const body = z.object({ year: z.number().int().min(2000).max(2100), missingReason: z.string().trim().max(1000).nullish() }).parse(req.body);
   const id = await tx(async (c) => {
+    await assertNamed(c, req.user, 'packageUserId', 'lập gói trình');
     await c.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`budget_package:${body.year}`]);
     if ((await c.query("SELECT 1 FROM budget_packages WHERE year = $1 AND status = 'PENDING'", [body.year])).rowCount) {
       throw new HttpError(409, 'BAD_STATE', 'Năm này đang có gói trình chờ quyết định.');
@@ -113,6 +115,12 @@ packagesRouter.post('/', requirePermission('budget_package.manage'), h(async (re
   });
   res.status(201).json({ id });
 }));
+
+// Bước cấp toàn công ty lấy người chỉ định ở mẫu mặc định của luồng ngân sách.
+async function assertNamed(c, user, key, step) {
+  const named = personError((await getPlanOptions(c, {}))[key], namedIds(user), step);
+  if (named) throw new HttpError(403, named.code, named.message);
+}
 
 const file = z.object({ name: z.string().min(1).max(255), contentBase64: z.string().min(1) });
 
@@ -170,6 +178,7 @@ packagesRouter.post('/:id/decisions', requirePermission('budget_package.decide')
   const result = await tx(async (c) => {
     const pack = await lockPackage(c, idOf(req.params.id));
     if (!mayDecide(user, body.level)) throw new HttpError(403, 'FORBIDDEN_ROLE', `Vai trò của bạn không ghi được quyết định của ${LEVEL_LABEL[body.level]}.`);
+    await assertNamed(c, user, `${body.level.toLowerCase()}UserId`, `${LEVEL_LABEL[body.level]} duyệt`);
     const next = decide(pack, body);
     if (next.error) throw new HttpError(next.error.code.endsWith('REQUIRED') ? 400 : 409, next.error.code, next.error.message);
     const reject = body.decision === 'REJECT';
