@@ -6,7 +6,7 @@ const { announce } = require('../platform/index');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
 const { EDITABLE, assertNotes, assignmentsOf, loadLines, loadPlan } = require('./repo');
-const { inScope, overlapping } = require('./scope');
+const { clashes, inScope } = require('./scope');
 const { leadersOf, mail } = require('./notify');
 
 const idOf = (value) => z.coerce.number().int().positive().parse(value);
@@ -16,6 +16,8 @@ const assignSchema = z.object({
   budgetLevel: z.string().trim().min(1).max(200).nullish(),
   costCode: z.string().trim().min(1).max(50).nullish(),
   dueAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).nullish(),
+  // Thu hồi luôn các phần đang trùng rồi giao.
+  replace: z.boolean().optional(),
 }).refine((b) => Boolean(b.budgetLevel) !== Boolean(b.costCode), 'Chọn một Main Item hoặc một mã chi phí.');
 
 async function editablePlan(c, id) {
@@ -55,11 +57,15 @@ function registerAssignments(router) {
       }
       const same = (a) => (body.costCode ? a.costCode === body.costCode : a.budgetLevel === body.budgetLevel);
       const current = await assignmentsOf(c, id);
-      if (current.some(same)) throw new HttpError(409, 'DUPLICATE', 'Phần này đã giao cho người khác. Thu hồi trước khi giao lại.');
       const levels = new Map((await c.query('SELECT code, budget_level FROM public_cost_codes')).rows.map((r) => [r.code, r.budget_level]));
-      const clash = overlapping(current, body, levels);
-      if (clash) {
-        throw new HttpError(409, 'OVERLAP', `Trùng dòng với phần ${scopeName(clash)} đã giao cho ${clash.userName}. Thu hồi phần đó trước khi giao.`);
+      if (current.some((x) => same(x) && x.userId === body.userId)) throw new HttpError(409, 'DUPLICATE', 'Người này đã được giao phần này.');
+      const taken = [...new Set([...current.filter(same), ...clashes(current, body, levels)])];
+      if (taken.length && !body.replace) {
+        throw new HttpError(409, 'OVERLAP', `Trùng dòng với phần ${scopeName(taken[0])} đã giao cho ${taken[0].userName}. Thu hồi phần đó trước khi giao.`);
+      }
+      for (const old of taken) {
+        await c.query('UPDATE budget_assignments SET revoked_at = now() WHERE id = $1', [old.id]);
+        await audit(c, req.user.id, 'PLAN_UNASSIGN', 'budget_plan', id, { userId: old.userId, scope: scopeName(old) }, null);
       }
       await c.query(
         'INSERT INTO budget_assignments (plan_id, user_id, budget_level, cost_code, due_at, created_by) VALUES ($1,$2,$3,$4,$5,$6)',

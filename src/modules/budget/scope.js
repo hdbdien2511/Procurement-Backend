@@ -4,10 +4,12 @@
 const inScope = (assignments, line) => assignments.some((a) => (a.costCode ? a.costCode === line.costCode : a.budgetLevel === line.budgetLevel));
 
 // Việc đã giao cho người khác có dòng trùng với phần sắp giao. levels: Map mã chi phí -> Main Item.
-function overlapping(assignments, next, levels) {
+function clashes(assignments, next, levels) {
   const levelOf = (a) => (a.costCode ? levels.get(a.costCode) : a.budgetLevel);
-  return assignments.find((a) => a.userId !== next.userId && levelOf(a) && levelOf(a) === levelOf(next) && (!a.costCode || !next.costCode));
+  return assignments.filter((a) => a.userId !== next.userId && levelOf(a) && levelOf(a) === levelOf(next) && (!a.costCode || !next.costCode));
 }
+
+const overlapping = (assignments, next, levels) => clashes(assignments, next, levels)[0];
 
 // Danh sách việc giới hạn người dùng, hoặc null nếu được sửa cả phiếu:
 // phiếu chưa giao việc, hoặc người dùng là người giao việc, FAD.
@@ -44,4 +46,4 @@ function missingNotes(lines, rows, only = () => true) {
   return lines.flatMap((l, i) => (needed.has(l.costCode) && only(l) && !l.justification?.trim() ? [i + 1] : []));
 }
 
-module.exports = { compare, inScope, missingNotes, overlapping, restrictionOf, viewRestrictionOf };
+module.exports = { clashes, compare, inScope, missingNotes, overlapping, restrictionOf, viewRestrictionOf };

@@ -54,4 +54,11 @@ function decisionError(request, userId, action, reason) {
   return null;
 }
 
-module.exports = { DEADLINES, checkActuals, decisionError, parseDeadlines };
+// Khóa tay: chỉ kỳ đang mở và không còn yêu cầu phát hành chờ duyệt. null là được khóa.
+function closeError(cycle) {
+  if (cycle.status !== 'OPEN') return { code: 'BAD_STATE', message: 'Chỉ khóa được kỳ đang mở. Kỳ chưa phát hành thì xóa.' };
+  if (cycle.request) return { code: 'PENDING_PUBLISH', message: 'Đang có yêu cầu phát hành chờ duyệt. Duyệt, trả lại hoặc rút lại trước.' };
+  return null;
+}
+
+module.exports = { DEADLINES, checkActuals, closeError, decisionError, parseDeadlines };

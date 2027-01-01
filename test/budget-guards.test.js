@@ -22,3 +22,18 @@ test('không giao chồng Main Item và mã chi phí cho hai người', () => {
   assert.ok(overlapping(byCode, { userId: 2, budgetLevel: 'Software' }, levels));
   assert.equal(overlapping(byCode, { userId: 2, costCode: 'SW_2' }, levels), undefined);
 });
+
+const { closeError } = require('../src/modules/budget/cycle-rules');
+const { clashes } = require('../src/modules/budget/scope');
+
+test('khóa kỳ bằng tay: chỉ kỳ đang mở và không có yêu cầu phát hành chờ duyệt', () => {
+  assert.equal(closeError({ status: 'OPEN', request: null }), null);
+  assert.equal(closeError({ status: 'DRAFT' }).code, 'BAD_STATE');
+  assert.equal(closeError({ status: 'CLOSED' }).code, 'BAD_STATE');
+  assert.equal(closeError({ status: 'OPEN', request: { by: 1 } }).code, 'PENDING_PUBLISH');
+});
+
+test('thu hồi khi giao lại: lấy đủ mọi phần đang trùng', () => {
+  const codes = [{ userId: 1, costCode: 'SW_1' }, { userId: 2, costCode: 'SW_2' }, { userId: 3, costCode: 'HW_1' }];
+  assert.equal(clashes(codes, { userId: 4, budgetLevel: 'Software' }, levels).length, 2);
+});

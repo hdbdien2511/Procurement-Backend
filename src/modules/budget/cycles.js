@@ -5,7 +5,7 @@ const { announce } = require('../platform/index');
 const { authenticate, holdersOf, requirePermission, roleHolders } = require('../identity/index');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
-const { checkActuals, parseDeadlines } = require('./cycle-rules');
+const { checkActuals, closeError, parseDeadlines } = require('./cycle-rules');
 
 const { leadersOf, mail, withPermission } = require('./notify');
 const { decisionError } = require('./cycle-rules');
@@ -66,6 +66,25 @@ cyclesRouter.put('/:id', requirePermission('budget_cycle.manage'), h(async (req,
     await audit(c, req.user.id, 'CYCLE_UPDATE', 'budget_cycle', String(id), old, { status: old.status, deadlines, variancePct: b.variancePct });
   });
   res.json({ id });
+}));
+
+// FAD khóa kỳ khi không chờ thêm Phòng ban nào. Không mở lại được.
+cyclesRouter.post('/:id/close', requirePermission('budget_cycle.manage'), h(async (req, res) => {
+  const id = z.coerce.number().int().parse(req.params.id);
+  const { reason } = z.object({ reason: z.string().trim().min(1, 'Cần nhập lý do khóa kỳ.').max(1000) }).parse(req.body);
+  await tx(async (c) => {
+    const cycle = await openCycle(c, id);
+    const problem = closeError(cycle);
+    if (problem) throw new HttpError(409, problem.code, problem.message);
+    const unissued = (await c.query(
+      `SELECT d.code FROM public_divisions d WHERE d.active AND d.budget_control
+         AND NOT EXISTS (SELECT 1 FROM budget_plans p WHERE p.year = $1 AND p.division = d.code AND p.status = 'ACTIVE')
+       ORDER BY d.code`, [cycle.year],
+    )).rows.map((r) => r.code);
+    await c.query("UPDATE budget_cycles SET status = 'CLOSED' WHERE id = $1", [id]);
+    await audit(c, req.user.id, 'CYCLE_CLOSE', 'budget_cycle', String(id), { status: cycle.status }, { status: 'CLOSED', reason, unissued });
+  });
+  res.json({ ok: true });
 }));
 
 // Chỉ xóa được kỳ chưa phát hành. Bản nháp của FAD bị xóa theo; phiếu đã tạo ngoài kỳ, thực chi và tệp mẫu của năm giữ nguyên.
