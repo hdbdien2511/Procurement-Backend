@@ -1,10 +1,20 @@
 // Ghép hợp đồng đã khai, hợp đồng đã ký trên cổng và hồ sơ đang xử lý thành một báo cáo.
 const { daysBetween, evaluate } = require('./metrics');
+const { annualReview, currentEnd } = require('./renewal');
 
 const SIGNED = ['DA_KY_DUYET', 'HOAN_TAT'];
 const ENDED = ['TU_CHOI', 'KHONG_DUYET'];
 
-function buildReport({ records, milestones, cases, today }) {
+// Cảnh báo riêng của hợp đồng tự gia hạn; app không đọc được văn bản thì nhắc kiểm tay.
+function renewalFlags(r, review, unreadable) {
+  const flags = [];
+  if (review?.status === 'LATE') flags.push({ code: 'REVIEW_LATE', group: 'TERM', level: 'bad', text: 'Quá hạn rà soát tự gia hạn hàng năm' });
+  if (review?.status === 'DUE') flags.push({ code: 'REVIEW_DUE', group: 'TERM', level: 'warn', text: 'Đến kỳ rà soát tự gia hạn hàng năm' });
+  if (unreadable && !r.autoRenew) flags.push({ code: 'CLAUSE_UNKNOWN', group: 'DATA', level: 'info', text: 'App không đọc được điều khoản gia hạn, cần kiểm tay' });
+  return flags;
+}
+
+function buildReport({ records, milestones, cases, today, reviews = [], unreadable = [] }) {
   const caseById = new Map(cases.map((k) => [k.id, k]));
   const full = records.map((r) => ({ ...r, milestones: milestones.filter((m) => m.recordId === r.id) }));
   const declared = new Set(full.map((r) => r.caseId).filter(Boolean));
@@ -21,13 +31,18 @@ function buildReport({ records, milestones, cases, today }) {
     const appendixTotal = r.id === null ? 0 : full
       .filter((x) => x.parentId === r.id && x.currency === r.currency)
       .reduce((n, x) => n + x.amount, 0);
+    const review = annualReview(r, reviews.filter((x) => x.recordId === r.id), today);
+    // Hợp đồng tự gia hạn đã qua ngày hết hiệu lực thì tính theo kỳ đang chạy.
+    const out = evaluate({ ...r, endDate: currentEnd(r, today) }, { today, appendixTotal, source });
     return {
       ...r,
+      review,
       caseCode: source?.code || null,
       kind: r.parentId || source?.docType === 'PHU_LUC' ? 'PHU_LUC' : 'HOP_DONG',
       cycleDays: source?.confirmedDate ? daysBetween(source.createdDate, source.confirmedDate) : null,
       rounds: source?.round ?? null,
-      ...evaluate(r, { today, appendixTotal, source }),
+      ...out,
+      flags: [...out.flags, ...renewalFlags(r, review, unreadable.includes(r.caseId))],
     };
   });
 

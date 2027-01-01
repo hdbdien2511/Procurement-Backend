@@ -19,16 +19,23 @@ async function idsWith(c, permissions) {
 }
 
 async function send(c, today) {
-  const items = dueItems(await store.records(c), await store.milestones(c), today);
+  const items = dueItems(await store.records(c), await store.milestones(c), today, await store.annualReviews(c));
   if (!items.length) return;
   const coordinators = await idsWith(c, EDIT);
   const viewers = await idsWith(c, VIEW);
+  const sides = {
+    FAD: new Set([
+      ...await idsWith(c, ['review.confirm_contract']),
+      ...(await usersWithPermission(c, 'review.finance')).filter((u) => u.roles.includes('FAD_ACCOUNTANT')).map((u) => u.id),
+    ]),
+    LEGAL: await idsWith(c, ['review.legal']),
+  };
   const users = (await c.query('SELECT id, full_name AS "fullName" FROM public_users WHERE active')).rows;
   const inbox = new Map();
   for (const item of items) {
     // Người phụ trách chỉ nhận khi họ tên khớp đúng một tài khoản.
     const owners = users.filter((u) => item.ownerName && plain(u.fullName) === plain(item.ownerName));
-    const to = new Set([...coordinators, ...(owners.length === 1 ? [owners[0].id] : [])]);
+    const to = new Set([...coordinators, ...(sides[item.side] || []), ...(owners.length === 1 ? [owners[0].id] : [])]);
     if (!to.size) continue;
     const fresh = await c.query(
       'INSERT INTO contract_reminders (key, record_id) VALUES ($1,$2) ON CONFLICT (key) DO NOTHING', [item.key, item.recordId],

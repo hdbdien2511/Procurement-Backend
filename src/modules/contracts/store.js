@@ -3,7 +3,7 @@ const { pool } = require('../../shared/db');
 const RECORD = `SELECT id, case_id AS "caseId", number, title, parent_id AS "parentId", supplier_name AS "supplierName", division,
   owner_name AS "ownerName", amount::float8 AS amount, currency, signed_date::text AS "signedDate", start_date::text AS "startDate",
   end_date::text AS "endDate", auto_renew AS "autoRenew", notice_days AS "noticeDays", guarantee_amount::float8 AS "guaranteeAmount",
-  guarantee_expiry::text AS "guaranteeExpiry", warranty_end::text AS "warrantyEnd", state, note FROM contract_records`;
+  guarantee_expiry::text AS "guaranteeExpiry", warranty_end::text AS "warrantyEnd", state, note, renewal_clause AS "renewalClause" FROM contract_records`;
 
 const records = async (c = pool) => (await c.query(`${RECORD} ORDER BY id DESC`)).rows;
 
@@ -12,6 +12,21 @@ const milestones = async (c = pool) => (await c.query(
      accepted_on::text AS "acceptedOn", paid_on::text AS "paidOn", paid_amount::float8 AS "paidAmount"
    FROM contract_milestones ORDER BY due_date, id`,
 )).rows;
+
+const annualReviews = async (c = pool) => (await c.query(
+  `SELECT a.record_id AS "recordId", a.cycle::text AS cycle, a.side, a.decision, a.note, u.full_name AS "reviewerName",
+     (a.reviewed_at AT TIME ZONE 'Asia/Ho_Chi_Minh')::date::text AS "reviewedDate"
+   FROM contract_annual_reviews a LEFT JOIN public_users u ON u.id = a.reviewed_by`,
+)).rows;
+
+// Hồ sơ đã ký mà app không đọc được văn bản.
+const unreadableCases = async (c = pool) => (await c.query("SELECT case_id FROM contract_scans WHERE result = 'UNREADABLE'")).rows.map((r) => r.case_id);
+
+const saveAnnualReview = (c, recordId, cycle, side, decision, note, userId) => c.query(
+  `INSERT INTO contract_annual_reviews (record_id, cycle, side, decision, note, reviewed_by) VALUES ($1,$2,$3,$4,$5,$6)
+   ON CONFLICT (record_id, cycle, side) DO UPDATE SET decision = $4, note = $5, reviewed_by = $6, reviewed_at = now()`,
+  [recordId, cycle, side, decision, note, userId],
+);
 
 // Hợp đồng, phụ lục trên cổng rà soát (view của module review).
 const cases = async (c = pool) => (await c.query(
@@ -51,4 +66,4 @@ async function save(c, id, data, userId) {
   return id;
 }
 
-module.exports = { cases, milestones, records, save };
+module.exports = { annualReviews, cases, milestones, records, save, saveAnnualReview, unreadableCases };

@@ -10,11 +10,18 @@ const { buildReport } = require('./report');
 const { EDIT, VIEW } = require('./access');
 const { MAX_ROWS, parseImport } = require('./import-rules');
 const { body } = require('./validate');
+const { annualReview } = require('./renewal');
 const { problem } = require('./checks');
 
 const todayVN = () => new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 10);
 
 const divisionList = async (c) => (await c.query('SELECT code, name FROM public_divisions WHERE active ORDER BY code')).rows;
+
+// Bên nào người dùng được ghi ý kiến rà soát.
+const sidesOf = (user) => [
+  ...(user.permissions.includes('review.confirm_contract') || (user.permissions.includes('review.finance') && user.roles.includes('FAD_ACCOUNTANT')) ? ['FAD'] : []),
+  ...(user.permissions.includes('review.legal') ? ['LEGAL'] : []),
+];
 
 const contractsRouter = express.Router();
 contractsRouter.use(authenticate);
@@ -22,7 +29,10 @@ contractsRouter.use(authenticate);
 contractsRouter.get('/', requirePermission(...VIEW), h(async (req, res) => {
   const [records, milestones, cases] = [await store.records(), await store.milestones(), await store.cases()];
   res.json({
-    ...buildReport({ records, milestones, cases, today: todayVN() }),
+    ...buildReport({
+      records, milestones, cases, today: todayVN(), reviews: await store.annualReviews(), unreadable: await store.unreadableCases(),
+    }),
+    reviewSides: sidesOf(req.user),
     canEdit: req.user.permissions.some((p) => EDIT.includes(p)),
     divisions: await divisionList(pool),
   });
@@ -69,6 +79,28 @@ contractsRouter.post('/import', requirePermission(...EDIT), h(async (req, res) =
     return parsed.results;
   });
   res.json({ results });
+}));
+
+const annualBody = z.object({
+  side: z.enum(['FAD', 'LEGAL']),
+  decision: z.enum(['KEEP', 'RENEGOTIATE', 'TERMINATE']),
+  note: z.string().trim().max(2000).default(''),
+});
+
+contractsRouter.post('/:id/annual-review', requirePermission(...VIEW), h(async (req, res) => {
+  const id = z.coerce.number().int().positive().parse(req.params.id);
+  const { side, decision, note } = annualBody.parse(req.body);
+  if (!sidesOf(req.user).includes(side)) throw new HttpError(403, 'FORBIDDEN', 'Bạn không có quyền ghi ý kiến cho bên này.');
+  if (decision !== 'KEEP' && !note) throw new HttpError(400, 'VALIDATION', 'Nhập lý do khi đề nghị đàm phán lại hoặc không gia hạn.');
+  await tx(async (c) => {
+    const record = (await store.records(c)).find((r) => r.id === id);
+    const review = record && annualReview(record, (await store.annualReviews(c)).filter((x) => x.recordId === id), todayVN());
+    if (!review) throw new HttpError(409, 'INVALID_STATE', 'Hợp đồng không thuộc diện rà soát tự gia hạn.');
+    if (review.status === 'NOT_YET') throw new HttpError(409, 'INVALID_STATE', 'Chưa đến kỳ rà soát của hợp đồng này.');
+    await store.saveAnnualReview(c, id, review.cycle, side, decision, note || null, req.user.id);
+    await audit(c, req.user.id, 'CONTRACT_ANNUAL_REVIEW', 'contract_record', id, null, { cycle: review.cycle, side, decision, note });
+  });
+  res.json({ ok: true });
 }));
 
 contractsRouter.post('/', requirePermission(...EDIT), write);

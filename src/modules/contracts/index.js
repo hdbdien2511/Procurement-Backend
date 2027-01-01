@@ -1,2 +1,2 @@
 // Cổng giao tiếp của module.
-module.exports = { ...require('./reminders') };
+module.exports = { ...require('./reminders'), ...require('./scan') };

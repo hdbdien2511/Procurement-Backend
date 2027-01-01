@@ -19,7 +19,8 @@ setInterval(() => budget.runReminders()
   .catch((e) => console.error('Budget notices failed:', e.message)), 60000);
 
 // Nhắc hạn hợp đồng một lần mỗi ngày.
-setInterval(() => contracts.runReminders()
+setInterval(() => contracts.scanSigned()
+  .then(() => contracts.runReminders())
   .then(async () => platform.flushNotices(await review.currentMailer()))
   .catch((e) => console.error('Contract reminders failed:', e.message)), 60000);
 
