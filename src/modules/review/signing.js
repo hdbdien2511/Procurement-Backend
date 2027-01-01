@@ -3,6 +3,8 @@ const { lineInfo, reserve } = require('../budget/index');
 const { activeRates, priceLine } = require('../catalog/index');
 const { userProfile, usersWithPermission } = require('../identity/index');
 const { HttpError } = require('../../shared/http');
+const { assertFresh } = require('../../shared/stale');
+const { versionOf } = require('./version');
 const notify = require('./notify');
 const { assertValue } = require('./case-value');
 const repo = require('./repo');
@@ -123,6 +125,7 @@ async function confirmSigning(c, actor, caseId, b) {
   if (!actor.permissions.includes(confirmPermission(kase.docType)) || kase.requesterId === actor.id) {
     throw forbidden('Không xác nhận bản ký của hồ sơ do chính mình đề xuất.');
   }
+  assertFresh(b.revision, versionOf(kase, await repo.filesOf(c, caseId)));
   if (!signingOpen(kase)) throw badState('Hồ sơ không ở trạng thái chờ ký.');
   if (awaitsFinalCopy(kase) && b.decision !== 'APPROVE') throw badState('Hồ sơ đã được duyệt, chỉ xác nhận bản ký cuối.');
   // Hợp đồng, phụ lục có bản ký được xác nhận là hoàn tất.

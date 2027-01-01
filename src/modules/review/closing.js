@@ -3,6 +3,8 @@ const { assertValue } = require('./case-value');
 const { getObject } = require('../../shared/storage');
 const { userProfile } = require('../identity/index');
 const { HttpError } = require('../../shared/http');
+const { assertFresh } = require('../../shared/stale');
+const { versionOf } = require('./version');
 const approval = require('./approval');
 const notify = require('./notify');
 const repo = require('./repo');
@@ -54,8 +56,9 @@ async function lockOwnPart(c, actor, partId) {
   return { kase, part };
 }
 
-async function confirmBaseline(c, actor, partId) {
+async function confirmBaseline(c, actor, partId, revision) {
   const { kase, part } = await lockOwnPart(c, actor, partId);
+  assertFresh(revision, versionOf(kase, await repo.filesOf(c, kase.id)));
   if (!kase.baselineFileId) throw badState('Hồ sơ chưa chốt bản.');
   await c.query('UPDATE review_parts SET baseline_confirmed = true WHERE id = $1', [partId]);
   await log(c, actor.id, 'BASELINE_CONFIRM', kase.id, { part: part.part });

@@ -34,7 +34,8 @@ function registerClosingRoutes(router) {
 
   router.post('/parts/:partId/baseline-confirm', requirePermission(...REVIEWERS), wrap(async (req, res) => {
     const id = idOf(req.params.partId);
-    await tx((c) => closing.confirmBaseline(c, req.user, id));
+    const { revision } = z.object({ revision: z.string().max(64) }).parse(req.body);
+    await tx((c) => closing.confirmBaseline(c, req.user, id, revision));
     res.json({ ok: true });
   }));
 

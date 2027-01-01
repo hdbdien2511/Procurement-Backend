@@ -31,3 +31,20 @@ test('kỳ chưa phát hành mà mọi Phòng ban đã có phiếu thì vẫn m�
   assert.equal(openOnly({ status: 'DRAFT', pending: 0, plans: 0 }), false);
   assert.equal(openOnly({ status: 'OPEN', pending: 0, plans: 3 }), false);
 });
+
+test('quyết định trên bản cũ bị từ chối', () => {
+  const { assertFresh } = require('../src/shared/stale');
+  assert.doesNotThrow(() => assertFresh(3, 3));
+  assert.throws(() => assertFresh(2, 3), (e) => e.status === 409 && e.code === 'STALE');
+  assert.throws(() => assertFresh(undefined, 3), (e) => e.code === 'STALE');
+});
+
+test('phiên bản hồ sơ rà soát đổi khi có tệp mới, đổi vòng, bước hoặc giá trị', () => {
+  const { versionOf } = require('../src/modules/review/version');
+  const kase = { status: 'CHO_DUYET', round: 1, stepIndex: 0, amount: 100, flow: [{ id: 's1' }] };
+  const files = [{ id: 1, sha256: 'a' }];
+  const base = versionOf(kase, files);
+  assert.equal(versionOf({ ...kase }, [...files]), base);
+  for (const changed of [{ round: 2 }, { stepIndex: 1 }, { amount: 101 }, { status: 'CHO_BO_SUNG' }]) assert.notEqual(versionOf({ ...kase, ...changed }, files), base);
+  assert.notEqual(versionOf(kase, [...files, { id: 2, sha256: 'b' }]), base);
+});

@@ -8,12 +8,14 @@ const { pool, tx } = require('../../shared/db');
 const { assignmentsOf } = require('./repo');
 const { viewRestrictionOf } = require('./scope');
 const { h, HttpError } = require('../../shared/http');
+const { assertFresh } = require('../../shared/stale');
 const { getObject, putObject } = require('../../shared/storage');
 const { prepare } = require('../../shared/upload');
 
 const idOf = (value) => z.coerce.number().int().positive().parse(value);
 const files = z.array(z.object({ name: z.string().min(1).max(255), contentBase64: z.string().min(1) })).min(1).max(20);
 const returned = z.object({
+  revision: z.number().int(),
   decision: z.literal('RETURN'),
   reason: z.string().trim().min(10, 'Cần ghi lý do tối thiểu 10 ký tự.').max(1000),
 });
@@ -91,14 +93,16 @@ function registerSigning(router, { loadPlan, snapshot }) {
   router.post('/:id/signed-files', requirePermission('budget_plan.edit', 'budget_plan.apply'), h(async (req, res) => {
     const user = req.user;
     const id = idOf(req.params.id);
-    const prepared = await prepare(z.object({ files }).parse(req.body).files);
+    const body = z.object({ files, revision: z.number().int() }).parse(req.body);
+    const prepared = await prepare(body.files);
     await tx(async (c) => {
       const plan = await loadPlan(c, id, true);
+      assertFresh(body.revision, plan.revision);
       const imported = await isImportedDraft(c, plan);
       assertMayAttach(plan, user, imported);
       await saveFiles(c, plan, prepared, user.id);
       await c.query(
-        `UPDATE budget_plans SET status = 'APPROVED', approved_at = now(), confirmed_by = $2, flow = COALESCE(flow, '[]') WHERE id = $1`,
+        `UPDATE budget_plans SET status = 'APPROVED', revision = revision + 1, approved_at = now(), confirmed_by = $2, flow = COALESCE(flow, '[]') WHERE id = $1`,
         [id, user.id],
       );
       await record(c, {
@@ -131,12 +135,13 @@ function registerSigning(router, { loadPlan, snapshot }) {
   router.post('/:id/signing', requirePermission('budget_plan.edit', 'budget_plan.apply'), h(async (req, res) => {
     const user = req.user;
     const id = idOf(req.params.id);
-    const { reason } = returned.parse(req.body);
+    const { reason, revision } = returned.parse(req.body);
     await tx(async (c) => {
       const plan = await loadPlan(c, id, true);
+      assertFresh(revision, plan.revision);
       assertMayAttach(plan, user);
       await snapshot(c, id, user.id, reason);
-      await c.query("UPDATE budget_plans SET status = 'RETURNED' WHERE id = $1", [id]);
+      await c.query("UPDATE budget_plans SET status = 'RETURNED', revision = revision + 1 WHERE id = $1", [id]);
       await record(c, { type: 'budget_plan', id, step: 'FAD_BUDGET', actorId: user.id, decision: 'RETURN', comment: reason, kind: 'CONTROL' });
       await audit(c, user.id, 'PLAN_SIGNING_RETURN', 'budget_plan', id, { status: 'CHO_KY' }, { status: 'RETURNED' });
     });

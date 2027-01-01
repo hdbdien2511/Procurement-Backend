@@ -177,6 +177,7 @@ function registerCaseRoutes(router) {
   router.post('/cases/:id/signing', requirePermission(...CONFIRM), wrap(async (req, res) => {
     const id = idOf(req.params.id);
     const b = z.object({
+      revision: z.string().max(64),
       decision: z.enum(['APPROVE', 'RETURN', 'REJECT']),
       signer: optional(200),
       signedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày dạng YYYY-MM-DD.').refine(isIsoDate, 'Ngày không tồn tại.').nullish(),
@@ -196,6 +197,7 @@ function registerCaseRoutes(router) {
   router.post('/cases/:id/approval', requirePermission('review_case.approve'), wrap(async (req, res) => {
     const id = idOf(req.params.id);
     const b = z.object({
+      revision: z.string().max(64),
       decision: z.enum(['APPROVE', 'RETURN', 'REJECT']),
       reason: optional(2000),
       lineId: z.number().int().positive().nullish(),
@@ -211,6 +213,7 @@ function registerCaseRoutes(router) {
   router.post('/cases/:id/external', requirePermission('review_case.approve'), wrap(async (req, res) => {
     const id = idOf(req.params.id);
     const b = z.object({
+      revision: z.string().max(64),
       files,
       signer: z.string().trim().min(1, 'Cần nhập người ký.').max(200),
       signedDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Ngày dạng YYYY-MM-DD.').refine(isIsoDate, 'Ngày không tồn tại.'),
@@ -225,6 +228,7 @@ function registerCaseRoutes(router) {
   router.post('/cases/:id/external/decision', requirePermission('review_case.approve'), wrap(async (req, res) => {
     const id = idOf(req.params.id);
     const b = z.object({
+      revision: z.string().max(64),
       decision: z.enum(['CONFIRM', 'REJECT']),
       reason: optional(2000),
       lineId: z.number().int().positive().nullish(),

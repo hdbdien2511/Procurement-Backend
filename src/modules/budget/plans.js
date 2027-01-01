@@ -5,6 +5,7 @@ const { EXPENSE_TYPES, activeCodes, createCodes, fillBudgetLevel, knownCodes, ac
 const { assertViewDivision, assertWriteDivision, authenticate, can, requirePermission, viewDivisions } = require('../identity/index');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
+const { assertFresh } = require('../../shared/stale');
 const { MESSAGES, advance, failAllowed, blockReason, assertCanDecide, startFlow, describeFlow, externalBlock, externalInfo, getPlanOptions, history, planOptions, record, isNamed, namedIds, sendBack, returnTarget, adjustStep } = require('../workflow/index');
 const { consolidate } = require('./consolidate');
 const { announce } = require('../platform/index');
@@ -668,6 +669,7 @@ const decisionSchema = z.object({
   comment: z.string().max(1000).nullish(),
   // Chỉ dùng khi trả lại: vị trí bước trước trong luồng; bỏ trống là trả về người lập.
   returnTo: z.number().int().min(0).nullish(),
+  revision: z.number().int(),
 });
 
 plansRouter.post(
@@ -682,12 +684,15 @@ plansRouter.post(
     }
     const status = await tx(async (c) => {
       const plan = await loadPlan(c, id, true);
+      assertFresh(body.revision, plan.revision);
       if (plan.status !== 'PENDING') throw new HttpError(409, 'BAD_STATE', 'Phiếu không ở trạng thái chờ duyệt.');
       const creatorIds = await creatorsOf(c, plan);
       const amount = body.decision === 'APPROVE' ? (await loadLines(c, id)).reduce((sum, l) => sum + l.amount, 0) : undefined;
       const onBehalfOf = assertCanDecide(plan.flow, plan.step_index, user, {
         creatorIds, division: plan.division, type: 'budget_plan', amount,
       });
+      // Mỗi quyết định là một phiên bản mới, để tab còn mở không quyết định thêm lần nữa.
+      await c.query('UPDATE budget_plans SET revision = revision + 1 WHERE id = $1', [id]);
       const step = plan.flow[plan.step_index].role;
       if (body.decision !== 'APPROVE' && !failAllowed(plan.flow[plan.step_index], body.decision)) {
         throw new HttpError(409, 'NOT_ALLOWED', body.decision === 'REJECT' ? 'Bước này không cho từ chối, chỉ trả lại.' : 'Bước này không cho trả lại, chỉ từ chối.');

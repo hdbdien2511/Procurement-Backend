@@ -4,6 +4,7 @@ const { audit } = require('../audit/index');
 const { assertDivision, authenticate, requirePermission, viewDivisions } = require('../identity/index');
 const { pool, tx } = require('../../shared/db');
 const { E6_MESSAGE, h, HttpError } = require('../../shared/http');
+const { assertFresh } = require('../../shared/stale');
 const { advance, blockReason, assertCanDecide, startFlow, describeFlow, record, isNamed, namedIds } = require('../workflow/index');
 const { adjustmentLines, flowContext } = require('./context');
 const { hasEnough, lockActiveLine } = require('./ledger');
@@ -197,6 +198,8 @@ adjustmentsRouter.get(
 const decisionSchema = z.object({
   decision: z.enum(['APPROVE', 'REJECT']),
   comment: z.string().max(1000).nullish(),
+  // Bước người duyệt đã xem; nội dung đề nghị không sửa được, chỉ bước là đổi.
+  stepIndex: z.number().int().min(0),
 });
 
 adjustmentsRouter.post(
@@ -213,6 +216,7 @@ adjustmentsRouter.post(
       const r = await c.query('SELECT * FROM budget_adjustments WHERE id = $1 FOR UPDATE', [id]);
       const a = r.rows[0];
       if (!a) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy đề nghị.');
+      assertFresh(b.stepIndex, a.step_index);
       if (a.status !== 'PENDING') throw new HttpError(409, 'BAD_STATE', 'Đề nghị đã được xử lý.');
       const division = await lineDivision(c, a.source_line_id ?? a.target_line_id);
       const onBehalfOf = assertCanDecide(a.flow, a.step_index, user, {

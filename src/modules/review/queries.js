@@ -9,6 +9,7 @@ const { needsSummary } = require('./parts');
 const { pool } = require('../../shared/db');
 const { HttpError } = require('../../shared/http');
 const repo = require('./repo');
+const { versionOf } = require('./version');
 const { OPEN_PARTS, OPEN_STATUSES, REQUIRED_PARTS, eligible, relation, versionLabel, canRemoveFile, canEditInWord, canMoveFile, TALK_STATUSES, awaitsFinalCopy, signingOpen, blocksSigning, CONFIRM, SUBMIT } = require('./rules');
 const { businessHoursBetween } = require('./sla');
 
@@ -148,6 +149,7 @@ async function caseDetail(user, caseId) {
     : [];
   return {
     ...summary(user, kase, parts, rel, now),
+    revision: versionOf(kase, files),
     // Thiếu giá trị hoặc mã ngân sách: hiện cảnh báo, người đề xuất hoặc điều phối bổ sung được.
     valueGap: ['MOI_NHAN', 'DANG_REVIEW', 'CHO_BO_SUNG', 'CHO_CHOT', 'CHO_VENDOR', 'CHO_DUYET', 'DAT_YEU_CAU'].includes(kase.status) && !awaitsFinalCopy(kase)
       ? await valueGap(pool, kase).then(async (gap) => gap && { ...gap, codes: gap.budgetCode ? await costCodesFor(pool, kase.division) : [] }) : null,

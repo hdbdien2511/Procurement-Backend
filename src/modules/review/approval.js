@@ -4,6 +4,8 @@ const { activeRates, priceLine } = require('../catalog/index');
 const { userProfile } = require('../identity/index');
 const { MESSAGES, advance, assertCanDecide, confirmExternal, externalBlock, externalNote, setExternal, failAllowed, previewSteps, record, reviewSteps, roleStepHolders, startFlow, stepCount } = require('../workflow/index');
 const { HttpError } = require('../../shared/http');
+const { assertFresh } = require('../../shared/stale');
+const { versionOf } = require('./version');
 const notify = require('./notify');
 const repo = require('./repo');
 const uploads = require('./uploads');
@@ -69,8 +71,11 @@ async function preview(c, docType, division, requesterId) {
   return { approval, steps: approval === 'SYSTEM' ? await previewSteps(c, FLOW_TYPE[docType], scope, requesterId) : [] };
 }
 
+const assertSeen = async (c, kase, seen) => assertFresh(seen, versionOf(kase, await repo.filesOf(c, kase.id)));
+
 async function decide(c, actor, caseId, b) {
   const kase = await repo.lockCase(c, caseId);
+  await assertSeen(c, kase, b.revision);
   if (kase.status !== WAITING) throw repo.badState('Hồ sơ không ở trạng thái chờ phê duyệt.');
   const index = kase.stepIndex;
   const onBehalfOf = assertCanDecide(kase.flow, index, actor, { creatorIds: [kase.requesterId], division: kase.division, type: 'review_case' });
@@ -118,8 +123,9 @@ async function finish(c, actor, kase, decision, note) {
   return status;
 }
 
-async function openExternal(c, actor, caseId, phase) {
+async function openExternal(c, actor, caseId, phase, revision) {
   const kase = await repo.lockCase(c, caseId);
+  await assertSeen(c, kase, revision);
   if (kase.status !== WAITING) throw repo.badState('Hồ sơ không ở trạng thái chờ phê duyệt.');
   const code = externalBlock(kase.flow, kase.stepIndex, actor, { creatorIds: [kase.requesterId], division: kase.division, phase });
   if (code) throw new HttpError(code.startsWith('FORBIDDEN') || ['SELF_APPROVAL', 'SAME_PERSON'].includes(code) ? 403 : 409, code, MESSAGES[code]);
@@ -128,7 +134,7 @@ async function openExternal(c, actor, caseId, phase) {
 
 // Ghi nhận bản đã ký ngoài hệ thống; bước chưa xong cho đến khi người thứ hai xác nhận.
 async function recordExternal(c, actor, caseId, b, files) {
-  const kase = await openExternal(c, actor, caseId, 'record');
+  const kase = await openExternal(c, actor, caseId, 'record', b.revision);
   if (new Date(`${b.signedDate}T00:00:00+07:00`) > new Date()) throw new HttpError(400, 'VALIDATION', 'Ngày ký không được ở tương lai.');
   const before = new Set((await repo.filesOf(c, caseId)).map((f) => f.id));
   await uploads.saveSignedFiles(c, kase, files, actor.id);
@@ -148,7 +154,7 @@ async function recordExternal(c, actor, caseId, b, files) {
 }
 
 async function decideExternal(c, actor, caseId, b) {
-  const kase = await openExternal(c, actor, caseId, 'confirm');
+  const kase = await openExternal(c, actor, caseId, 'confirm', b.revision);
   const index = kase.stepIndex;
   const step = kase.flow[index];
   const confirming = b.decision === 'CONFIRM';
