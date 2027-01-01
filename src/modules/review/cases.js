@@ -3,7 +3,7 @@ const { HttpError } = require('../../shared/http');
 const { userProfile, usersWithPermission, userAccess } = require('../identity/index');
 const { findCostCode } = require('../catalog/index');
 const approval = require('./approval');
-const { gapText, valueGap } = require('./case-value');
+const { gapOf, gapText, valueGap } = require('./case-value');
 const notify = require('./notify');
 const repo = require('./repo');
 const { CONTRACT_DOCS, canMoveFile, canRemoveFile, DEAD_SOURCE, OPEN_STATUSES, PART_LABELS, REQUIRED_PARTS, confirmPermission, eligible, fileSet, relation } = require('./rules');
@@ -57,8 +57,8 @@ async function fillValue(c, actor, caseId, b) {
     done.push(`Giá trị ${b.amount.toLocaleString('vi-VN')} ${currency}`);
   }
   if (gap.budgetCode) {
-    const code = b.budgetCode ? await findCostCode(c, b.budgetCode) : null;
-    if (!code) throw new HttpError(400, 'VALIDATION', 'Mã ngân sách không có trong danh mục đang dùng.');
+    const code = b.budgetCode ? await findCostCode(c, b.budgetCode, kase.division) : null;
+    if (!code) throw new HttpError(400, 'VALIDATION', 'Mã ngân sách không thuộc danh mục đang dùng của Phòng ban.');
     await c.query('UPDATE review_cases SET budget_code = $2, updated_at = now() WHERE id = $1', [caseId, code]);
     done.push(`Mã ngân sách ${code}`);
   }
@@ -84,6 +84,14 @@ async function createCase(c, actor, b, files, channel = 'PORTAL') {
   const now = new Date();
   if (b.sourceCaseId) await assertSource(c, actor, b);
   const profile = await userProfile(c, actor.id);
+  const division = profile.department || actor.divisions?.[0] || null;
+  // Thư không mang theo giá trị và mã ngân sách: nhận hồ sơ, chặn ở bước trình, duyệt, ký.
+  if (channel !== 'EMAIL') {
+    const found = b.budgetCode ? await findCostCode(c, b.budgetCode, division) : null;
+    const gap = gapOf(b, Boolean(found));
+    if (gap) throw new HttpError(400, 'VALUE_MISSING', gapText(gap));
+    if (found) b = { ...b, budgetCode: found };
+  }
   const code = await nextCode(c, now);
   const contractKind = (CONTRACT_DOCS.includes(b.docType) && b.contractKind) || null;
   const r = await c.query(
@@ -92,7 +100,7 @@ async function createCase(c, actor, b, files, channel = 'PORTAL') {
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) RETURNING id`,
     [code, b.docType || null, b.title, Boolean(b.urgent), b.urgentReason || null, b.neededBy || null, b.prCode || null,
       b.budgetCode || null, b.amount ?? null, b.currency || null, b.supplierName || null, actor.id,
-      profile.department || actor.divisions?.[0] || null, channel, b.sourceCaseId || null,
+      division, channel, b.sourceCaseId || null,
       contractKind, contractKind && actor.id],
   );
   const id = r.rows[0].id;

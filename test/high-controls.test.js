@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { limitTo } = require('../src/modules/catalog/codes');
 const { paymentProblem } = require('../src/modules/contracts/checks');
 const { roleConflicts } = require('../src/modules/identity/role-conflicts');
 const { gapOf } = require('../src/modules/review/case-value');
@@ -44,4 +45,11 @@ test('C9: thiếu người chấm phải có lý do', () => {
   assert.deepEqual(missingRaterNote(2, 2, ''), { note: null });
   assert.match(missingRaterNote(2, 1, 'ngắn').error, /1\/2/);
   assert.match(missingRaterNote(2, 1, 'Người còn lại đã nghỉ việc').note, /nghỉ việc/);
+});
+
+test('mã ngân sách theo Phòng ban: đã khai danh sách thì chỉ dùng mã trong đó', () => {
+  const active = [{ code: 'CP-IT' }, { code: 'CP-ADM' }];
+  assert.deepEqual(limitTo(active, ['CP-IT']), [{ code: 'CP-IT' }]);
+  assert.deepEqual(limitTo(active, []), active);
+  assert.deepEqual(limitTo(active, ['MÃ-NGỪNG']), []);
 });

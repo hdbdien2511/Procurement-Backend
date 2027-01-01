@@ -1,13 +1,12 @@
 const { z } = require('zod');
-const { requirePermission } = require('../identity/index');
+const { requirePermission, userProfile } = require('../identity/index');
 const { pool, tx } = require('../../shared/db');
 const { HttpError } = require('../../shared/http');
 const { getObject } = require('../../shared/storage');
 const { isIsoDate } = require('../../shared/dates');
 const wordSessions = require('./word-sessions');
-const { findCostCode } = require('../catalog/index');
+const { costCodesFor } = require('../catalog/index');
 const approval = require('./approval');
-const { gapOf, gapText } = require('./case-value');
 const cases = require('./cases');
 const changes = require('./changes');
 const discussion = require('./discussion');
@@ -46,8 +45,11 @@ const newCase = z.object({
 });
 
 function registerCaseRoutes(router) {
-  router.get('/meta', requirePermission(...ANY), wrap(async (_req, res) => {
+  router.get('/meta', requirePermission(...ANY), wrap(async (req, res) => {
+    const profile = await userProfile(pool, req.user.id);
     res.json({
+      // Gợi ý khi lập tờ trình: đúng các mã Phòng ban của người lập được dùng.
+      budgetCodes: await costCodesFor(pool, profile.department || req.user.divisions?.[0]),
       docTypes: DOC_TYPES,
       contractKinds: CONTRACT_KINDS,
       limits: { maxFileBytes: MAX_FILE_BYTES, maxTotalBytes: MAX_TOTAL_BYTES, extensions: EXTENSIONS },
@@ -88,10 +90,6 @@ function registerCaseRoutes(router) {
       throw new HttpError(403, 'FORBIDDEN', 'Bạn không có quyền gửi loại hồ sơ này.');
     }
     if (b.urgent && !b.urgentReason) throw new HttpError(400, 'VALIDATION', 'Hồ sơ khẩn phải có lý do.');
-    const code = b.budgetCode ? await findCostCode(pool, b.budgetCode) : null;
-    const gap = gapOf(b, Boolean(code));
-    if (gap) throw new HttpError(400, 'VALUE_MISSING', gapText(gap));
-    if (code) b.budgetCode = code;
     const prepared = withRelated(await uploads.prepare(b.files), b.files);
     const kase = await tx((c) => cases.createCase(c, req.user, b, prepared));
     res.status(201).json({ id: kase.id, code: kase.code });

@@ -4,17 +4,17 @@ const { HttpError } = require('../../shared/http');
 
 const NEEDS_AMOUNT = ['TO_TRINH', 'HOP_DONG'];
 
-// codeOk: mã ngân sách trên hồ sơ có trong danh mục đang dùng hay không.
+// codeOk: mã ngân sách trên hồ sơ có đang dùng và thuộc Phòng ban của hồ sơ hay không.
 function gapOf(kase, codeOk) {
   const amount = NEEDS_AMOUNT.includes(kase.docType) && !(Number(kase.amount) > 0);
   const budgetCode = kase.docType === 'TO_TRINH' && !codeOk;
   return amount || budgetCode ? { amount, budgetCode } : null;
 }
 
-const valueGap = async (c, kase) => gapOf(kase, Boolean(kase.budgetCode && await findCostCode(c, kase.budgetCode)));
+const valueGap = async (c, kase) => gapOf(kase, Boolean(kase.budgetCode && await findCostCode(c, kase.budgetCode, kase.division)));
 
 function gapText(gap) {
-  const missing = [gap.amount && 'giá trị hồ sơ', gap.budgetCode && 'mã ngân sách đang dùng trong danh mục'].filter(Boolean);
+  const missing = [gap.amount && 'giá trị hồ sơ', gap.budgetCode && 'mã ngân sách đang dùng của Phòng ban'].filter(Boolean);
   return `Hồ sơ còn thiếu ${missing.join(' và ')}.`;
 }
 

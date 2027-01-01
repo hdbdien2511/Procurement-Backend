@@ -29,10 +29,19 @@ async function activeCodes(c) {
   };
 }
 
-// Mã chi phí đang dùng, không phân biệt hoa thường. Trả về mã đúng như danh mục, hoặc null.
-async function findCostCode(c, code) {
-  const r = await c.query('SELECT code FROM cost_codes WHERE active AND lower(code) = lower($1)', [String(code || '').trim()]);
-  return r.rows[0]?.code || null;
+// Phòng ban đã khai danh sách mã thì chỉ dùng mã trong đó, chưa khai thì dùng được mọi mã đang dùng.
+const limitTo = (active, own) => (own.length ? active.filter((x) => own.includes(x.code)) : active);
+
+async function costCodesFor(c, division) {
+  const active = (await c.query('SELECT code, name FROM cost_codes WHERE active ORDER BY code')).rows;
+  const own = await c.query('SELECT cost_code AS code FROM division_cost_codes WHERE division = $1', [division || '']);
+  return limitTo(active, own.rows.map((x) => x.code));
+}
+
+// Không phân biệt hoa thường. Trả về mã đúng như danh mục, hoặc null nếu Phòng ban không được dùng.
+async function findCostCode(c, code, division) {
+  const wanted = String(code || '').trim().toLowerCase();
+  return (await costCodesFor(c, division)).find((x) => x.code.toLowerCase() === wanted)?.code || null;
 }
 
 // Mọi mã đã có, kể cả mã ngừng dùng.
@@ -63,4 +72,4 @@ async function fillBudgetLevel(c, code, budgetLevel) {
   await c.query('UPDATE cost_codes SET budget_level = $2 WHERE code = $1 AND budget_level IS NULL', [code, budgetLevel]);
 }
 
-module.exports = { CONSULT_GROUPS, EXPENSE_TYPES, activeCodes, createCodes, fillBudgetLevel, findCostCode, knownCodes };
+module.exports = { CONSULT_GROUPS, EXPENSE_TYPES, activeCodes, costCodesFor, createCodes, fillBudgetLevel, findCostCode, knownCodes, limitTo };
