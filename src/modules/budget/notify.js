@@ -1,6 +1,7 @@
 // Người nhận và nội dung thư của luồng ngân sách. Mỗi thư có liên kết mở đúng hồ sơ.
 const { roleHolders, userProfile, usersWithPermission } = require('../identity/index');
 const { queueNotice } = require('../platform/index');
+const { namedOn } = require('../workflow/index');
 const { config } = require('../../shared/config');
 const { LEVELS } = require('./package-rules');
 const { creatorsOf } = require('./repo');
@@ -36,8 +37,9 @@ async function leadersOf(c, divisions) {
 async function approversOf(c, plan) {
   const step = plan.flow?.[plan.step_index];
   if (!step) return [];
-  const holders = await roleHolders(c, step.role, step.userId ? null : plan.division);
-  return holders.filter((id) => !step.userId || step.userId === id);
+  const chosen = namedOn(step);
+  const holders = await roleHolders(c, step.role, chosen.length ? null : plan.division);
+  return holders.filter((id) => !chosen.length || chosen.includes(id));
 }
 
 const readPlan = async (c, id) => (await c.query(

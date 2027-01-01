@@ -66,9 +66,10 @@ function roleGateError(optionsByDivision, userRoles, key, userIds = []) {
   return { code: 'FORBIDDEN_ROLE', message: `Luồng ngân sách giao bước ${step} của ${blocked.join(', ')} cho người hoặc vai trò khác.` };
 }
 
-// Bước đã chỉ định một người thì chỉ người đó (hoặc người được họ ủy quyền) làm được.
+// Bước đã chỉ định người (một hoặc nhiều) thì chỉ những người đó, hoặc người được họ ủy quyền, làm được.
 function personError(chosen, userIds, step) {
-  if (!chosen || userIds.includes(chosen)) return null;
+  const list = [].concat(chosen || []);
+  if (!list.length || list.some((id) => userIds.includes(id))) return null;
   return { code: 'FORBIDDEN_PERSON', message: `Luồng ngân sách chỉ định người khác làm bước ${step}.` };
 }
 

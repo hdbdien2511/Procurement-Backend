@@ -4,7 +4,7 @@ const budget = require('./modules/budget/index');
 const review = require('./modules/review/index');
 const suppliers = require('./modules/suppliers/index');
 const { authenticate, requirePermission } = require('./modules/identity/index');
-const { REVIEW_TYPES, allTemplates, roleStepHolders } = require('./modules/workflow/index');
+const { REVIEW_TYPES, allTemplates, namedOn, roleStepHolders } = require('./modules/workflow/index');
 const { pool } = require('./shared/db');
 const { h } = require('./shared/http');
 
@@ -23,7 +23,7 @@ flowMonitorRouter.get(
     const names = new Map(users.map((u) => [u.id, u.fullName.replace(/\s*\(.*\)$/, '')]));
     const cache = new Map();
     const holders = async (step, division) => {
-      const key = `${step.role}|${step.userId || ''}|${division || ''}`;
+      const key = `${step.role}|${namedOn(step).join(',')}|${division || ''}`;
       if (!cache.has(key)) cache.set(key, (await roleStepHolders(pool, step, division)).map((id) => names.get(id)).filter(Boolean));
       return cache.get(key);
     };

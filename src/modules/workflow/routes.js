@@ -6,7 +6,7 @@ const { APPROVE_TYPES, authenticate, budgetSignerRoles, businessRoles, grantAppr
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
 const { CONSULT_GROUPS } = require('../catalog/index');
-const { DEFAULT_SLA_DAYS, FAIL_MODES, REVIEW_PARTS, REVIEW_TYPES, SCOPED_TYPES, SCOPE_TYPES, STEP_KINDS, permType, planOptions, validateSteps } = require('./engine');
+const { DEFAULT_SLA_DAYS, FAIL_MODES, REVIEW_PARTS, REVIEW_TYPES, SCOPED_TYPES, SCOPE_TYPES, STEP_KINDS, namedOn, permType, planOptions, validateSteps } = require('./engine');
 const { getOptions, getSteps, listTemplates } = require('./store');
 
 const workflowRouter = Router();
@@ -99,8 +99,10 @@ const optionsSchema = z.object({
   mailBody: z.string().trim().max(4000).default(''),
   noticeTitle: z.string().trim().max(200).default(''),
   noticeBody: z.string().trim().max(1000).default(''),
-  // Người được chỉ định cho từng bước; bỏ trống là mọi người đủ quyền.
-  ...Object.fromEntries(Object.keys(PERSON_STEPS).map((key) => [key, z.number().int().positive().nullable().default(null)])),
+  // Người được chỉ định cho từng bước, một hoặc nhiều; bỏ trống là mọi người đủ quyền.
+  ...Object.fromEntries(Object.keys(PERSON_STEPS).map((key) => [key, z.union([z.number().int().positive(), z.array(z.number().int().positive()).max(30)]).nullable().default(null)])),
+  // Người nhận thư phát hành; bỏ trống là GĐNV/TPNV và GĐĐH Khối của Phòng ban.
+  notifyUserIds: z.array(z.number().int().positive()).max(30).default([]),
 });
 
 // Người giữ bất kỳ vai trò nào có quyền này.
@@ -112,11 +114,23 @@ async function usersWith(c, permission) {
   return [...ids];
 }
 
+// Người chọn được làm người nhận thư phát hành: có quyền lập, duyệt hoặc quản lý kỳ ngân sách.
+const MAIL_PERMISSIONS = ['budget_plan.edit', 'budget_plan.approve', 'budget_cycle.manage'];
+const mailCandidates = async (c) => [...new Set((await Promise.all(MAIL_PERMISSIONS.map((p) => usersWith(c, p)))).flat())];
+
 async function assertOptionRoles(c, options) {
   const { creatorRole, confirmRole, draftRole, publishRole } = options;
   for (const [key, permission] of Object.entries(PERSON_STEPS)) {
-    if (options[key] && !(await usersWith(c, permission)).includes(options[key])) {
+    const chosen = [].concat(options[key] || []);
+    const allowed = chosen.length ? await usersWith(c, permission) : [];
+    if (chosen.some((id) => !allowed.includes(id))) {
       throw new HttpError(400, 'BAD_WORKFLOW', 'Người được chỉ định không còn quyền làm bước đó, hãy chọn người khác.');
+    }
+  }
+  if (options.notifyUserIds?.length) {
+    const allowed = await mailCandidates(c);
+    if (options.notifyUserIds.some((id) => !allowed.includes(id))) {
+      throw new HttpError(400, 'BAD_WORKFLOW', 'Người nhận thư không còn quyền về ngân sách, hãy chọn người khác.');
     }
   }
   const cycleRoles = (await rolesWithPermission(c, 'budget_cycle.manage')).map((r) => r.code);
@@ -144,7 +158,7 @@ workflowRouter.put(
           z.object({
             id: z.string(), name: z.string().trim(), role: z.string(), kind: z.enum(STEP_KINDS), minAmount: z.number().nullable(),
             slaDays: z.number().optional(), onlyNew: z.boolean().optional(), consultGroup: z.string().nullish(), optional: z.boolean().optional(),
-            userId: z.number().int().positive().nullish(), returnTo: z.string().max(60).optional(),
+            userId: z.number().int().positive().nullish(), userIds: z.array(z.number().int().positive()).max(30).optional(), returnTo: z.string().max(60).optional(),
             allowSelf: z.boolean().optional(), allowRepeat: z.boolean().optional(), canAdjust: z.boolean().optional(),
             deadlineKey: z.enum(['departmentSubmit', 'fadReview', 'groupApproval', 'seniorApproval']).optional(),
             maxAmount: z.number().nullish(), onFail: z.enum(FAIL_MODES).optional(), externalRole: z.string().nullish(), part: z.enum(REVIEW_PARTS).optional(),
@@ -160,7 +174,8 @@ workflowRouter.put(
     await tx(async (c) => {
       await assertScope(c, type, b);
       for (const [i, s] of b.steps.entries()) {
-        if (s.userId && !(await roleHolders(c, s.role, null)).includes(s.userId)) {
+        const holding = namedOn(s).length ? await roleHolders(c, s.role, null) : [];
+        if (namedOn(s).some((id) => !holding.includes(id))) {
           throw new HttpError(400, 'BAD_WORKFLOW', `Bước ${i + 1}: người được chỉ định không giữ vai trò của bước.`);
         }
       }
@@ -241,6 +256,8 @@ workflowRouter.get(
         actors[key] = (await usersWith(pool, permission)).filter((id) => names.has(id))
           .map((id) => ({ id, name: names.get(id) })).sort((a, b) => a.name.localeCompare(b.name));
       }
+      actors.notifyUserIds = (await mailCandidates(pool)).filter((id) => names.has(id))
+        .map((id) => ({ id, name: names.get(id) })).sort((a, b) => a.name.localeCompare(b.name));
     }
     res.json({ holders, members, confirmers, creators, cycleHolders, actors });
   }),

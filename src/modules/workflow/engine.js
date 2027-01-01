@@ -123,6 +123,10 @@ function validateSteps(type, steps, allowedRoles, consultGroups = []) {
       if (!SCOPED_TYPES.includes(type)) return `${at}: loại hồ sơ này không chỉ định người duyệt.`;
       if (!(Number.isInteger(s.userId) && s.userId > 0)) return `${at}: người được chỉ định không hợp lệ.`;
     }
+    if (!s.part && s.userIds?.length) {
+      if (!SCOPED_TYPES.includes(type)) return `${at}: loại hồ sơ này không chỉ định người duyệt.`;
+      if (!s.userIds.every((id) => Number.isInteger(id) && id > 0)) return `${at}: người được chỉ định không hợp lệ.`;
+    }
     if (type !== 'budget_plan' && (s.canAdjust !== undefined || s.deadlineKey)) return `${at}: chỉnh số và mốc nhắc hạn chỉ dùng cho phiếu ngân sách.`;
     if (s.consultGroup && !consultGroups.includes(s.consultGroup)) return `${at}: nhóm thẩm định không hợp lệ.`;
     if (type === 'supplier_list' && (s.onlyNew || s.consultGroup)) return `${at}: điều kiện này chỉ dùng cho ngân sách.`;
@@ -143,7 +147,7 @@ function buildFlow(steps, context) {
       && (!s.onlyNew || hasNew)
       && (!s.consultGroup || consultGroups.includes(s.consultGroup)))
     .map((s) => ({
-      id: s.id, name: s.name, role: s.role, kind: s.kind, slaDays: s.slaDays || DEFAULT_SLA_DAYS, ...(s.optional ? { optional: true } : {}), ...(s.userId ? { userId: s.userId } : {}),
+      id: s.id, name: s.name, role: s.role, kind: s.kind, slaDays: s.slaDays || DEFAULT_SLA_DAYS, ...(s.optional ? { optional: true } : {}), ...(s.userIds?.length ? { userIds: s.userIds } : s.userId ? { userId: s.userId } : {}),
       ...(s.externalRole ? { externalRole: s.externalRole } : {}),
       ...(s.onFail && s.onFail !== 'BOTH' ? { onFail: s.onFail } : {}),
       ...(s.returnTo ? { returnTo: s.returnTo } : {}),
@@ -178,6 +182,9 @@ function stamp(flow, index, now = new Date()) {
 // Ký ngoài hệ thống: một người ghi nhận kèm bằng chứng, người thứ hai xác nhận thì bước mới xong.
 const EXTERNAL_TYPES = ['budget_plan', ...REVIEW_TYPES];
 
+// Những người được chỉ định cho bước; một người trong số đó xử lý là xong. userId là dữ liệu cũ chỉ một người.
+const namedOn = (step) => (step?.userIds?.length ? step.userIds : step?.userId ? [step.userId] : []);
+
 // Vai trò xem mọi Phòng ban, dùng khi người gọi không truyền user.globalRoles.
 const DEFAULT_GLOBAL_ROLES = ['FAD_BUDGET', 'APPROVER', 'EXECUTIVE'];
 
@@ -203,14 +210,15 @@ function evaluate(flow, index, user, { creatorIds, division, type, amount }) {
 
   const candidates = [];
   // Bước chỉ định người: chỉ người đó, hoặc người được họ ủy quyền.
-  const named = (id) => !step.userId || step.userId === id;
+  const chosen = namedOn(step);
+  const named = (id) => !chosen.length || chosen.includes(id);
   if (user.roles.includes(step.role) && named(user.id)) candidates.push({ from: null, divisions: user.divisions });
   for (const d of user.delegations || []) {
     if (d.role === step.role && named(d.fromUserId)) candidates.push({ from: d.fromUserId, divisions: d.divisions });
   }
   const limit = user.limits && user.limits[step.role] && user.limits[step.role][type];
   // ADMIN đã chọn đích danh người duyệt thì không đòi gán thêm Phòng ban.
-  const global = Boolean(step.userId) || (user.globalRoles || DEFAULT_GLOBAL_ROLES).includes(step.role);
+  const global = chosen.length > 0 || (user.globalRoles || DEFAULT_GLOBAL_ROLES).includes(step.role);
 
   let first = null;
   for (const { from, divisions } of candidates) {
@@ -232,7 +240,7 @@ function evaluate(flow, index, user, { creatorIds, division, type, amount }) {
 
 // Người được chỉ định trong luồng, hoặc người nhận ủy quyền của họ, được xem hồ sơ dù khác Phòng ban.
 const namedIds = (user) => [user.id, ...(user.delegations || []).map((d) => d.fromUserId)];
-const isNamed = (flow, user) => Boolean(flow?.some((s) => s.userId && namedIds(user).includes(s.userId)));
+const isNamed = (flow, user) => Boolean(flow?.some((s) => namedOn(s).some((id) => namedIds(user).includes(id))));
 
 // Trả về mã lỗi, hoặc null nếu người dùng được xử lý bước hiện tại.
 function blockReason(flow, index, user, ctx) {
@@ -309,5 +317,5 @@ const externalNote = (e) => `Ký ngoài hệ thống. Người ký: ${e.signer},
 
 module.exports = {
   EXTERNAL_TYPES, confirmExternal, externalBlock, externalNote, setExternal, APPROVER_ROLES, DEFAULT_SLA_DAYS, MESSAGES, REVIEW_TYPES, FAIL_MODES, failAllowed, permType, SCOPED_TYPES, SCOPE_TYPES, STEP_KINDS,
-  REVIEW_PARTS, adjustStep, isNamed, namedIds, addWorkingDays, advance, blockReason, buildFlow, defaultSteps, evaluate, pickTemplate, planOptions, returnTarget, selfAllowed, sendBack, stamp, validateSteps, withKinds,
+  REVIEW_PARTS, adjustStep, isNamed, namedIds, namedOn, addWorkingDays, advance, blockReason, buildFlow, defaultSteps, evaluate, pickTemplate, planOptions, returnTarget, selfAllowed, sendBack, stamp, validateSteps, withKinds,
 };

@@ -1,7 +1,7 @@
 const { config } = require('../../shared/config');
 const { HttpError } = require('../../shared/http');
 const { roleHolders } = require('../identity/index');
-const { MESSAGES, REVIEW_TYPES, buildFlow, defaultSteps, evaluate, pickTemplate, planOptions, selfAllowed, stamp, withKinds } = require('./engine');
+const { MESSAGES, REVIEW_TYPES, buildFlow, defaultSteps, evaluate, namedOn, pickTemplate, planOptions, selfAllowed, stamp, withKinds } = require('./engine');
 
 async function listTemplates(c, type) {
   const r = await c.query(
@@ -40,7 +40,7 @@ async function reviewSteps(c, type, context) {
 
 // Người giữ vai trò của một bước trong Phòng ban; bước chỉ định người thì chỉ người đó.
 async function roleStepHolders(c, step, division) {
-  return (await roleHolders(c, step.role, step.userId ? null : division)).filter((id) => !step.userId || step.userId === id);
+  return (await roleHolders(c, step.role, namedOn(step).length ? null : division)).filter((id) => !namedOn(step).length || namedOn(step).includes(id));
 }
 
 // Các bước dự kiến khi chưa biết giá trị hồ sơ, kèm tên người đủ điều kiện.
@@ -85,11 +85,11 @@ async function usesRole(c, type, role) {
 async function withApprovers(c, flow, { division, creatorIds = [] }, type) {
   const kept = [];
   for (const step of flow) {
-    const holders = await roleHolders(c, step.role, step.userId ? null : division);
-    if (holders.some((id) => (selfAllowed(type, step) || !creatorIds.includes(id)) && (!step.userId || step.userId === id))) kept.push(step);
+    const holders = await roleHolders(c, step.role, namedOn(step).length ? null : division);
+    if (holders.some((id) => (selfAllowed(type, step) || !creatorIds.includes(id)) && (!namedOn(step).length || namedOn(step).includes(id)))) kept.push(step);
     else if (!step.optional) {
       const where = division ? ` cho Phòng ban ${division}` : '';
-      throw new HttpError(409, 'NO_APPROVER', step.userId
+      throw new HttpError(409, 'NO_APPROVER', namedOn(step).length
         ? `Bước "${step.name}": người được chỉ định không đủ điều kiện duyệt${where} (không còn giữ vai trò, hoặc là người lập). Nhờ quản trị sửa luồng.`
         : `Bước "${step.name}" chưa có người đủ điều kiện duyệt${where}.`);
     }

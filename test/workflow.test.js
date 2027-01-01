@@ -136,3 +136,13 @@ test('công tắc của bước: tự xử lý, duyệt tiếp, chỉnh số, m�
   const [kept] = buildFlow([step('a', { deadlineKey: 'groupApproval' })], 0);
   assert.equal(deadlineKey({ status: 'PENDING', stepIndex: 0, flow: [kept] }), 'groupApproval');
 });
+
+test('bước chỉ định nhiều người: một trong số đó xử lý được, người khác thì không', () => {
+  const flow = buildFlow([step('a', { userIds: [7, 8] })], 0);
+  const { blockReason } = require('../src/modules/workflow/engine');
+  assert.deepEqual(flow[0].userIds, [7, 8]);
+  const user = (id) => ({ id, roles: ['FAD_BUDGET'], divisions: [] });
+  const ctx = { creatorIds: [1], division: 'X', type: 'budget_plan', amount: 0 };
+  assert.equal(blockReason(flow, 0, user(8), ctx), null);
+  assert.equal(blockReason(flow, 0, user(9), ctx), 'FORBIDDEN_ROLE');
+});

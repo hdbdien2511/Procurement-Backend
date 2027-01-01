@@ -228,9 +228,11 @@ async function release(c, cycle, id, request, actorId) {
   await announce(c, releaseText(company, 'noticeTitle', values), releaseText(company, 'noticeBody', values), actorId);
   const options = await flowOptions(c, divisions);
   for (const plan of plans.filter((p) => !options[p.division]?.notifyOff)) {
-    const directors = await roleHolders(c, 'GROUP_DIRECTOR', plan.division);
+    const picked = options[plan.division]?.notifyUserIds || [];
+    const recipients = picked.length ? picked
+      : [...await leadersOf(c, [plan.division]), ...await roleHolders(c, 'GROUP_DIRECTOR', plan.division)];
     const file = await worksheetOf(c, { id: plan.id, year: cycle.year, division: plan.division });
-    await mail(c, [...new Set([...await leadersOf(c, [plan.division]), ...directors])], {
+    await mail(c, [...new Set(recipients)], {
       subject: releaseText(options[plan.division], 'mailSubject', { ...values, division: plan.division }),
       body: releaseText(options[plan.division], 'mailBody', { ...values, division: plan.division }),
       path: `/plans/${plan.id}`,
@@ -262,7 +264,7 @@ cyclesRouter.post('/:id/publish', requirePermission('budget_cycle.manage'), h(as
       others = others.filter((userId) => holders.includes(userId));
     }
     const chosenApprovers = Object.values(await flowOptions(c, divisions)).map((o) => o.publishUserId).filter(Boolean);
-    for (const chosenId of chosenApprovers) others = others.filter((userId) => userId === chosenId);
+    for (const chosen of chosenApprovers) others = others.filter((userId) => [].concat(chosen).includes(userId));
     if (!others.length) throw new HttpError(409, 'NO_APPROVER', 'Chưa có người thứ hai đủ vai trò để duyệt phát hành. Gán thêm người vào vai trò đặt ở bước phê duyệt phát hành của luồng ngân sách.');
     await c.query('UPDATE budget_cycles SET publish_request = $2 WHERE id = $1', [id, JSON.stringify(request)]);
     await audit(c, req.user.id, 'CYCLE_PUBLISH_REQUEST', 'budget_cycle', String(id), null, request);
