@@ -82,6 +82,11 @@ const optionsSchema = z.object({
   draftRole: z.string().nullable().default(null),
   publishName: stepName,
   publishRole: z.string().nullable().default(null),
+  // Bước đầu đã gỡ khỏi luồng.
+  draftOff: z.boolean().default(false),
+  publishOff: z.boolean().default(false),
+  notifyOff: z.boolean().default(false),
+  prepareOff: z.boolean().default(false),
 });
 
 async function assertOptionRoles(c, { creatorRole, confirmRole, draftRole, publishRole }) {

@@ -41,3 +41,10 @@ test('thư giữ tệp đính kèm khi gửi', () => {
   const attachments = [{ filename: 'a.xlsx', content: Buffer.from('x') }];
   assert.equal(messageOptions({ mailAddress: 'a@b.c' }, { to: 'd@e.f', attachments }).attachments, attachments);
 });
+
+test('phát hành thẳng chỉ khi mọi Phòng ban đã gỡ bước phê duyệt phát hành', () => {
+  const { releasesDirectly } = require('../src/modules/budget/cycle-rules');
+  assert.equal(releasesDirectly({ ITD: { publishOff: true } }), true);
+  assert.equal(releasesDirectly({ ITD: { publishOff: true }, HR: {} }), false);
+  assert.equal(releasesDirectly({}), false);
+});

@@ -63,6 +63,12 @@ function roleGateError(optionsByDivision, userRoles, key) {
   return { code: 'FORBIDDEN_ROLE', message: `Luồng ngân sách giao bước ${step} của ${blocked.join(', ')} cho vai trò khác.` };
 }
 
+// Phát hành thẳng khi luồng của mọi Phòng ban được chọn đã gỡ bước phê duyệt phát hành.
+const releasesDirectly = (optionsByDivision) => {
+  const list = Object.values(optionsByDivision);
+  return list.length > 0 && list.every((o) => o.publishOff);
+};
+
 // Khóa tay: chỉ kỳ đang mở và không còn yêu cầu phát hành chờ duyệt. null là được khóa.
 function closeError(cycle) {
   if (cycle.status !== 'OPEN') return { code: 'BAD_STATE', message: 'Chỉ khóa được kỳ đang mở. Kỳ chưa phát hành thì xóa.' };
@@ -76,4 +82,4 @@ function lockedError(status, override) {
   return { code: 'CYCLE_LOCKED', message: 'Kỳ ngân sách đã khóa. Chỉ Quản trị mua sắm hoặc FAD sửa được.' };
 }
 
-module.exports = { DEADLINES, checkActuals, closeError, lockedError, decisionError, parseDeadlines, roleGateError };
+module.exports = { DEADLINES, checkActuals, closeError, lockedError, decisionError, parseDeadlines, roleGateError, releasesDirectly };
