@@ -37,7 +37,7 @@ dashboardRouter.get('/', requirePermission('budget_plan.view'), h(async (req, re
   const scope = viewDivisions(user);
   const cycle = (await pool.query('SELECT status, deadlines FROM budget_cycles WHERE year = $1', [year])).rows[0] || null;
   const plans = (await pool.query(
-    `SELECT id, division, status, flow, step_index FROM budget_plans
+    `SELECT id, division, status, flow, step_index, from_cycle, baseline, removed_notes FROM budget_plans
      WHERE year = $1 AND status <> 'CANCELLED' AND ($2::text[] IS NULL OR division = ANY($2)) AND ($3 OR NOT fad_draft) ORDER BY division`,
     [year, scope, seesDrafts(user)],
   )).rows;
@@ -69,7 +69,7 @@ dashboardRouter.get('/', requirePermission('budget_plan.view'), h(async (req, re
     const assignments = await assignmentsOf(pool, p.id);
     const restriction = viewRestrictionOf(assignments, user);
     const seen = (l) => !restriction || inScope(restriction, l);
-    const info = await comparison(pool, { ...p, year }, lines);
+    const info = await comparison(pool, { ...p, year }, lines, restriction ? seen : undefined);
     const files = (await pool.query(
       `SELECT DISTINCT file_group, cost_code AS "costCode" FROM budget_attachments WHERE plan_id = $1 AND category = 'EVIDENCE'`, [p.id],
     )).rows;
@@ -77,7 +77,7 @@ dashboardRouter.get('/', requirePermission('budget_plan.view'), h(async (req, re
       id: p.id, division: p.division, status: p.status, lines, restriction,
       actuals: prior.filter((a) => a.division === p.division)
         .map((a) => ({ costCode: a.cost_code, budgetLevel: levels.get(a.cost_code), amount: a.amount })),
-      missingNotes: info?.rows ? missingNotes(lines, info.rows, seen).length : 0,
+      missingNotes: info?.rows ? missingNotes(lines, info.rows, seen).length + info.rows.filter((r) => r.removed && !r.note).length : 0,
       evidence: files.filter((f) => !f.costCode || seen({ costCode: f.costCode, budgetLevel: levels.get(f.costCode) })).length,
       assignments: restriction || assignments,
       all: assignments,

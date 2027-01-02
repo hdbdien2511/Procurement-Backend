@@ -18,7 +18,7 @@ const { registerSigning, signerInfo, signingInfo } = require('./signing');
 const { registerExternal } = require('./external');
 const { registerAssignments } = require('./assignments');
 const { leadersOf, mail, notifyAdjusted, notifyPlan } = require('./notify');
-const { EDITABLE, assertYearOpen, cycleLocked, assertNotPackaged, snapshotPlan, assertNotes, assignmentsOf, comparison, creatorsOf, editorIds, loadLines, loadPlan, assertVisible, seesDrafts, awaitingPublish } = require('./repo');
+const { EDITABLE, assertYearOpen, cycleLocked, assertNotPackaged, snapshotPlan, assertNotes, assignmentsOf, comparison, rebaseline, creatorsOf, editorIds, loadLines, loadPlan, assertVisible, seesDrafts, awaitingPublish } = require('./repo');
 const { lineHistory } = require('./history-rules');
 const { inScope, restrictionOf, viewRestrictionOf } = require('./scope');
 const { stageOf } = require('./stage-rules');
@@ -106,6 +106,7 @@ function planDto(p) {
     submittedAt: p.submitted_at,
     approvedAt: p.approved_at,
     fadDraft: p.fad_draft,
+    fromCycle: p.from_cycle,
   };
 }
 
@@ -347,6 +348,7 @@ plansRouter.post(
       await c.query('DELETE FROM budget_lines WHERE plan_id = $1', [id]);
       await insertLines(c, id, body.lines);
       await c.query('UPDATE budget_plans SET revision = revision + 1 WHERE id = $1', [id]);
+      await rebaseline(c, plan, await loadLines(c, id));
       await record(c, { type: 'budget_plan', id, step: 'FAD_BUDGET', actorId: user.id, decision: 'ADJUST', comment: body.note });
       await audit(c, user.id, 'PLAN_FAD_ADJUST', 'budget_plan', id, { lines: before }, { note: body.note, lines: await loadLines(c, id) });
       await announce(c, `FAD điều chỉnh ngân sách ${plan.division} năm ${plan.year}`, body.note, user.id);
@@ -453,7 +455,7 @@ plansRouter.get(
       assignments,
       // null: được sửa cả phiếu; ngược lại là danh sách việc của chính người xem.
       myAssignments: mine,
-      comparison: await comparison(pool, plan, shown),
+      comparison: await comparison(pool, plan, shown, limit ? (l) => inScope(limit, l) : undefined),
       reference: reference && limit ? { ...reference, rows: reference.rows.filter(seen) } : reference,
       canDecide: !code,
       failActions: code ? [] : ['RETURN', 'REJECT'].filter((d) => failAllowed(plan.flow[plan.step_index], d)),
@@ -556,7 +558,10 @@ plansRouter.put(
     const user = req.user;
     const id = z.coerce.number().int().parse(req.params.id);
     const body = planSchema.omit({ year: true, division: true })
-      .extend({ lines: z.array(lineSchema), revision: z.number().int().optional(), reason: z.string().trim().max(1000).nullish() })
+      .extend({
+        lines: z.array(lineSchema), revision: z.number().int().optional(), reason: z.string().trim().max(1000).nullish(),
+        removedNotes: z.record(z.string().max(2000)).optional(),
+      })
       .parse(req.body);
     await tx(async (c) => {
       const plan = await loadPlan(c, id, true);
@@ -593,9 +598,15 @@ plansRouter.put(
         await insertLines(c, id, body.lines);
         await c.query('UPDATE budget_plans SET note = $2 WHERE id = $1', [id, body.note || null]);
       }
+      // Người được giao chỉ ghi được lý do cho mã trong phần mình.
+      if (body.removedNotes) {
+        const levels = new Map((await c.query('SELECT code, budget_level FROM public_cost_codes')).rows.map((r) => [r.code, r.budget_level]));
+        const own = Object.entries(body.removedNotes).filter(([costCode]) => !mine || inScope(mine, { costCode, budgetLevel: levels.get(costCode) }));
+        await c.query('UPDATE budget_plans SET removed_notes = removed_notes || $2::jsonb WHERE id = $1', [id, JSON.stringify(Object.fromEntries(own))]);
+      }
       await c.query('UPDATE budget_plans SET revision = revision + 1 WHERE id = $1', [id]);
       // Sửa bản nháp của FAD không tính là lập phiếu, để FAD còn rà soát được.
-      await audit(c, user.id, plan.fad_draft ? 'PLAN_DRAFT_UPDATE' : 'PLAN_UPDATE', 'budget_plan', id, { lines: before }, { note: body.note, lines: await loadLines(c, id), ...(locked ? { lockedReason: body.reason } : {}) });
+      await audit(c, user.id, plan.fad_draft ? 'PLAN_DRAFT_UPDATE' : 'PLAN_UPDATE', 'budget_plan', id, { lines: before }, { note: body.note, lines: await loadLines(c, id), ...(body.removedNotes ? { removedNotes: body.removedNotes } : {}), ...(locked ? { lockedReason: body.reason } : {}) });
     });
     res.json({ ok: true });
   }),
@@ -613,6 +624,9 @@ plansRouter.delete(
       await assertYearOpen(c, plan.year, user);
       if (!['DRAFT', 'RETURNED'].includes(plan.status)) {
         throw new HttpError(409, 'LOCKED', 'Chỉ xóa được phiếu nháp hoặc bị trả lại.');
+      }
+      if (plan.from_cycle) {
+        throw new HttpError(409, 'FROM_CYCLE', 'Phiếu phát hành từ kỳ ngân sách, không xóa được. Cần bỏ hẳn thì nhờ ADMIN hủy hồ sơ.');
       }
       if (restrictionOf(await assignmentsOf(c, id), user)) throw new HttpError(403, 'OUT_OF_SCOPE', 'Phiếu đã giao việc, chỉ người giao việc xóa được.');
       if ((await c.query('SELECT 1 FROM budget_attachments WHERE plan_id = $1 LIMIT 1', [id])).rowCount) {

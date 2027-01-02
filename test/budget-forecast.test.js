@@ -1,7 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { compute, needsNote, notReady, spread } = require('../src/modules/budget/forecast-rules');
-const { compare, missingNotes } = require('../src/modules/budget/scope');
+const { compare, missingNotes, removedRows } = require('../src/modules/budget/scope');
 
 const months = (list) => [...list, ...Array(12 - list.length).fill(0)];
 const line = (over) => ({ costCode: 'HWM_1', actuals: months(Array(9).fill(100)), ...over });
@@ -61,4 +61,11 @@ test('phiếu lập từ forecast: Phòng ban đổi số hoặc thêm mã thì 
   const rows = compare(lines, new Map(), 5, forecast);
   assert.deepEqual(rows.map((r) => r.needsNote), [true, false, true]);
   assert.deepEqual(missingNotes(lines, rows), [1]);
+});
+
+test('bỏ hẳn mã trong forecast thì phải ghi lý do, chỉ tính trong phạm vi được giao', () => {
+  const forecast = new Map([['A', { amount: 100 }], ['B', { amount: 50 }], ['C', { amount: 5 }]]);
+  const rows = removedRows([{ costCode: 'A' }], forecast, { C: 'hết hợp đồng' });
+  assert.deepEqual(rows.map((r) => [r.costCode, r.note]), [['B', ''], ['C', 'hết hợp đồng']]);
+  assert.deepEqual(removedRows([], forecast, {}, new Map(), (l) => l.costCode === 'B').map((r) => r.costCode), ['B']);
 });

@@ -48,6 +48,14 @@ function compare(lines, actuals, variancePct, forecast = null) {
   });
 }
 
+// Mã FAD đã đưa vào mà phiếu không còn dòng nào. reasons: {mã: lý do bỏ}. only: lọc theo phạm vi.
+function removedRows(lines, forecast, reasons = {}, levels = new Map(), only = () => true) {
+  const kept = new Set(lines.map((l) => l.costCode));
+  return [...(forecast || [])]
+    .filter(([costCode]) => !kept.has(costCode) && only({ costCode, budgetLevel: levels.get(costCode) }))
+    .map(([costCode, fad]) => ({ costCode, removed: true, planned: 0, forecast: fad.amount, needsNote: true, note: reasons[costCode]?.trim() || '' }));
+}
+
 // Số thứ tự (từ 1) các dòng phải giải trình mà còn trống. only: lọc theo phạm vi.
 // Diễn giải chép nguyên của FAD không tính là giải trình cho số đã đổi.
 function missingNotes(lines, rows, only = () => true) {
@@ -59,4 +67,4 @@ function missingNotes(lines, rows, only = () => true) {
   });
 }
 
-module.exports = { clashes, compare, createDivisions, inScope, missingNotes, overlapping, restrictionOf, viewRestrictionOf };
+module.exports = { clashes, compare, createDivisions, inScope, missingNotes, overlapping, removedRows, restrictionOf, viewRestrictionOf };

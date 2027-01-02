@@ -2,7 +2,7 @@
 const { actorsOf } = require('../audit/index');
 const { can } = require('../identity/index');
 const { HttpError } = require('../../shared/http');
-const { compare, missingNotes } = require('./scope');
+const { compare, missingNotes, removedRows } = require('./scope');
 const { lockedError } = require('./cycle-rules');
 
 const EDIT_ACTIONS = ['PLAN_CREATE', 'PLAN_CLONE', 'PLAN_IMPORT', 'PLAN_UPDATE', 'PLAN_SUBMIT'];
@@ -93,6 +93,8 @@ async function assignmentsOf(c, planId) {
 // Số FAD forecast đã phát hành theo mã, hoặc null. Chỉ phiếu sinh từ kỳ mới so với forecast.
 async function fadForecast(c, plan) {
   if (!plan.from_cycle) return null;
+  // FAD đã chỉnh số sau phát hành thì so với số đã chỉnh.
+  if (plan.baseline) return new Map(Object.entries(plan.baseline));
   const r = await c.query(
     `SELECT cost_code, sum(amount)::float8 AS amount, array_remove(array_agg(note), NULL) AS notes
      FROM budget_forecast_lines WHERE year = $1 AND division = $2 AND NOT excluded AND amount > 0 GROUP BY cost_code`,
@@ -101,8 +103,20 @@ async function fadForecast(c, plan) {
   return r.rowCount ? new Map(r.rows.map((x) => [x.cost_code, { amount: x.amount, notes: x.notes }])) : null;
 }
 
+// Lấy số FAD vừa chỉnh làm mốc mới. Phiếu không lập từ forecast thì không đổi.
+async function rebaseline(c, plan, lines) {
+  if (!await fadForecast(c, plan)) return;
+  const baseline = {};
+  for (const l of lines) {
+    const b = (baseline[l.costCode] ||= { amount: 0, notes: [] });
+    b.amount += l.amount;
+    if (l.justification) b.notes.push(l.justification);
+  }
+  await c.query('UPDATE budget_plans SET baseline = $2 WHERE id = $1', [plan.id, JSON.stringify(baseline)]);
+}
+
 // So sánh với forecast của FAD và thực chi năm trước. null khi năm chưa mở kỳ.
-async function comparison(c, plan, lines) {
+async function comparison(c, plan, lines, only) {
   const cycle = (await c.query('SELECT variance_pct::float8 AS pct, deadlines FROM budget_cycles WHERE year = $1', [plan.year])).rows[0];
   if (!cycle) return null;
   const forecast = await fadForecast(c, plan);
@@ -113,12 +127,23 @@ async function comparison(c, plan, lines) {
     [plan.year - 1, plan.division],
   )).rows;
   const rows = compare(lines, new Map(actuals.map((a) => [a.cost_code, a.amount])), cycle.pct, forecast);
-  return { variancePct: cycle.pct, deadlines: cycle.deadlines, rows, hasForecast: Boolean(forecast) };
+  if (!forecast) return { variancePct: cycle.pct, deadlines: cycle.deadlines, rows, hasForecast: false };
+  const levels = new Map((await c.query('SELECT code, budget_level FROM public_cost_codes')).rows.map((r) => [r.code, r.budget_level]));
+  const removed = removedRows(lines, forecast, plan.removed_notes || {}, levels, only);
+  // Số mốc của từng mã trong phạm vi người xem, để màn nhập biết mã nào vừa bị bỏ.
+  const marks = Object.fromEntries([...forecast].filter(([costCode]) => !only || only({ costCode, budgetLevel: levels.get(costCode) }))
+    .map(([costCode, f]) => [costCode, f.amount]));
+  return {
+    variancePct: cycle.pct, deadlines: cycle.deadlines, rows: [...rows, ...removed], hasForecast: true,
+    forecast: marks, removedNotes: plan.removed_notes || {},
+  };
 }
 
 async function assertNotes(c, plan, lines, only) {
-  const info = await comparison(c, plan, lines);
+  const info = await comparison(c, plan, lines, only);
   if (!info?.rows) return;
+  const silent = info.rows.filter((r) => r.removed && !r.note).map((r) => r.costCode);
+  if (silent.length) throw new HttpError(400, 'NOTE_REQUIRED', `Cần ghi lý do bỏ mã ${silent.join(', ')} đã có trong forecast của FAD.`);
   const missing = missingNotes(lines, info.rows, only);
   if (missing.length) {
     const why = info.hasForecast ? 'khác số FAD forecast hoặc là mã mới, ghi lý do của Phòng ban thay cho diễn giải của FAD' : `tăng quá ${info.variancePct}% so với thực chi năm trước hoặc là mã mới`;
@@ -126,4 +151,4 @@ async function assertNotes(c, plan, lines, only) {
   }
 }
 
-module.exports = { assertYearOpen, cycleLocked, awaitingPublish, assertVisible, seesDrafts, EDITABLE, assertNotPackaged, snapshotPlan, assertNotes, assignmentsOf, comparison, creatorsOf, editorIds, loadLines, loadPlan };
+module.exports = { assertYearOpen, cycleLocked, awaitingPublish, assertVisible, seesDrafts, EDITABLE, assertNotPackaged, snapshotPlan, assertNotes, assignmentsOf, comparison, rebaseline, creatorsOf, editorIds, loadLines, loadPlan };
