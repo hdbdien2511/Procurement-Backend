@@ -151,7 +151,8 @@ cyclesRouter.get('/:id/divisions', requirePermission('budget_cycle.manage'), h(a
     `SELECT d.code,
             (SELECT COALESCE(sum(l.amount),0)::float8 FROM budget_lines l JOIN budget_plans p ON p.id = l.plan_id
               WHERE p.division = d.code AND p.year = c.year AND p.status <> 'CANCELLED') AS total,
-            (SELECT COALESCE(sum(a.amount),0)::float8 FROM budget_actuals a WHERE a.division = d.code AND a.year = c.year - 1) AS actual
+            (SELECT COALESCE(sum(a.amount),0)::float8 FROM budget_actuals a WHERE a.division = d.code AND a.year = c.year - 1) AS actual,
+            (SELECT COALESCE(max(a.month),0)::int FROM budget_actuals a WHERE a.division = d.code AND a.year = c.year - 1 AND a.amount <> 0) AS months
      FROM budget_cycles c, public_divisions d WHERE c.id = $1`, [id],
   )).rows.map((x) => [x.code, x]));
   const forecasts = await summaries(pool, id);
@@ -163,6 +164,7 @@ cyclesRouter.get('/:id/divisions', requirePermission('budget_cycle.manage'), h(a
       direct: Boolean(options[d.code]?.publishOff),
       total: money.get(d.code)?.total || 0,
       actual: money.get(d.code)?.actual || 0,
+      actualMonths: money.get(d.code)?.months || 0,
       receivers: (await namesOf(pool, await receiversOf(pool, d.code, options[d.code]))).map((u) => u.name),
     });
   }
