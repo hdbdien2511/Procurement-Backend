@@ -435,11 +435,12 @@ plansRouter.get(
        FROM budget_plan_versions v JOIN public_users u ON u.id = v.created_by WHERE v.plan_id = $1 ORDER BY v.version DESC`,
       [id],
     )).rows;
+    // Phiên bản cũ cũng gom theo Main Item hiện tại của mã.
+    const current = await currentMainItem();
+    versions = versions.map((v) => ({ ...v, lines: v.lines.map(current) }));
     if (limit) {
-      // Dòng ở phiên bản cũ chưa chắc có Main Item: tra lại theo danh mục.
-      const levels = new Map((await pool.query('SELECT code, budget_level FROM public_cost_codes')).rows.map((r) => [r.code, r.budget_level]));
       versions = versions.map((v) => {
-        const own = v.lines.filter((l) => inScope(limit, { costCode: l.costCode, budgetLevel: levels.get(l.costCode) }));
+        const own = v.lines.filter((l) => inScope(limit, l));
         return { ...v, lines: own, total: own.reduce((sum, l) => sum + l.amount, 0) };
       });
     }
@@ -469,6 +470,12 @@ plansRouter.get(
   }),
 );
 
+// Trả về hàm thay Main Item đã chụp trong dòng bằng Main Item hiện tại của mã.
+async function currentMainItem() {
+  const levels = new Map((await pool.query('SELECT code, budget_level FROM public_cost_codes')).rows.map((r) => [r.code, r.budget_level]));
+  return (line) => (levels.has(line.costCode) ? { ...line, budgetLevel: levels.get(line.costCode) } : line);
+}
+
 // Giá trị cũ, mới của từng dòng. Người được giao chỉ thấy phần mình.
 plansRouter.get(
   '/:id/line-history',
@@ -480,7 +487,13 @@ plansRouter.get(
     if (!isNamed(plan.flow, user)) assertViewDivision(user, plan.division);
     await assertVisible(pool, user, id);
     const actions = ['PLAN_UPDATE', 'PLAN_FAD_ADJUST', 'PLAN_IMPORT', ...(seesDrafts(user) ? ['PLAN_DRAFT_UPDATE'] : [])];
-    const history = lineHistory(await entriesOf(pool, 'budget_plan', id, actions), viewRestrictionOf(await assignmentsOf(pool, id), user, isNamed(plan.flow, user)));
+    const current = await currentMainItem();
+    const entries = (await entriesOf(pool, 'budget_plan', id, actions)).map((e) => ({
+      ...e,
+      before: e.before?.lines ? { ...e.before, lines: e.before.lines.map(current) } : e.before,
+      after: e.after?.lines ? { ...e.after, lines: e.after.lines.map(current) } : e.after,
+    }));
+    const history = lineHistory(entries, viewRestrictionOf(await assignmentsOf(pool, id), user, isNamed(plan.flow, user)));
     const names = new Map((await pool.query(
       'SELECT id, full_name FROM public_users WHERE id = ANY($1)', [[...new Set(history.map((e) => e.actorId))]],
     )).rows.map((u) => [u.id, u.full_name.replace(/\s*\(.*\)$/, '')]));
@@ -835,7 +848,7 @@ plansRouter.post(
       if (manage) {
         await createCodes(c, user.id, missing);
         for (const row of body.rows) {
-          if (row.budgetLevel) await fillBudgetLevel(c, row.costCode, row.budgetLevel);
+          if (row.budgetLevel) await fillBudgetLevel(c, row.costCode, row.budgetLevel, user.id);
         }
       }
       for (const [i, g] of [...groups.values()].entries()) {

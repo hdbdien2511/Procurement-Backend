@@ -7,7 +7,8 @@ async function referenceOf(c, plan) {
   const year = plan.year - 1;
   const codes = (await c.query(
     `SELECT code AS "costCode", name AS "costName", budget_level AS "budgetLevel", expense_type AS "expenseType", active
-     FROM public_cost_codes ORDER BY budget_level NULLS LAST, code`,
+     FROM public_cost_codes
+     ORDER BY (SELECT sort_order FROM public_main_items WHERE name = budget_level) NULLS LAST, budget_level NULLS LAST, code`,
   )).rows;
   const { allowed } = await activeCodes(c);
   const actuals = (await c.query(
