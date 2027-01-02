@@ -51,13 +51,21 @@ function markSubmitted(sheet, line) {
   return { ...sheet, previous: sheet?.submitted || null, submitted: now };
 }
 
-// Các ô đã đổi so với lần trình trước lần trình gần nhất. previous rỗng nghĩa là mới trình lần đầu.
-function changedSince(sheet, line) {
-  const base = sheet?.previous;
-  if (!base) return [];
-  return ['amount', 'note'].filter((k) => (k === 'note' ? (line.note || '') !== base.note : line.amount !== base.amount));
+/*
+ * Ô đã đổi kèm số cũ, để người duyệt rà. So với lần trình gần nhất (số sửa sau khi trình);
+ * chưa sửa gì sau khi trình thì so với lần trình trước đó. Chưa trình lần nào thì chưa có gì để so.
+ */
+function wasOf(sheet, line) {
+  const out = {};
+  for (const key of ['amount', 'note']) {
+    const now = key === 'note' ? line.note || '' : line.amount;
+    const base = [sheet?.submitted, sheet?.previous].find((x) => x && x[key] !== now);
+    if (base) out[key] = base[key];
+  }
+  return out;
 }
+const changedSince = (sheet, line) => Object.keys(wasOf(sheet, line));
 
 const unfixed = (lines) => lines.filter((l) => !l.excluded && l.sheet?.fix && !l.sheet.fix.done).map((l) => l.costCode);
 
-module.exports = { LOCKED, addComment, changedSince, itemAmount, itemsTotal, markSubmitted, mergeSheet, overrideOf, removeComment, threadsOf, unfixed };
+module.exports = { LOCKED, addComment, changedSince, itemAmount, itemsTotal, markSubmitted, mergeSheet, overrideOf, removeComment, threadsOf, unfixed, wasOf };

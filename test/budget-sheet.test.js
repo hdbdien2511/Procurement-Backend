@@ -33,6 +33,11 @@ test('chỉ báo ô đã đổi từ lần trình thứ hai', () => {
   assert.deepStrictEqual(r.changedSince(second, { amount: 120, note: 'a' }), ['amount']);
 });
 
+test('số sửa sau lần trình đầu được đánh dấu kèm số cũ', () => {
+  const first = r.markSubmitted({}, { amount: 100, note: 'a' });
+  assert.deepStrictEqual(r.wasOf(first, { amount: 90, note: 'a' }), { amount: 100 });
+});
+
 test('dòng cần sửa chưa đánh dấu thì còn phải làm', () => {
   const line = (done, excluded) => ({ costCode: 'A', excluded, sheet: { fix: { done } } });
   assert.deepStrictEqual(r.unfixed([line(false), line(true), line(false, true)]), ['A']);

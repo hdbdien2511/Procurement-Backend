@@ -42,7 +42,9 @@ async function recordChanges(c, { year, division, planId = null, step = null, ro
   if (missing.length) {
     const codes = [...new Set(missing.map((m) => m.costCode))].join(', ');
     const err = new HttpError(400, 'CHANGE_REASON_REQUIRED', `Cần ghi lý do khi sửa số do người khác nhập: ${codes}.`);
-    err.details = missing.map((m) => ({
+    // Một dòng chỉ hỏi lý do một lần, dù đổi nhiều ô.
+    const lines = [...new Map(missing.map((m) => [JSON.stringify([m.costCode, m.expenseType, m.item]), m])).values()];
+    err.details = lines.map((m) => ({
       costCode: m.costCode, expenseType: m.expenseType, item: m.item, field: m.field, oldValue: m.oldValue, newValue: m.newValue,
     }));
     throw err;
@@ -130,7 +132,8 @@ async function historyOf(c, user, { year, division }) {
   const fad = (can(user, 'budget_cycle.manage') || can(user, 'budget_plan.apply')) && !user.divisions.includes(division);
   const { entries, unsent } = visibleRows(stored, { fad, sends: fad && plan ? await sendsOf(c, plan) : [] });
 
-  const forecast = plan ? await fadForecast(c, plan) : null;
+  // Chưa phát hành thì chưa có "số FAD phát hành".
+  const forecast = plan && !plan.fad_draft ? await fadForecast(c, plan) : null;
   const lines = new Map();
   const lineOf = (x) => {
     const key = lineKey(x);
@@ -173,11 +176,14 @@ const COLUMNS = [
   ['Nội dung', 14], ['Số cũ', 18], ['Số mới', 18], ['Lý do', 48],
 ].map(([header, width]) => ({ header, width }));
 
+const FIELDS = { amount: 'Số tiền', justification: 'Diễn giải', payForecast: 'Ước thanh toán', manualEstimate: 'Số ước nhập tay', outlook1: 'Định hướng năm 1', outlook2: 'Định hướng năm 2', outlook3: 'Định hướng năm 3' };
+const fieldName = (f) => (f.startsWith('item:') ? `Dòng chi tiết ${f.slice(5)}` : FIELDS[f] || f);
+
 function historyFile(data) {
   const when = (v) => new Date(v).toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' });
   const rows = data.entries.map((e) => [
     when(e.at), e.actorName, e.role, STEPS[e.step - 1] ? `${e.step}. ${STEPS[e.step - 1].job}` : '', e.round, e.costCode, e.expenseType, e.item,
-    e.field === 'amount' ? 'Số tiền' : e.field === 'justification' ? 'Diễn giải' : e.field, e.oldValue, e.newValue, e.reason,
+    fieldName(e.field), e.oldValue, e.newValue, e.reason,
   ]);
   return {
     name: `lich-su-so-${data.division}-${data.year}.xlsx`,

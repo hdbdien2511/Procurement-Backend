@@ -43,8 +43,8 @@ function compute(line, lastMonth, saved) {
   if (method === 'AVERAGE') estimate = round(toDate + runRate * remaining);
   if (method === 'MANUAL') estimate = round(line.manualEstimate || 0);
 
-  // Khoản trả một lần không tự cộng tăng giá.
-  const inherited = method === 'NONE' ? 0 : settings.groupRates[groupOf(line.costCode)] ?? settings.ratePct;
+  // Ưu tiên tỷ lệ của dòng, rồi của Main Item (mã chưa có Main Item thì theo đầu mã), rồi của kỳ.
+  const inherited = settings.groupRates[line.mainItem || groupOf(line.costCode)] ?? settings.ratePct;
   const ratePct = line.ratePct ?? inherited;
   const auto = round(estimate * (1 + ratePct / 100));
   const amount = line.override === null || line.override === undefined ? auto : round(line.override);

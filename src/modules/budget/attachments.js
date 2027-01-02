@@ -18,6 +18,15 @@ attachmentsRouter.use(authenticate);
 
 const idOf = (value) => z.coerce.number().int().positive().parse(value);
 
+// Đang chờ duyệt phát hành thì người trình không đổi chứng từ, như với số liệu.
+async function assertNotSubmitted(c, plan, user) {
+  if (!plan.fad_draft) return;
+  const request = (await c.query('SELECT publish_request AS request FROM budget_cycles WHERE year = $1', [plan.year])).rows[0]?.request;
+  if (request?.by === user.id && request.divisions.includes(plan.division)) {
+    throw new HttpError(409, 'LOCKED', 'Đang chờ duyệt phát hành. Rút lại yêu cầu rồi mới đổi chứng từ.');
+  }
+}
+
 // Người bị giới hạn phạm vi chỉ đụng được tệp của mã chi phí mình được giao. writing: chỉ tính phần chưa nộp.
 async function assertCode(c, plan, user, costCode, writing) {
   if (!costCode) return;
@@ -95,6 +104,7 @@ attachmentsRouter.post('/', requirePermission('budget_plan.edit', 'budget_cycle.
       await assertVisible(c, user, plan.id);
       await assertYearOpen(c, plan.year, user);
       if (!EDITABLE.includes(plan.status)) throw new HttpError(409, 'LOCKED', 'Phiếu đã gửi duyệt hoặc đang hiệu lực, không thêm tệp được.');
+      await assertNotSubmitted(c, plan, user);
       costCode = body.costCode || null;
       await assertCode(c, plan, user, costCode, true);
       year = plan.year;
@@ -143,15 +153,18 @@ attachmentsRouter.get('/:id/download', requirePermission('budget_plan.view', 'bu
 attachmentsRouter.delete('/:id', requirePermission('budget_plan.edit', 'budget_cycle.manage'), h(async (req, res) => {
   await tx(async (c) => {
     const file = (await c.query(
-      `SELECT id, plan_id, name, uploaded_by FROM budget_attachments WHERE id = $1 AND category = 'EVIDENCE' AND removed_at IS NULL FOR UPDATE`,
+      `SELECT id, plan_id, file_group, name, uploaded_by FROM budget_attachments WHERE id = $1 AND category = 'EVIDENCE' AND removed_at IS NULL FOR UPDATE`,
       [idOf(req.params.id)],
     )).rows[0];
     if (!file) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy tệp.');
     if (file.uploaded_by !== req.user.id) throw new HttpError(403, 'FORBIDDEN', 'Chỉ người tải lên được gỡ tệp này.');
     const plan = await loadPlan(c, file.plan_id, true);
+    assertWriteDivision(req.user, plan.division);
     await assertYearOpen(c, plan.year, req.user);
     if (!EDITABLE.includes(plan.status)) throw new HttpError(409, 'LOCKED', 'Phiếu đã gửi duyệt hoặc đang hiệu lực, không gỡ tệp được.');
-    await c.query('UPDATE budget_attachments SET removed_at = now(), removed_by = $2 WHERE id = $1', [file.id, req.user.id]);
+    await assertNotSubmitted(c, plan, req.user);
+    // Gỡ cả các bản cũ cùng tên, nếu không bản trước sẽ hiện lại.
+    await c.query('UPDATE budget_attachments SET removed_at = now(), removed_by = $2 WHERE file_group = $1 AND removed_at IS NULL', [file.file_group, req.user.id]);
     await audit(c, req.user.id, 'BUDGET_FILE_REMOVE', 'budget_plan', String(plan.id), { name: file.name }, null);
   });
   res.json({ ok: true });

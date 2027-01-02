@@ -25,9 +25,14 @@ test('tỷ lệ tăng lấy theo dòng, rồi nhóm mã, rồi kỳ', () => {
   assert.equal(compute(line({ costCode: 'SWM_1' }), 9, settings).ratePct, 5);
 });
 
-test('nghi trả một lần thì không ước thêm, không cộng tăng giá, có cảnh báo', () => {
+test('tỷ lệ của Main Item được ưu tiên hơn đầu mã', () => {
+  const settings = { ratePct: 5, groupRates: { 'Phần cứng': 10, HWM: 8 } };
+  assert.equal(compute(line({ mainItem: 'Phần cứng' }), 9, settings).ratePct, 10);
+});
+
+test('nghi trả một lần thì không ước thêm, vẫn cộng tăng giá, có cảnh báo', () => {
   const r = compute(line({ actuals: months([0, 500, 0, 0, 0, 0, 0, 0, 0]) }), 9, {});
-  assert.deepEqual([r.method, r.estimate, r.amount, r.warnings], ['NONE', 500, 500, ['ONE_OFF']]);
+  assert.deepEqual([r.method, r.estimate, r.amount, r.warnings], ['NONE', 500, 525, ['ONE_OFF']]);
 });
 
 test('ít tháng số liệu hoặc chênh lớn thì cảnh báo', () => {

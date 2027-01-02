@@ -342,6 +342,11 @@ cyclesRouter.post('/:id/publish/approve', requirePermission('budget_cycle.manage
     const divisions = chosen ? cycle.request.divisions.filter((d) => chosen.includes(d)) : cycle.request.divisions;
     if (!divisions.length) throw new HttpError(409, 'NO_REQUEST', 'Phòng ban này không còn chờ duyệt.');
     const rest = cycle.request.divisions.filter((d) => !divisions.includes(d));
+    const own = (await c.query(
+      'SELECT DISTINCT division FROM budget_number_changes WHERE year = $1 AND division = ANY($2) AND step = 1 AND actor_id = $3',
+      [cycle.year, divisions, req.user.id],
+    )).rows.map((r) => r.division);
+    if (own.length) throw new HttpError(409, 'SAME_PERSON', `Bạn đã tham gia lập bảng của ${own.join(', ')}. Cần một người khác duyệt phát hành.`);
     await assertFlowRole(c, divisions, req.user, 'publishRole');
     await assertReady(c, id, divisions);
     const count = (await release(c, cycle, id, { ...cycle.request, divisions }, req.user.id)).length;

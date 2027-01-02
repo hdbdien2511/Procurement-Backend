@@ -13,7 +13,7 @@ const { recordChanges } = require('./changes');
 const { mail } = require('./notify');
 const { codeErrors } = require('./validate');
 const { changePct, compute, groupOf, missingFields, needsNote, notReady, settingsOf, sheetOf, spread } = require('./forecast-rules');
-const { addComment, changedSince, markSubmitted, mergeSheet, overrideOf, removeComment, threadsOf, unfixed } = require('./forecast-sheet-rules');
+const { addComment, changedSince, markSubmitted, mergeSheet, overrideOf, removeComment, threadsOf, unfixed, wasOf } = require('./forecast-sheet-rules');
 
 const HISTORY = ['FORECAST_GENERATE', 'FORECAST_UPDATE', 'FORECAST_RETURN', 'FORECAST_REJECT'];
 const entityId = (year, division) => `${year}-${division}`;
@@ -28,7 +28,7 @@ const cycleOf = async (c, id, lock = false) => {
 };
 
 const planOf = async (c, year, division) => (await c.query(
-  "SELECT id, fad_draft AS \"fadDraft\", status FROM budget_plans WHERE year = $1 AND division = $2 AND status <> 'CANCELLED' ORDER BY id DESC LIMIT 1",
+  "SELECT id, fad_draft AS \"fadDraft\", status, revision FROM budget_plans WHERE year = $1 AND division = $2 AND status <> 'CANCELLED' ORDER BY id DESC LIMIT 1",
   [year, division],
 )).rows[0] || null;
 
@@ -92,19 +92,21 @@ async function extrasOf(c, year, division) {
   return { payments, references, budgets };
 }
 
+const mainItemsOf = async (c) => new Map((await c.query('SELECT code, budget_level AS "mainItem" FROM public_cost_codes')).rows.map((x) => [x.code, x.mainItem]));
+
 // Ghi các dòng đã tính và chép sang bản nháp phiếu để phát hành đúng số đang thấy.
 async function save(c, cycle, division, header, lines, userId) {
   const settings = settingsOf(cycle.settings);
   await c.query(
     `INSERT INTO budget_forecasts (year, division, cost_center, last_month, actual_batch, settings)
      VALUES ($1,$2,$3,$4,$5,$6)
-     ON CONFLICT (year, division) DO UPDATE SET cost_center = $3, last_month = $4, actual_batch = $5, settings = $6,
-       decision = NULL, decision_reason = NULL, decided_by = NULL, decided_at = NULL`,
+     ON CONFLICT (year, division) DO UPDATE SET cost_center = $3, last_month = $4, actual_batch = $5, settings = $6`,
     [cycle.year, division, header.costCenter, header.lastMonth, header.actualBatch, JSON.stringify(settings)],
   );
   await c.query('DELETE FROM budget_forecast_lines WHERE year = $1 AND division = $2', [cycle.year, division]);
+  const levels = await mainItemsOf(c);
   const computed = lines.map((l) => {
-    const r = compute(l, header.lastMonth, settings);
+    const r = compute({ ...l, mainItem: levels.get(l.costCode) }, header.lastMonth, settings);
     return { ...l, estimate: r.estimate, amount: r.amount };
   });
   for (const l of computed) {
@@ -138,16 +140,32 @@ async function save(c, cycle, division, header, lines, userId) {
   return computed;
 }
 
+// Các số người dùng gõ ngoài số của mã: ước thanh toán, số ước, định hướng, từng dòng chi tiết.
+function typedNumbers(l) {
+  if (!l) return {};
+  const sheet = l.sheet || {};
+  const out = { payForecast: sheet.payForecast ?? null, manualEstimate: l.manualEstimate ?? null };
+  (sheet.outlook || []).forEach((v, i) => { out[`outlook${i + 1}`] = v ?? null; });
+  for (const x of sheet.items || []) out[`item:${x.name}`] = (out[`item:${x.name}`] || 0) + x.amount;
+  return out;
+}
+
 // Lịch sử sửa số của bảng forecast: bước 1 là FAD lập, bước 2 là đang chờ duyệt phát hành.
 // Sửa số do người khác nhập mà thiếu lý do thì recordChanges chặn và hủy cả lần lưu.
 async function recordForecast(c, cycle, division, old, saved, user, { reasons = [], enforce = true } = {}) {
   const amountOf = (l) => (!l || l.excluded ? null : l.amount);
-  const changes = saved.map((l) => {
+  const changes = saved.flatMap((l) => {
     const before = old.get(`${l.costCode}|${l.expenseType}`);
-    return {
-      costCode: l.costCode, expenseType: l.expenseType, oldValue: amountOf(before), newValue: amountOf(l), enteredBy: before?.editedById ?? null,
+    const base = {
+      costCode: l.costCode, expenseType: l.expenseType, enteredBy: before?.editedById ?? null,
       reason: reasons.find((r) => r.costCode === l.costCode && (!r.expenseType || r.expenseType === l.expenseType))?.reason,
     };
+    const a = typedNumbers(before);
+    const b = typedNumbers(l);
+    return [
+      { ...base, field: 'amount', oldValue: amountOf(before), newValue: amountOf(l) },
+      ...[...new Set([...Object.keys(a), ...Object.keys(b)])].map((field) => ({ ...base, field, oldValue: a[field] ?? null, newValue: b[field] ?? null })),
+    ];
   });
   const plan = await planOf(c, cycle.year, division);
   await recordChanges(c, {
@@ -238,6 +256,7 @@ async function summaries(c, cycleId) {
       lines: lines.filter((l) => l.amount > 0).length,
       total: lines.reduce((s, l) => s + l.amount, 0),
       estimate: lines.reduce((s, l) => s + l.estimate, 0),
+      missing: lines.filter((l) => l.amount > 0 && missingFields(l, settingsOf(saved).required, head.lastMonth).length).length,
       over: lines.filter((l) => needsNote(l.amount, l.estimate, variancePct)).length,
       // Mã sai phải chặn ngay ở đây, nếu không Phòng ban nhận phiếu mà không lưu được.
       problem: notReady(head.division, lines, variancePct, settingsOf(saved).required, head.lastMonth)
@@ -280,7 +299,8 @@ function sheetExport(data) {
     l.calc.budget.original, l.calc.budget.adjustment, l.calc.budget.total, l.calc.budget.usedPct ?? '',
     l.calc.priorActual, l.calc.expense.total, l.amount, ...l.calc.outlook, null, null, l.sheet?.khoiAmount ?? 0];
   const live = data.lines.filter((l) => !l.excluded);
-  const items = [...new Set(live.map((l) => l.mainItem || l.group))].sort();
+  const rank = (name) => { const at = (data.mainItems || []).indexOf(name); return at < 0 ? Infinity : at; };
+  const items = [...new Set(live.map((l) => l.mainItem || l.group))].sort((a, b) => rank(a) - rank(b) || String(a).localeCompare(String(b), 'vi'));
   const rows = items.flatMap((item, i) => {
     const own = live.filter((l) => (l.mainItem || l.group) === item);
     const values = own.map(figures);
@@ -303,14 +323,15 @@ function sheetExport(data) {
 const number = z.number().min(0).max(1e15).nullish();
 const saveSchema = z.object({
   costCenter: z.string().min(1).max(50),
+  revision: z.number().int().min(0),
   settings: z.object({
     ratePct: z.number().min(-100).max(1000),
-    groupRates: z.record(z.string().max(30), z.number().min(-100).max(1000)),
+    groupRates: z.record(z.string().max(200), z.number().min(-100).max(1000)),
     months: z.number().int().min(1).max(3),
     spreadPct: z.number().min(0).max(10000),
     outlookRatePct: z.number().min(-100).max(1000).nullish(),
     required: z.array(z.enum(['basis', 'factors', 'khoiAmount', 'khoiFactors'])).optional(),
-  }),
+  }).optional(),
   lines: z.array(z.object({
     costCode: z.string().min(1).max(50),
     expenseType: z.enum(['BAU', 'NEW']),
@@ -356,6 +377,8 @@ function forecastRoutes(router, deps) {
     const codes = await activeCodes(c);
     const own = codes.allowed.get(division);
     const extra = await extrasOf(c, cycle.year - 1, division);
+    const levels = await mainItemsOf(c);
+    const itemOrder = (await c.query('SELECT name FROM public_main_items ORDER BY sort_order, name')).rows.map((x) => x.name);
     const addable = (await c.query('SELECT code, name, expense_type AS "expenseType", budget_level AS "mainItem" FROM public_cost_codes WHERE active ORDER BY code')).rows
       .filter((x) => !own || own.has(x.code));
     const ids = await entriesOf(c, 'budget_forecast', entityId(cycle.year, division), HISTORY, 50);
@@ -367,8 +390,10 @@ function forecastRoutes(router, deps) {
       year: cycle.year, division, variancePct: cycle.variancePct, settings, header, lastMonth, stale,
       role: role || null, block: block || null, released: Boolean(released), planId: plan?.id || null,
       pending: Boolean(cycle.request?.divisions.includes(division)),
+      revision: plan?.revision ?? 0,
+      mainItems: itemOrder,
       lines: stored.map((l) => {
-        const r = compute(l, lastMonth, header.settings);
+        const r = compute({ ...l, mainItem: levels.get(l.costCode) }, lastMonth, header.settings);
         // Tiền thanh toán và ngân sách năm trước gắn vào dòng đúng loại BAU/NEW của danh mục.
         const own = l.expenseType === (codes.expenseTypes.get(l.costCode) || 'BAU');
         const sheetValues = sheetOf(l, {
@@ -376,7 +401,7 @@ function forecastRoutes(router, deps) {
           reference: own ? extra.references.get(l.costCode) : null, budget: extra.budgets.get(`${l.costCode}|${l.expenseType}`),
         });
         return {
-          ...l, threads: threadsOf(l.sheet), changed: changedSince(l.sheet, l), calc: sheetValues, missing: l.excluded || !(l.amount > 0) ? [] : missingFields(l, settings.required, lastMonth),
+          ...l, threads: threadsOf(l.sheet), changed: changedSince(l.sheet, l), was: wasOf(l.sheet, l), calc: sheetValues, missing: l.excluded || !(l.amount > 0) ? [] : missingFields(l, settings.required, lastMonth),
           group: groupOf(l.costCode), toDate: r.toDate, usedMethod: r.method, usedMonths: r.windowMonths, runRate: r.runRate,
           usedRate: r.ratePct, auto: r.auto, warnings: r.warnings, changePct: changePct(l.amount, l.estimate),
           needsNote: !l.excluded && needsNote(l.amount, l.estimate, cycle.variancePct),
@@ -420,8 +445,18 @@ function forecastRoutes(router, deps) {
     const body = saveSchema.parse(req.body);
     await tx(async (c) => {
       let cycle = await guard(c, id, division, req.user);
-      await c.query('UPDATE budget_cycles SET forecast_settings = $2 WHERE id = $1', [id, JSON.stringify(body.settings)]);
-      cycle = await cycleOf(c, id);
+      if (((await planOf(c, cycle.year, division))?.revision ?? 0) !== body.revision) {
+        throw new HttpError(409, 'STALE_DATA', 'Người khác vừa lưu bảng này. Tải lại trang để lấy số mới rồi sửa lại.');
+      }
+      if (body.settings) {
+        // Cách tính chung dùng cho mọi Phòng ban: đang có hồ sơ chờ duyệt thì chỉ người duyệt được đổi.
+        const state = await access(c, cycle, division, req.user, deps);
+        if (cycle.request && state.role !== 'approver') {
+          throw new HttpError(409, 'SETTINGS_LOCKED', 'Đang có Phòng ban chờ duyệt phát hành, chưa đổi được cách tính chung của kỳ.');
+        }
+        await c.query('UPDATE budget_cycles SET forecast_settings = $2 WHERE id = $1', [id, JSON.stringify(body.settings)]);
+        cycle = await cycleOf(c, id);
+      }
       const codes = await activeCodes(c);
       if (!codes.costCenters.has(body.costCenter)) throw new HttpError(400, 'INVALID_CODE', `Cost Center ${body.costCenter} không có hoặc đã ngừng dùng.`);
       const header = await headerOf(c, cycle.year, division);
@@ -504,7 +539,8 @@ function forecastRoutes(router, deps) {
 
   router.delete('/:id/forecast/:code/comment', manage, h(async (req, res) => {
     const b = z.object({ ...lineKey, field: z.enum(['fad', 'khoi']), commentId: z.string().uuid() }).parse(req.body);
-    res.json(await onLine(req, b, (c, { line }) => {
+    res.json(await onLine(req, b, (c, { cycle, line, state }) => {
+      if (state.released || cycle.status === 'CLOSED') throw new HttpError(409, 'FORECAST_LOCKED', state.block);
       const next = removeComment(line.sheet, b.field, b.commentId, req.user.id);
       if (!next) throw new HttpError(403, 'FORBIDDEN', 'Chỉ xóa được bình luận của mình.');
       return next;
@@ -529,7 +565,7 @@ function forecastRoutes(router, deps) {
   router.post('/:id/forecast/:code/new-code', manage, h(async (req, res) => {
     const { id, division } = idOf(req);
     const b = z.object({
-      code: z.string().trim().min(1, 'Nhập mã.').max(50), name: z.string().trim().min(1, 'Nhập tên khoản chi.').max(500),
+      code: z.string().trim().toUpperCase().regex(/^[A-Z0-9][A-Z0-9_.-]{0,29}$/, 'Mã gồm chữ, số, chấm, gạch ngang, gạch dưới, tối đa 30 ký tự.'), name: z.string().trim().min(1, 'Nhập tên khoản chi.').max(500),
       expenseType: z.enum(['BAU', 'NEW']), budgetLevel: z.string().trim().min(1, 'Chọn Main Item.').max(200),
     }).parse(req.body);
     await tx(async (c) => {
@@ -578,6 +614,10 @@ function forecastRoutes(router, deps) {
 
 // Lưu mốc số lúc trình, để lần sau người duyệt thấy ô nào đã đổi.
 async function markSubmission(c, year, divisions) {
+  await c.query(
+    'UPDATE budget_forecasts SET decision = NULL, decision_reason = NULL, decided_by = NULL, decided_at = NULL WHERE year = $1 AND division = ANY($2)',
+    [year, divisions],
+  );
   for (const division of divisions) {
     for (const l of await linesOf(c, year, division)) await setSheet(c, year, division, l, markSubmitted(l.sheet, l));
   }
