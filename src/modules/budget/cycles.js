@@ -11,7 +11,7 @@ const { checkActuals, closeError, deleteError, lockedError, parseDeadlines, rele
 const { leadersOf, mail, withPermission } = require('./notify');
 const { decisionError } = require('./cycle-rules');
 const { worksheetOf } = require('./worksheet');
-const { assertReady, forecastRoutes, summaries } = require('./forecast');
+const { assertReady, forecastRoutes, markSubmission, summaries } = require('./forecast');
 
 const cyclesRouter = express.Router();
 cyclesRouter.use(authenticate);
@@ -311,6 +311,7 @@ cyclesRouter.post('/:id/publish', requirePermission('budget_cycle.manage'), h(as
     if (!divisions.length) throw new HttpError(409, 'NOTHING_TO_PUBLISH', 'Các Phòng ban đã chọn đều được phát hành rồi.');
     await assertFlowRole(c, divisions, req.user, 'draftRole');
     await assertReady(c, id, divisions);
+    await markSubmission(c, cycle.year, divisions);
     const request = { divisions, by: req.user.id, byName: req.user.fullName, at: new Date().toISOString() };
     if (releasesDirectly(await flowOptions(c, divisions))) {
       return { created: (await release(c, cycle, id, request, req.user.id)).length };

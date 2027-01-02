@@ -4,14 +4,18 @@
 // outlookRatePct: tỷ lệ tăng mỗi năm của định hướng, null là theo tỷ lệ chung. required: ô bắt buộc điền trước khi trình.
 const REQUIRED = { basis: 'cơ sở ước tính', factors: 'yếu tố cấu thành chi phí', khoiAmount: 'ngân sách Khối đề xuất', khoiFactors: 'yếu tố cấu thành của Khối' };
 const OUTLOOK_YEARS = 3;
-const DEFAULTS = { ratePct: 5, groupRates: {}, months: 3, spreadPct: 50, outlookRatePct: null, required: Object.keys(REQUIRED) };
+const DEFAULTS = { ratePct: 5, groupRates: {}, months: 3, spreadPct: 50, outlookRatePct: null, required: ['basis', 'factors'] };
 // Có từ 6 tháng số liệu mà mã chỉ phát sinh tối đa 2 tháng thì nghi là khoản trả một lần hoặc theo đợt.
 const ONE_OFF = { seen: 6, spent: 2 };
 
 const round = (n) => Math.round(n);
 const sum = (list) => list.reduce((s, n) => s + n, 0);
 
-const settingsOf = (saved) => ({ ...DEFAULTS, ...(saved || {}), groupRates: saved?.groupRates || {} });
+// Cột Khối khóa ở bước FAD lập nên không bắt buộc, kể cả khi kỳ cũ đã lưu.
+const settingsOf = (saved) => ({
+  ...DEFAULTS, ...(saved || {}), groupRates: saved?.groupRates || {},
+  required: (saved?.required || DEFAULTS.required).filter((k) => !k.startsWith('khoi')),
+});
 
 // Nhóm mã là phần trước dấu gạch dưới: HWM_1.2 thuộc nhóm HWM.
 const groupOf = (costCode) => costCode.split(/[_.]/)[0];

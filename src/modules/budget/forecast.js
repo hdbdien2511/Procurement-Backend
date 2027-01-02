@@ -1,4 +1,5 @@
 // Forecast ngân sách theo Phòng ban: FAD lập, người duyệt rà soát, đồng bộ vào bản nháp phiếu.
+const { randomUUID } = require('crypto');
 const { z } = require('zod');
 const { audit, entriesOf } = require('../audit/index');
 const { activeCodes } = require('../catalog/index');
@@ -10,6 +11,7 @@ const { namedIds } = require('../workflow/index');
 const { roleGateError } = require('./cycle-rules');
 const { codeErrors } = require('./validate');
 const { changePct, compute, groupOf, missingFields, needsNote, notReady, settingsOf, sheetOf, spread } = require('./forecast-rules');
+const { addComment, changedSince, markSubmitted, mergeSheet, overrideOf, removeComment, threadsOf, unfixed } = require('./forecast-sheet-rules');
 
 const HISTORY = ['FORECAST_GENERATE', 'FORECAST_UPDATE', 'FORECAST_RETURN', 'FORECAST_REJECT'];
 const entityId = (year, division) => `${year}-${division}`;
@@ -136,10 +138,15 @@ async function save(c, cycle, division, header, lines, userId) {
 
 // jsonb không giữ thứ tự khóa nên so theo thứ tự cố định.
 const sheetKey = (s) => [s?.payForecast ?? null, s?.basis || '', [0, 1, 2].map((i) => s?.outlook?.[i] ?? null), s?.khoiAmount ?? null,
-  s?.khoiFactors || '', s?.khoiComment || ''];
+  s?.khoiFactors || '', s?.khoiComment || '', s?.items || []];
 
 const inputs = (l) => JSON.stringify([l.method || null, l.months || null, l.ratePct ?? null, l.manualEstimate ?? null,
   l.override ?? null, l.note || '', l.comment || '', Boolean(l.excluded), sheetKey(l.sheet)]);
+
+const setSheet = (c, year, division, line, sheet) => c.query(
+  'UPDATE budget_forecast_lines SET sheet = $5 WHERE year = $1 AND division = $2 AND cost_code = $3 AND expense_type = $4',
+  [year, division, line.costCode, line.expenseType, JSON.stringify(sheet)],
+);
 
 // Tính mới hoặc tính lại từ thực chi hiện tại. Giữ nguyên phần người dùng đã nhập.
 async function generate(c, cycle, division, userId) {
@@ -214,7 +221,9 @@ async function summaries(c, cycleId) {
       estimate: lines.reduce((s, l) => s + l.estimate, 0),
       over: lines.filter((l) => needsNote(l.amount, l.estimate, variancePct)).length,
       // Mã sai phải chặn ngay ở đây, nếu không Phòng ban nhận phiếu mà không lưu được.
-      problem: notReady(head.division, lines, variancePct, settingsOf(saved).required, head.lastMonth) || invalid(codes, head, lines),
+      problem: notReady(head.division, lines, variancePct, settingsOf(saved).required, head.lastMonth)
+        || (unfixed(lines).length ? `${head.division}: còn dòng cần sửa chưa đánh dấu đã sửa (${unfixed(lines).join(', ')})` : null)
+        || invalid(codes, head, lines),
       stale: head.actualBatch !== batch || JSON.stringify(settingsOf(head.settings)) !== settings,
       decision: head.decision,
       reason: head.reason,
@@ -301,6 +310,11 @@ const saveSchema = z.object({
       khoiAmount: number,
       khoiFactors: z.string().max(2000).nullish(),
       khoiComment: z.string().max(2000).nullish(),
+      items: z.array(z.object({
+        name: z.string().trim().min(1, 'Nhập tên khoản của dòng chi tiết.').max(500),
+        quantity: number, price: number, amount: number,
+        note: z.string().max(2000).nullish(),
+      })).max(500).optional(),
     }).optional(),
   })).max(1000),
 });
@@ -340,7 +354,7 @@ function forecastRoutes(router, deps) {
           reference: own ? extra.references.get(l.costCode) : null, budget: extra.budgets.get(`${l.costCode}|${l.expenseType}`),
         });
         return {
-          ...l, calc: sheetValues, missing: l.excluded || !(l.amount > 0) ? [] : missingFields(l, settings.required, lastMonth),
+          ...l, threads: threadsOf(l.sheet), changed: changedSince(l.sheet, l), calc: sheetValues, missing: l.excluded || !(l.amount > 0) ? [] : missingFields(l, settings.required, lastMonth),
           group: groupOf(l.costCode), toDate: r.toDate, usedMethod: r.method, usedMonths: r.windowMonths, runRate: r.runRate,
           usedRate: r.ratePct, auto: r.auto, warnings: r.warnings, changePct: changePct(l.amount, l.estimate),
           needsNote: !l.excluded && needsNote(l.amount, l.estimate, cycle.variancePct),
@@ -399,11 +413,14 @@ function forecastRoutes(router, deps) {
         if (!before && (!codes.costCodes.has(l.costCode) || (own && !own.has(l.costCode)))) {
           throw new HttpError(400, 'INVALID_CODE', `Mã chi phí ${l.costCode} không dùng được cho Phòng ban ${division}.`);
         }
-        const dirty = !before || inputs(before) !== inputs(l);
+        const sheet = mergeSheet(before?.sheet, l.sheet || before?.sheet);
+        const override = overrideOf(sheet, l.override);
+        const dirty = !before || inputs(before) !== inputs({ ...l, sheet, override });
         if (dirty) changed.push({ costCode: l.costCode, before: before ? before.amount : null, excluded: Boolean(l.excluded) });
         return {
           ...l,
-          sheet: l.sheet || before?.sheet || {},
+          sheet,
+          override,
           // Thực chi giữ theo lần tính gần nhất; chỉ "Tính lại" mới lấy số mới.
           actuals: before?.actuals || Array(12).fill(0),
           editedById: dirty ? req.user.id : before.editedById,
@@ -436,6 +453,52 @@ function forecastRoutes(router, deps) {
     res.json({ name: `forecast-${division}-${data.year}.xlsx`, mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', contentBase64: buffer.toString('base64') });
   }));
 
+  const lineKey = { costCode: z.string().min(1).max(50), expenseType: z.enum(['BAU', 'NEW']) };
+  // Sửa ô sheet của một dòng mà không tính lại: bình luận và cờ cần sửa.
+  const onLine = async (req, body, change) => {
+    const { id, division } = idOf(req);
+    await tx(async (c) => {
+      const cycle = await cycleOf(c, id, true);
+      const line = (await linesOf(c, cycle.year, division)).find((l) => l.costCode === body.costCode && l.expenseType === body.expenseType);
+      if (!line) throw new HttpError(404, 'NOT_FOUND', 'Lưu bảng trước rồi mới ghi được vào dòng này.');
+      const state = await access(c, cycle, division, req.user, deps);
+      await setSheet(c, cycle.year, division, line, await change(c, { cycle, division, line, state }));
+    });
+    return view(pool, id, division, req.user);
+  };
+
+  // Bình luận ghi tên người viết; đang chờ duyệt thì người trình vẫn trao đổi được, không sửa số.
+  router.post('/:id/forecast/:code/comment', manage, h(async (req, res) => {
+    const b = z.object({ ...lineKey, field: z.enum(['fad', 'khoi']), text: z.string().trim().min(1, 'Nhập nội dung.').max(2000) }).parse(req.body);
+    res.json(await onLine(req, b, (c, { cycle, line, state }) => {
+      if (state.released || cycle.status === 'CLOSED') throw new HttpError(409, 'FORECAST_LOCKED', state.block);
+      return addComment(line.sheet, b.field, { id: randomUUID(), byId: req.user.id, by: req.user.fullName, at: new Date().toISOString(), text: b.text });
+    }));
+  }));
+
+  router.delete('/:id/forecast/:code/comment', manage, h(async (req, res) => {
+    const b = z.object({ ...lineKey, field: z.enum(['fad', 'khoi']), commentId: z.string().uuid() }).parse(req.body);
+    res.json(await onLine(req, b, (c, { line }) => {
+      const next = removeComment(line.sheet, b.field, b.commentId, req.user.id);
+      if (!next) throw new HttpError(403, 'FORBIDDEN', 'Chỉ xóa được bình luận của mình.');
+      return next;
+    }));
+  }));
+
+  // Người duyệt đặt hoặc gỡ cờ cần sửa; người lập đánh dấu đã sửa.
+  router.post('/:id/forecast/:code/fix', manage, h(async (req, res) => {
+    const b = z.object({ ...lineKey, action: z.enum(['flag', 'clear', 'done']) }).parse(req.body);
+    res.json(await onLine(req, b, (c, { line, state }) => {
+      const wanted = b.action === 'done' ? 'preparer' : 'approver';
+      if (state.role !== wanted) throw new HttpError(403, 'FORBIDDEN_ROLE', state.block || 'Bạn không làm được thao tác này ở bước hiện tại.');
+      const sheet = { ...line.sheet };
+      if (b.action === 'flag') sheet.fix = { by: req.user.fullName, done: false };
+      else if (b.action === 'clear') delete sheet.fix;
+      else if (sheet.fix) sheet.fix = { ...sheet.fix, done: true };
+      return sheet;
+    }));
+  }));
+
   // Người duyệt trả lại (sửa rồi trình lại) hoặc từ chối (loại khỏi đợt này) riêng một Phòng ban. Bản nháp vẫn giữ.
   router.post('/:id/publish/decide', manage, h(async (req, res) => {
     const id = z.coerce.number().int().parse(req.params.id);
@@ -456,7 +519,7 @@ function forecastRoutes(router, deps) {
         'UPDATE budget_forecasts SET decision = $3, decision_reason = $4, decided_by = $5, decided_at = now() WHERE year = $1 AND division = $2',
         [cycle.year, b.division, b.decision, b.reason, req.user.id],
       );
-      const label = b.decision === 'RETURNED' ? 'Trả lại' : 'Từ chối';
+      const label = b.decision === 'RETURNED' ? 'Trả lại' : 'Loại Phòng ban khỏi đợt';
       await audit(c, req.user.id, b.decision === 'RETURNED' ? 'FORECAST_RETURN' : 'FORECAST_REJECT', 'budget_forecast',
         entityId(cycle.year, b.division), null, { reason: b.reason });
       await deps.mail(c, [cycle.request.by], {
@@ -467,4 +530,11 @@ function forecastRoutes(router, deps) {
   }));
 }
 
-module.exports = { assertReady, forecastRoutes, summaries };
+// Lưu mốc số lúc trình, để lần sau người duyệt thấy ô nào đã đổi.
+async function markSubmission(c, year, divisions) {
+  for (const division of divisions) {
+    for (const l of await linesOf(c, year, division)) await setSheet(c, year, division, l, markSubmitted(l.sheet, l));
+  }
+}
+
+module.exports = { assertReady, forecastRoutes, markSubmission, summaries };
