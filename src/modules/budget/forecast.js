@@ -9,6 +9,7 @@ const { h, HttpError } = require('../../shared/http');
 const { writeXlsx } = require('../../shared/xlsx');
 const { namedIds } = require('../workflow/index');
 const { roleGateError } = require('./cycle-rules');
+const { recordChanges } = require('./changes');
 const { mail } = require('./notify');
 const { codeErrors } = require('./validate');
 const { changePct, compute, groupOf, missingFields, needsNote, notReady, settingsOf, sheetOf, spread } = require('./forecast-rules');
@@ -135,6 +136,23 @@ async function save(c, cycle, division, header, lines, userId) {
   }
   await c.query('UPDATE budget_plans SET revision = revision + 1 WHERE id = $1', [plan.id]);
   return computed;
+}
+
+// Lịch sử sửa số của bảng forecast: bước 1 là FAD lập, bước 2 là đang chờ duyệt phát hành.
+// Sửa số do người khác nhập mà thiếu lý do thì recordChanges chặn và hủy cả lần lưu.
+async function recordForecast(c, cycle, division, old, saved, user, { reasons = [], enforce = true } = {}) {
+  const amountOf = (l) => (!l || l.excluded ? null : l.amount);
+  const changes = saved.map((l) => {
+    const before = old.get(`${l.costCode}|${l.expenseType}`);
+    return {
+      costCode: l.costCode, expenseType: l.expenseType, oldValue: amountOf(before), newValue: amountOf(l), enteredBy: before?.editedById ?? null,
+      reason: reasons.find((r) => r.costCode === l.costCode && (!r.expenseType || r.expenseType === l.expenseType))?.reason,
+    };
+  });
+  const plan = await planOf(c, cycle.year, division);
+  await recordChanges(c, {
+    year: cycle.year, division, planId: plan?.id || null, step: cycle.request?.divisions.includes(division) ? 2 : 1, user, changes, enforce,
+  });
 }
 
 // jsonb không giữ thứ tự khóa nên so theo thứ tự cố định.
@@ -318,6 +336,9 @@ const saveSchema = z.object({
       })).max(500).optional(),
     }).optional(),
   })).max(1000),
+  reasons: z.array(z.object({
+    costCode: z.string().max(50), expenseType: z.string().max(10).nullish(), item: z.string().max(100).nullish(), reason: z.string().max(1000),
+  })).max(1000).optional(),
 });
 
 // deps: {flowOptions} của cycles.js, để khỏi require vòng.
@@ -384,7 +405,10 @@ function forecastRoutes(router, deps) {
     await tx(async (c) => {
       const cycle = await guard(c, id, division, req.user);
       const { header, lines } = await generate(c, cycle, division, req.user.id);
+      const old = new Map((await linesOf(c, cycle.year, division)).map((l) => [`${l.costCode}|${l.expenseType}`, l]));
       const saved = await save(c, cycle, division, header, lines, req.user.id);
+      // Tính lại từ thực chi là số máy tính, chỉ ghi lại chứ không đòi lý do.
+      await recordForecast(c, cycle, division, old, saved, req.user, { enforce: false });
       await audit(c, req.user.id, 'FORECAST_GENERATE', 'budget_forecast', entityId(cycle.year, division), null,
         { lastMonth: header.lastMonth, lineCount: saved.length, total: saved.reduce((s, l) => s + (l.excluded ? 0 : l.amount), 0) });
     });
@@ -437,6 +461,7 @@ function forecastRoutes(router, deps) {
         lastMonth: header?.lastMonth ?? actuals.lastMonth,
         actualBatch: header?.actualBatch ?? await latestBatch(c, cycle.year - 1),
       }, lines, req.user.id);
+      await recordForecast(c, cycle, division, old, saved, req.user, { reasons: body.reasons });
       const amounts = new Map(saved.map((l) => [l.costCode, l.amount]));
       await audit(c, req.user.id, 'FORECAST_UPDATE', 'budget_forecast', entityId(cycle.year, division), null, {
         changed: changed.map((x) => ({ ...x, after: amounts.get(x.costCode) })),
