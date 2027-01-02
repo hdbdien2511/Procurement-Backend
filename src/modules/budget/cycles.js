@@ -155,7 +155,57 @@ cyclesRouter.get('/:id/divisions', requirePermission('budget_cycle.manage'), h(a
     [id],
   );
   const options = await flowOptions(pool, r.rows.map((d) => d.code));
-  res.json(r.rows.map((d) => ({ ...d, direct: Boolean(options[d.code]?.publishOff) })));
+  const money = new Map((await pool.query(
+    `SELECT d.code,
+            (SELECT COALESCE(sum(l.amount),0)::float8 FROM budget_lines l JOIN budget_plans p ON p.id = l.plan_id
+              WHERE p.division = d.code AND p.year = c.year AND p.status <> 'CANCELLED') AS total,
+            (SELECT COALESCE(sum(a.amount),0)::float8 FROM budget_actuals a WHERE a.division = d.code AND a.year = c.year - 1) AS actual
+     FROM budget_cycles c, public_divisions d WHERE c.id = $1`, [id],
+  )).rows.map((x) => [x.code, x]));
+  const list = [];
+  for (const d of r.rows) {
+    list.push({
+      ...d,
+      direct: Boolean(options[d.code]?.publishOff),
+      total: money.get(d.code)?.total || 0,
+      actual: money.get(d.code)?.actual || 0,
+      receivers: (await namesOf(pool, await receiversOf(pool, d.code, options[d.code]))).map((u) => u.name),
+    });
+  }
+  res.json(list);
+}));
+
+// Số từng mã chi phí của một Phòng ban: thực chi năm trước cạnh số đang có trong phiếu.
+cyclesRouter.get('/:id/divisions/:code', requirePermission('budget_cycle.manage'), h(async (req, res) => {
+  const id = z.coerce.number().int().parse(req.params.id);
+  const division = z.string().min(1).max(50).parse(req.params.code);
+  const r = await pool.query(
+    `WITH cycle AS (SELECT year FROM budget_cycles WHERE id = $1),
+     planned AS (SELECT l.cost_code, sum(l.amount) AS amount FROM budget_lines l JOIN budget_plans p ON p.id = l.plan_id, cycle
+       WHERE p.division = $2 AND p.year = cycle.year AND p.status <> 'CANCELLED' GROUP BY l.cost_code),
+     spent AS (SELECT a.cost_code, sum(a.amount) AS amount FROM budget_actuals a, cycle
+       WHERE a.division = $2 AND a.year = cycle.year - 1 GROUP BY a.cost_code)
+     SELECT COALESCE(p.cost_code, s.cost_code) AS "costCode",
+            (SELECT name FROM public_cost_codes WHERE code = COALESCE(p.cost_code, s.cost_code)) AS name,
+            COALESCE(s.amount,0)::float8 AS actual, p.amount::float8 AS planned
+     FROM planned p FULL JOIN spent s ON s.cost_code = p.cost_code ORDER BY 1`,
+    [id, division],
+  );
+  res.json(r.rows);
+}));
+
+// Đích danh ai trình, ai duyệt, cho màn Kỳ ngân sách.
+cyclesRouter.get('/:id/people', requirePermission('budget_cycle.manage'), h(async (req, res) => {
+  const id = z.coerce.number().int().parse(req.params.id);
+  const cycle = (await pool.query('SELECT year, publish_request AS request FROM budget_cycles WHERE id = $1', [id])).rows[0];
+  if (!cycle) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy kỳ ngân sách.');
+  const pending = cycle.request?.divisions || await pendingDivisions(pool, cycle.year, null);
+  const options = await flowOptions(pool, pending);
+  const approverIds = (await eligible(pool, options, 'publish')).filter((userId) => userId !== cycle.request?.by);
+  res.json({
+    preparers: await namesOf(pool, await eligible(pool, options, 'draft')),
+    approvers: await namesOf(pool, approverIds),
+  });
 }));
 
 // Ai sẽ nhận thư phát hành của từng Phòng ban và mẫu mặc định, cho màn cấu hình luồng.
@@ -194,11 +244,34 @@ cyclesRouter.post('/:id/draft', requirePermission('budget_cycle.manage'), h(asyn
   res.json({ created });
 }));
 
-// Người khác người trình có quyền quản lý kỳ ngân sách, để duyệt phát hành.
-const approvers = async (c, requesterId) => [...new Set([
-  ...await withPermission(c, 'budget_cycle.manage'),
-  ...(await holdersOf(c, 'budget_cycle.manage')).map((u) => u.id),
-])].filter((id) => id !== requesterId);
+// Người có quyền quản lý kỳ ngân sách và đủ vai trò, đúng người mà luồng đặt cho một bước.
+// step: 'draft' (tổng hợp, trình) hoặc 'publish' (phê duyệt phát hành).
+async function eligible(c, options, step) {
+  let ids = [...new Set([
+    ...await withPermission(c, 'budget_cycle.manage'),
+    ...(await holdersOf(c, 'budget_cycle.manage')).map((u) => u.id),
+  ])];
+  for (const role of new Set(Object.values(options).map((o) => o[`${step}Role`]).filter(Boolean))) {
+    const holders = await roleHolders(c, role, null);
+    ids = ids.filter((id) => holders.includes(id));
+  }
+  for (const chosen of Object.values(options).map((o) => o[`${step}UserId`]).filter(Boolean)) {
+    ids = ids.filter((id) => [].concat(chosen).includes(id));
+  }
+  return ids;
+}
+
+// Họ tên bỏ phần ghi chú trong ngoặc.
+const namesOf = async (c, ids) => (await c.query(
+  'SELECT id, full_name FROM public_users WHERE id = ANY($1) ORDER BY full_name', [ids],
+)).rows.map((u) => ({ id: u.id, name: u.full_name.replace(/\s*\(.*\)$/, '') }));
+
+// Người nhận phiếu của một Phòng ban: theo luồng, mặc định là lãnh đạo Phòng ban và GĐĐH Khối.
+const receiversOf = async (c, division, options) => {
+  const picked = options?.notifyUserIds || [];
+  return picked.length ? picked
+    : [...new Set([...await leadersOf(c, [division]), ...await roleHolders(c, 'GROUP_DIRECTOR', division)])];
+};
 
 // Phòng ban còn phát hành được: chưa có phiếu hoặc phiếu còn là bản nháp của FAD.
 const pendingDivisions = async (c, year, divisions) => (await c.query(
@@ -232,11 +305,9 @@ async function release(c, cycle, id, request, actorId) {
   await announce(c, releaseText(company, 'noticeTitle', values), releaseText(company, 'noticeBody', values), actorId);
   const options = await flowOptions(c, divisions);
   for (const plan of plans.filter((p) => !options[p.division]?.notifyOff)) {
-    const picked = options[plan.division]?.notifyUserIds || [];
-    const recipients = picked.length ? picked
-      : [...await leadersOf(c, [plan.division]), ...await roleHolders(c, 'GROUP_DIRECTOR', plan.division)];
+    const recipients = await receiversOf(c, plan.division, options[plan.division]);
     const file = await worksheetOf(c, { id: plan.id, year: cycle.year, division: plan.division });
-    await mail(c, [...new Set(recipients)], {
+    await mail(c, recipients, {
       subject: releaseText(options[plan.division], 'mailSubject', { ...values, division: plan.division }),
       body: releaseText(options[plan.division], 'mailBody', { ...values, division: plan.division }),
       path: `/plans/${plan.id}`,
@@ -261,14 +332,7 @@ cyclesRouter.post('/:id/publish', requirePermission('budget_cycle.manage'), h(as
       return { created: (await release(c, cycle, id, request, req.user.id)).length };
     }
     // Người duyệt phải giữ đủ vai trò phê duyệt phát hành mà luồng của các Phòng ban đã chọn yêu cầu.
-    let others = await approvers(c, req.user.id);
-    const needed = new Set(Object.values(await flowOptions(c, divisions)).map((o) => o.publishRole).filter(Boolean));
-    for (const role of needed) {
-      const holders = await roleHolders(c, role, null);
-      others = others.filter((userId) => holders.includes(userId));
-    }
-    const chosenApprovers = Object.values(await flowOptions(c, divisions)).map((o) => o.publishUserId).filter(Boolean);
-    for (const chosen of chosenApprovers) others = others.filter((userId) => [].concat(chosen).includes(userId));
+    const others = (await eligible(c, await flowOptions(c, divisions), 'publish')).filter((userId) => userId !== req.user.id);
     if (!others.length) throw new HttpError(409, 'NO_APPROVER', 'Chưa có người thứ hai đủ vai trò để duyệt phát hành. Gán thêm người vào vai trò đặt ở bước phê duyệt phát hành của luồng ngân sách.');
     await c.query('UPDATE budget_cycles SET publish_request = $2 WHERE id = $1', [id, JSON.stringify(request)]);
     await audit(c, req.user.id, 'CYCLE_PUBLISH_REQUEST', 'budget_cycle', String(id), null, request);
@@ -315,6 +379,18 @@ cyclesRouter.post('/:id/publish/reject', requirePermission('budget_cycle.manage'
 }));
 
 const year = z.coerce.number().int().min(2000).max(2100);
+
+// Số thực chi đã nạp của một Phòng ban, theo mã và tháng.
+actualsRouter.get('/lines', requirePermission('budget_cycle.manage'), h(async (req, res) => {
+  const q = z.object({ year, division: z.string().min(1).max(50) }).parse(req.query);
+  const r = await pool.query(
+    `SELECT a.cost_code AS "costCode", a.month, a.amount::float8 AS amount,
+            (SELECT name FROM public_cost_codes WHERE code = a.cost_code) AS name
+     FROM budget_actuals a WHERE a.year = $1 AND a.division = $2 ORDER BY a.cost_code, a.month`,
+    [q.year, q.division],
+  );
+  res.json(r.rows);
+}));
 
 actualsRouter.get('/', requirePermission('budget_cycle.manage'), h(async (req, res) => {
   const q = z.object({ year }).parse(req.query);
