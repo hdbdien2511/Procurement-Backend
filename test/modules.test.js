@@ -26,7 +26,7 @@ const OWNS = {
   budget: ['budget_plans', 'budget_lines', 'budget_ledger', 'budget_adjustments', 'budget_applications', 'budget_plan_versions', 'budget_signed_files',
     'budget_cycles', 'budget_actual_batches', 'budget_actuals', 'budget_forecasts', 'budget_forecast_lines', 'budget_payments', 'budget_references',
     'budget_assignments', 'budget_attachments',
-    'budget_packages', 'budget_package_decisions'],
+    'budget_packages', 'budget_package_decisions', 'budget_number_changes'],
   suppliers: ['supplier_groups', 'suppliers', 'supplier_divisions', 'supplier_evaluations', 'evaluation_raters', 'evaluation_criteria',
     'supplier_list_cycles', 'supplier_list_packages', 'supplier_list_votes', 'supplier_list_submissions', 'supplier_list_items'],
   review: ['review_counters', 'review_cases', 'review_parts', 'review_files', 'review_templates', 'review_decisions',
