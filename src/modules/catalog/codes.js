@@ -1,4 +1,5 @@
 const { audit } = require('../audit/index');
+const { logMove } = require('./main-items');
 
 const EXPENSE_TYPES = ['BAU', 'NEW'];
 
@@ -70,8 +71,9 @@ async function createCodes(c, userId, missing) {
 }
 
 // Bổ sung nhóm ngân sách cho mã đã có nhưng chưa khai.
-async function fillBudgetLevel(c, code, budgetLevel) {
-  await c.query('UPDATE cost_codes SET budget_level = $2 WHERE code = $1 AND budget_level IS NULL', [code, budgetLevel]);
+async function fillBudgetLevel(c, code, budgetLevel, userId = null) {
+  const r = await c.query('UPDATE cost_codes SET budget_level = $2 WHERE code = $1 AND budget_level IS NULL', [code, budgetLevel]);
+  if (r.rowCount) await logMove(c, userId, code, null, budgetLevel);
 }
 
 module.exports = { CONSULT_GROUPS, EXPENSE_TYPES, activeCodes, costCodesFor, createCodes, fillBudgetLevel, findCostCode, knownCodes, usableBy };

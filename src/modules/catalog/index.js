@@ -2,4 +2,5 @@
 module.exports = {
   ...require('./codes'),
   ...require('./rates'),
+  ...require('./main-items'),
 };

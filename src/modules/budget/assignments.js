@@ -2,6 +2,7 @@
 const { z } = require('zod');
 const { audit } = require('../audit/index');
 const { assertWriteDivision, requirePermission, usersWithPermission } = require('../identity/index');
+const { onMainItemRenamed } = require('../catalog/index');
 const { announce } = require('../platform/index');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
@@ -9,6 +10,9 @@ const { EDITABLE, assertNotes, assertYearOpen, assignmentsOf, loadLines, loadPla
 const { clashes, inScope } = require('./scope');
 const { leadersOf, mail } = require('./notify');
 const { isIsoDate } = require('../../shared/dates');
+
+// Phân công giữ tên Main Item nên đổi theo khi Danh mục đổi tên.
+onMainItemRenamed((c, from, to) => c.query('UPDATE budget_assignments SET budget_level = $2 WHERE budget_level = $1', [from, to]));
 
 const idOf = (value) => z.coerce.number().int().positive().parse(value);
 

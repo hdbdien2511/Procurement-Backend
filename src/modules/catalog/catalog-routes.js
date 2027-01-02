@@ -3,6 +3,8 @@ const { z } = require('zod');
 const { audit } = require('../audit/index');
 const { authenticate, requirePermission } = require('../identity/index');
 const { CONSULT_GROUPS, EXPENSE_TYPES, usableBy } = require('./codes');
+const { registerMainItems } = require('./main-item-routes');
+const { mainItems } = require('./main-items');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
 
@@ -80,9 +82,12 @@ catalogRouter.get(
     const owned = costCodes.some((x) => x.ownerGroup || x.ownerDivision);
     for (const d of divisions) d.costCodes = owned ? usableBy(costCodes, d).map((x) => x.code) : null;
     const groups = (await pool.query('SELECT name FROM division_groups ORDER BY name')).rows.map((r) => r.name);
-    res.json({ divisions, costCodes, costCenters, projects, groups, consultGroups: CONSULT_GROUPS });
+    const items = (await mainItems(pool)).map(({ name, active }) => ({ name, active }));
+    res.json({ divisions, costCodes, costCenters, projects, groups, consultGroups: CONSULT_GROUPS, mainItems: items });
   }),
 );
+
+registerMainItems(catalogRouter);
 
 // Giao hàng loạt: sau lệnh này đơn vị quản lý đúng các mã gửi lên, mã bỏ chọn trở thành dùng chung.
 catalogRouter.put(
