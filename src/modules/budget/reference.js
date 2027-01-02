@@ -15,7 +15,7 @@ async function referenceOf(c, plan) {
     [year, plan.division],
   )).rows;
   const { months } = (await c.query(
-    'SELECT count(DISTINCT month)::int AS months FROM budget_actuals WHERE year = $1 AND division = $2',
+    'SELECT count(DISTINCT month)::int AS months FROM budget_actuals WHERE year = $1 AND division = $2 AND amount <> 0',
     [year, plan.division],
   )).rows[0];
   const prior = (await c.query(

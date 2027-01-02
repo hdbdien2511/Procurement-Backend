@@ -8,6 +8,7 @@ const { h, HttpError } = require('../../shared/http');
 const { writeXlsx } = require('../../shared/xlsx');
 const { namedIds } = require('../workflow/index');
 const { roleGateError } = require('./cycle-rules');
+const { codeErrors } = require('./validate');
 const { changePct, compute, groupOf, needsNote, notReady, settingsOf, spread } = require('./forecast-rules');
 
 const HISTORY = ['FORECAST_GENERATE', 'FORECAST_UPDATE', 'FORECAST_RETURN', 'FORECAST_REJECT'];
@@ -159,12 +160,19 @@ async function access(c, cycle, division, user, deps) {
   return { role: pending ? 'approver' : 'preparer', plan };
 }
 
+function invalid(codes, head, lines) {
+  const errors = lines.filter((l) => l.amount > 0)
+    .flatMap((l) => codeErrors(codes, head.division, { costCode: l.costCode, costCenter: head.costCenter }));
+  return errors.length ? `${head.division}: ${[...new Set(errors)].join('; ')}` : null;
+}
+
 // Tóm tắt forecast của từng Phòng ban trong năm, cho màn kỳ ngân sách và cửa sổ duyệt.
 async function summaries(c, cycleId) {
   const { year, variancePct, settings: saved } = await cycleOf(c, cycleId);
   const heads = (await c.query(
-    'SELECT division, actual_batch AS "actualBatch", settings, decision, decision_reason AS reason FROM budget_forecasts WHERE year = $1', [year],
+    'SELECT division, cost_center AS "costCenter", actual_batch AS "actualBatch", settings, decision, decision_reason AS reason FROM budget_forecasts WHERE year = $1', [year],
   )).rows;
+  const codes = await activeCodes(c);
   const batch = await latestBatch(c, year - 1);
   const settings = JSON.stringify(settingsOf(saved));
   const result = new Map();
@@ -175,7 +183,8 @@ async function summaries(c, cycleId) {
       total: lines.reduce((s, l) => s + l.amount, 0),
       estimate: lines.reduce((s, l) => s + l.estimate, 0),
       over: lines.filter((l) => needsNote(l.amount, l.estimate, variancePct)).length,
-      problem: notReady(head.division, lines, variancePct),
+      // Mã sai phải chặn ngay ở đây, nếu không Phòng ban nhận phiếu mà không lưu được.
+      problem: notReady(head.division, lines, variancePct) || invalid(codes, head, lines),
       stale: head.actualBatch !== batch || JSON.stringify(settingsOf(head.settings)) !== settings,
       decision: head.decision,
       reason: head.reason,

@@ -121,7 +121,7 @@ async function assertNotes(c, plan, lines, only) {
   if (!info?.rows) return;
   const missing = missingNotes(lines, info.rows, only);
   if (missing.length) {
-    const why = info.hasForecast ? 'khác số FAD forecast hoặc là mã mới' : `tăng quá ${info.variancePct}% so với thực chi năm trước hoặc là mã mới`;
+    const why = info.hasForecast ? 'khác số FAD forecast hoặc là mã mới, ghi lý do của Phòng ban thay cho diễn giải của FAD' : `tăng quá ${info.variancePct}% so với thực chi năm trước hoặc là mã mới`;
     throw new HttpError(400, 'NOTE_REQUIRED', `Cần diễn giải cho dòng ${missing.join(', ')}: ${why}.`);
   }
 }
