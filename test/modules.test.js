@@ -24,7 +24,7 @@ const OWNS = {
   workflow: ['workflows', 'approvals'],
   platform: ['announcements', 'notice_mails', 'feedback', 'feedback_events', 'feedback_images', 'roadmap_marks', 'roadmap_file'],
   budget: ['budget_plans', 'budget_lines', 'budget_ledger', 'budget_adjustments', 'budget_applications', 'budget_plan_versions', 'budget_signed_files',
-    'budget_cycles', 'budget_actual_batches', 'budget_actuals',
+    'budget_cycles', 'budget_actual_batches', 'budget_actuals', 'budget_forecasts', 'budget_forecast_lines',
     'budget_assignments', 'budget_attachments',
     'budget_packages', 'budget_package_decisions'],
   suppliers: ['supplier_groups', 'suppliers', 'supplier_divisions', 'supplier_evaluations', 'evaluation_raters', 'evaluation_criteria',

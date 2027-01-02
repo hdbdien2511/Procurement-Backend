@@ -1,0 +1,64 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const { compute, needsNote, notReady, spread } = require('../src/modules/budget/forecast-rules');
+const { compare, missingNotes } = require('../src/modules/budget/scope');
+
+const months = (list) => [...list, ...Array(12 - list.length).fill(0)];
+const line = (over) => ({ costCode: 'HWM_1', actuals: months(Array(9).fill(100)), ...over });
+
+test('ước cả năm = thực chi đến nay + bình quân 3 tháng gần nhất cho các tháng còn lại', () => {
+  const r = compute(line({ actuals: months([50, 50, 50, 50, 50, 50, 90, 100, 110]) }), 9, {});
+  assert.deepEqual([r.toDate, r.runRate, r.estimate, r.amount], [600, 100, 900, 945]);
+});
+
+test('đủ 12 tháng thì ước bằng thực chi, mặc định tăng giá 5%, không phải giải trình', () => {
+  const r = compute(line({ actuals: Array(12).fill(100) }), 12, {});
+  assert.deepEqual([r.estimate, r.amount], [1200, 1260]);
+  assert.equal(needsNote(r.amount, r.estimate, 5), false);
+  assert.equal(needsNote(1261 + 1, r.estimate, 5), true);
+});
+
+test('tỷ lệ tăng lấy theo dòng, rồi nhóm mã, rồi kỳ', () => {
+  const settings = { ratePct: 5, groupRates: { HWM: 8 } };
+  assert.equal(compute(line(), 9, settings).ratePct, 8);
+  assert.equal(compute(line({ ratePct: 2 }), 9, settings).ratePct, 2);
+  assert.equal(compute(line({ costCode: 'SWM_1' }), 9, settings).ratePct, 5);
+});
+
+test('nghi trả một lần thì không ước thêm, không cộng tăng giá, có cảnh báo', () => {
+  const r = compute(line({ actuals: months([0, 500, 0, 0, 0, 0, 0, 0, 0]) }), 9, {});
+  assert.deepEqual([r.method, r.estimate, r.amount, r.warnings], ['NONE', 500, 500, ['ONE_OFF']]);
+});
+
+test('ít tháng số liệu hoặc chênh lớn thì cảnh báo', () => {
+  assert.deepEqual(compute(line({ actuals: months([100, 100]) }), 2, {}).warnings, ['FEW_MONTHS']);
+  assert.deepEqual(compute(line({ actuals: months([100, 100, 100, 100, 100, 100, 10, 100, 300]) }), 9, {}).warnings, ['VOLATILE']);
+});
+
+test('chỉ tăng quá ngưỡng hoặc khoản mới mới phải giải trình', () => {
+  assert.equal(needsNote(50, 100, 5), false);
+  assert.equal(needsNote(106, 100, 5), true);
+  assert.equal(needsNote(10, 0, 5), true);
+});
+
+test('chưa có forecast hoặc thiếu giải trình thì không phát hành được', () => {
+  assert.match(notReady('ITD', [], 5), /chưa có forecast/);
+  assert.match(notReady('ITD', [{ costCode: 'A', amount: 120, estimate: 100 }], 5), /thiếu giải trình A/);
+  assert.equal(notReady('ITD', [{ costCode: 'A', amount: 120, estimate: 100, note: 'thêm người dùng' }], 5), null);
+});
+
+test('chia 12 tháng giữ đúng tổng', () => {
+  assert.equal(spread(1000).reduce((a, b) => a + b, 0), 1000);
+});
+
+test('phiếu lập từ forecast: Phòng ban đổi số hoặc thêm mã thì phải nêu lý do riêng', () => {
+  const forecast = new Map([['A', { amount: 100, notes: ['FAD: tăng giá'] }], ['B', { amount: 100, notes: [] }]]);
+  const lines = [
+    { costCode: 'A', amount: 90, justification: 'FAD: tăng giá' },
+    { costCode: 'B', amount: 100 },
+    { costCode: 'C', amount: 5, justification: 'dự án mới' },
+  ];
+  const rows = compare(lines, new Map(), 5, forecast);
+  assert.deepEqual(rows.map((r) => r.needsNote), [true, false, true]);
+  assert.deepEqual(missingNotes(lines, rows), [1]);
+});

@@ -575,6 +575,9 @@ plansRouter.put(
       if (plan.fad_draft && await awaitingPublish(c, plan)) {
         throw new HttpError(409, 'PENDING_PUBLISH', 'Phiếu đang chờ duyệt phát hành. Rút lại hoặc trả lại yêu cầu ở màn Kỳ ngân sách rồi mới sửa.');
       }
+      if (plan.fad_draft && (await c.query('SELECT 1 FROM budget_forecasts WHERE year = $1 AND division = $2', [plan.year, plan.division])).rowCount) {
+        throw new HttpError(409, 'USE_FORECAST', 'Phiếu nháp này lấy số từ forecast. Sửa ở màn Kỳ ngân sách, mục Forecast.');
+      }
       const before = await loadLines(c, id);
       const mine = locked ? null : restrictionOf(await assignmentsOf(c, id), user);
       if (locked) await snapshotPlan(c, id, user.id, `Sửa sau khi khóa kỳ: ${body.reason}`);

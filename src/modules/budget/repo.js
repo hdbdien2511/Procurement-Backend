@@ -90,18 +90,30 @@ async function assignmentsOf(c, planId) {
   return r.rows;
 }
 
-// So sánh với thực chi năm trước. null khi năm chưa mở kỳ hoặc chưa nạp thực chi năm trước.
+// Số FAD forecast đã phát hành theo mã, hoặc null. Chỉ phiếu sinh từ kỳ mới so với forecast.
+async function fadForecast(c, plan) {
+  if (!plan.from_cycle) return null;
+  const r = await c.query(
+    `SELECT cost_code, sum(amount)::float8 AS amount, array_remove(array_agg(note), NULL) AS notes
+     FROM budget_forecast_lines WHERE year = $1 AND division = $2 AND NOT excluded AND amount > 0 GROUP BY cost_code`,
+    [plan.year, plan.division],
+  );
+  return r.rowCount ? new Map(r.rows.map((x) => [x.cost_code, { amount: x.amount, notes: x.notes }])) : null;
+}
+
+// So sánh với forecast của FAD và thực chi năm trước. null khi năm chưa mở kỳ.
 async function comparison(c, plan, lines) {
   const cycle = (await c.query('SELECT variance_pct::float8 AS pct, deadlines FROM budget_cycles WHERE year = $1', [plan.year])).rows[0];
   if (!cycle) return null;
+  const forecast = await fadForecast(c, plan);
   const loaded = (await c.query('SELECT 1 FROM budget_actuals WHERE year = $1 LIMIT 1', [plan.year - 1])).rowCount > 0;
-  if (!loaded) return { variancePct: cycle.pct, deadlines: cycle.deadlines, rows: null };
+  if (!loaded && !forecast) return { variancePct: cycle.pct, deadlines: cycle.deadlines, rows: null };
   const actuals = (await c.query(
     'SELECT cost_code, sum(amount)::float8 AS amount FROM budget_actuals WHERE year = $1 AND division = $2 GROUP BY cost_code',
     [plan.year - 1, plan.division],
   )).rows;
-  const rows = compare(lines, new Map(actuals.map((a) => [a.cost_code, a.amount])), cycle.pct);
-  return { variancePct: cycle.pct, deadlines: cycle.deadlines, rows };
+  const rows = compare(lines, new Map(actuals.map((a) => [a.cost_code, a.amount])), cycle.pct, forecast);
+  return { variancePct: cycle.pct, deadlines: cycle.deadlines, rows, hasForecast: Boolean(forecast) };
 }
 
 async function assertNotes(c, plan, lines, only) {
@@ -109,8 +121,8 @@ async function assertNotes(c, plan, lines, only) {
   if (!info?.rows) return;
   const missing = missingNotes(lines, info.rows, only);
   if (missing.length) {
-    throw new HttpError(400, 'NOTE_REQUIRED',
-      `Cần diễn giải cho dòng ${missing.join(', ')}: lệch quá ${info.variancePct}% so với thực chi năm trước hoặc là mã mới.`);
+    const why = info.hasForecast ? 'khác số FAD forecast hoặc là mã mới' : `tăng quá ${info.variancePct}% so với thực chi năm trước hoặc là mã mới`;
+    throw new HttpError(400, 'NOTE_REQUIRED', `Cần diễn giải cho dòng ${missing.join(', ')}: ${why}.`);
   }
 }
 

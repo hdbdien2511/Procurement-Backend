@@ -32,21 +32,31 @@ function viewRestrictionOf(assignments, user, named = false) {
 const createDivisions = (user) => (user.readAll ? null : user.divisions);
 
 // So tổng từng mã chi phí với thực chi năm trước. actuals: Map mã -> số tiền VND.
-function compare(lines, actuals, variancePct) {
+// forecast: Map mã -> {amount, notes} là số FAD đã phát hành, null nếu phiếu không lập từ forecast.
+function compare(lines, actuals, variancePct, forecast = null) {
   const planned = new Map();
   for (const l of lines) planned.set(l.costCode, (planned.get(l.costCode) || 0) + l.amount);
   return [...planned].map(([costCode, amount]) => {
     const actual = actuals.get(costCode) || 0;
     const changePct = actual > 0 ? Math.round(((amount - actual) / actual) * 1000) / 10 : null;
-    // Mã chưa có thực chi là mã mới: luôn phải giải trình.
-    return { costCode, planned: amount, actual, changePct, needsNote: changePct === null || Math.abs(changePct) > variancePct };
+    const fad = forecast?.get(costCode);
+    // Có forecast: chỉ giải trình phần khác số FAD hoặc mã mới. Không có: mã mới hoặc tăng quá ngưỡng.
+    const needsNote = forecast
+      ? !fad || Math.round(amount) !== Math.round(fad.amount)
+      : changePct === null || changePct > variancePct;
+    return { costCode, planned: amount, actual, changePct, needsNote, ...(forecast ? { forecast: fad?.amount ?? null, fadNotes: fad?.notes || [] } : {}) };
   });
 }
 
 // Số thứ tự (từ 1) các dòng phải giải trình mà còn trống. only: lọc theo phạm vi.
+// Diễn giải chép nguyên của FAD không tính là giải trình cho số đã đổi.
 function missingNotes(lines, rows, only = () => true) {
-  const needed = new Set(rows.filter((r) => r.needsNote).map((r) => r.costCode));
-  return lines.flatMap((l, i) => (needed.has(l.costCode) && only(l) && !l.justification?.trim() ? [i + 1] : []));
+  const needed = new Map(rows.filter((r) => r.needsNote).map((r) => [r.costCode, r.fadNotes || []]));
+  return lines.flatMap((l, i) => {
+    if (!needed.has(l.costCode) || !only(l)) return [];
+    const note = l.justification?.trim();
+    return !note || needed.get(l.costCode).includes(note) ? [i + 1] : [];
+  });
 }
 
 module.exports = { clashes, compare, createDivisions, inScope, missingNotes, overlapping, restrictionOf, viewRestrictionOf };

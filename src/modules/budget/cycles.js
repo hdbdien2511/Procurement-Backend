@@ -11,6 +11,7 @@ const { checkActuals, closeError, deleteError, lockedError, parseDeadlines, rele
 const { leadersOf, mail, withPermission } = require('./notify');
 const { decisionError } = require('./cycle-rules');
 const { worksheetOf } = require('./worksheet');
+const { assertReady, forecastRoutes, summaries } = require('./forecast');
 
 const cyclesRouter = express.Router();
 cyclesRouter.use(authenticate);
@@ -104,6 +105,7 @@ cyclesRouter.delete('/:id', requirePermission('budget_cycle.manage'), h(async (r
     const ids = plans.map((p) => p.id);
     await c.query('DELETE FROM budget_attachments WHERE plan_id = ANY($1)', [ids]);
     await c.query('DELETE FROM budget_plans WHERE id = ANY($1)', [ids]);
+    await c.query('DELETE FROM budget_forecasts WHERE year = $1', [cycle.year]);
     await c.query('DELETE FROM budget_cycles WHERE id = $1', [id]);
     await audit(c, req.user.id, 'CYCLE_DELETE', 'budget_cycle', String(id), { ...cycle, plans }, null);
   });
@@ -131,17 +133,7 @@ async function assertFlowRole(c, divisions, user, key) {
   if (problem) throw new HttpError(403, problem.code, problem.message);
 }
 
-// Tạo phiếu còn thiếu. divisions: null là mọi Phòng ban trong phạm vi.
-const createPlans = async (c, cycle, userId, divisions, draft) => (await c.query(
-  `INSERT INTO budget_plans (year, division, note, created_by, from_cycle, fad_draft)
-   SELECT $1, d.code, $3, $2, true, $5 FROM public_divisions d
-   WHERE d.active AND d.budget_control AND ($4::text[] IS NULL OR d.code = ANY($4))
-     AND NOT EXISTS (SELECT 1 FROM budget_plans p WHERE p.year = $1 AND p.division = d.code AND p.status <> 'CANCELLED')
-   RETURNING id, division`,
-  [cycle.year, userId, `Phát hành kỳ ${cycle.year}`, divisions, draft],
-)).rows;
-
-// Phòng ban trong phạm vi và tình trạng phiếu của năm, để chọn khi tạo bản nháp hoặc phát hành.
+// Phòng ban trong phạm vi, tình trạng phiếu và forecast của năm.
 cyclesRouter.get('/:id/divisions', requirePermission('budget_cycle.manage'), h(async (req, res) => {
   const id = z.coerce.number().int().parse(req.params.id);
   const r = await pool.query(
@@ -162,10 +154,12 @@ cyclesRouter.get('/:id/divisions', requirePermission('budget_cycle.manage'), h(a
             (SELECT COALESCE(sum(a.amount),0)::float8 FROM budget_actuals a WHERE a.division = d.code AND a.year = c.year - 1) AS actual
      FROM budget_cycles c, public_divisions d WHERE c.id = $1`, [id],
   )).rows.map((x) => [x.code, x]));
+  const forecasts = await summaries(pool, id);
   const list = [];
   for (const d of r.rows) {
     list.push({
       ...d,
+      forecast: forecasts.get(d.code) || null,
       direct: Boolean(options[d.code]?.publishOff),
       total: money.get(d.code)?.total || 0,
       actual: money.get(d.code)?.actual || 0,
@@ -230,19 +224,7 @@ cyclesRouter.get('/release-preview', requirePermission('workflow.configure'), h(
   res.json({ recipients, template: RELEASE_TEMPLATE, cycle: cycle ? { year: cycle.year, due: cycle.deadlines.departmentSubmit || null } : null });
 }));
 
-// FAD tạo bản nháp để chuẩn bị số trước khi phát hành. Phòng ban chưa thấy, kỳ chưa đổi trạng thái.
-cyclesRouter.post('/:id/draft', requirePermission('budget_cycle.manage'), h(async (req, res) => {
-  const id = z.coerce.number().int().parse(req.params.id);
-  const { divisions } = z.object({ divisions: codesSchema }).parse(req.body);
-  const created = await tx(async (c) => {
-    const cycle = await openCycle(c, id);
-    await assertFlowRole(c, divisions, req.user, 'draftRole');
-    const plans = await createPlans(c, cycle, req.user.id, divisions, true);
-    await audit(c, req.user.id, 'CYCLE_DRAFT', 'budget_cycle', String(id), null, { plans });
-    return plans.length;
-  });
-  res.json({ created });
-}));
+forecastRoutes(cyclesRouter, { flowOptions, mail });
 
 // Người có quyền quản lý kỳ ngân sách và đủ vai trò, đúng người mà luồng đặt cho một bước.
 // step: 'draft' (tổng hợp, trình) hoặc 'publish' (phê duyệt phát hành).
@@ -283,16 +265,15 @@ const pendingDivisions = async (c, year, divisions) => (await c.query(
   [year, divisions],
 )).rows.map((r) => r.code);
 
-// Tạo phiếu còn thiếu, mở bản nháp, gửi thư kèm tệp tổng hợp (trừ Phòng ban đã gỡ bước thư).
+// Mở bản nháp forecast cho Phòng ban, gửi thư kèm tệp tổng hợp (trừ Phòng ban đã gỡ bước thư).
 async function release(c, cycle, id, request, actorId) {
   const { divisions } = request;
-  const released = (await c.query(
+  const plans = (await c.query(
     `UPDATE budget_plans SET fad_draft = false
      WHERE year = $1 AND fad_draft AND status <> 'CANCELLED' AND division = ANY($2)
      RETURNING id, division`,
     [cycle.year, divisions],
   )).rows;
-  const plans = [...released, ...await createPlans(c, cycle, request.by, divisions, false)];
   await c.query(
     "UPDATE budget_cycles SET publish_request = NULL, status = CASE WHEN status = 'DRAFT' AND $2 THEN 'OPEN' ELSE status END WHERE id = $1",
     [id, plans.length > 0],
@@ -327,6 +308,7 @@ cyclesRouter.post('/:id/publish', requirePermission('budget_cycle.manage'), h(as
     const divisions = await pendingDivisions(c, cycle.year, chosen);
     if (!divisions.length) throw new HttpError(409, 'NOTHING_TO_PUBLISH', 'Các Phòng ban đã chọn đều được phát hành rồi.');
     await assertFlowRole(c, divisions, req.user, 'draftRole');
+    await assertReady(c, id, divisions);
     const request = { divisions, by: req.user.id, byName: req.user.fullName, at: new Date().toISOString() };
     if (releasesDirectly(await flowOptions(c, divisions))) {
       return { created: (await release(c, cycle, id, request, req.user.id)).length };
@@ -346,7 +328,7 @@ cyclesRouter.post('/:id/publish', requirePermission('budget_cycle.manage'), h(as
   res.json(result);
 }));
 
-// Người thứ hai duyệt: tạo phiếu còn thiếu, mở bản nháp, gửi thư kèm tệp tổng hợp của từng Phòng ban.
+// Người thứ hai duyệt: mở bản nháp, gửi thư kèm tệp tổng hợp của từng Phòng ban.
 cyclesRouter.post('/:id/publish/approve', requirePermission('budget_cycle.manage'), h(async (req, res) => {
   const id = z.coerce.number().int().parse(req.params.id);
   const created = await tx(async (c) => {
@@ -354,7 +336,14 @@ cyclesRouter.post('/:id/publish/approve', requirePermission('budget_cycle.manage
     const problem = decisionError(cycle.request, req.user.id, 'approve');
     if (problem) throw new HttpError(409, problem.code, problem.message);
     await assertFlowRole(c, cycle.request.divisions, req.user, 'publishRole');
-    return (await release(c, cycle, id, cycle.request, req.user.id)).length;
+    await assertReady(c, id, cycle.request.divisions);
+    const count = (await release(c, cycle, id, cycle.request, req.user.id)).length;
+    await mail(c, [cycle.request.by], {
+      subject: `Đã duyệt phát hành ngân sách năm ${cycle.year}`,
+      body: `${req.user.fullName} đã duyệt và phát hành cho: ${cycle.request.divisions.join(', ')}. Số đã phát hành gồm cả phần người duyệt chỉnh, xem lịch sử ở màn forecast.`,
+      path: '/budget-cycles',
+    });
+    return count;
   });
   res.json({ created });
 }));
