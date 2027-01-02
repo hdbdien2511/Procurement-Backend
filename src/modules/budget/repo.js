@@ -151,4 +151,4 @@ async function assertNotes(c, plan, lines, only) {
   }
 }
 
-module.exports = { assertYearOpen, cycleLocked, awaitingPublish, assertVisible, seesDrafts, EDITABLE, assertNotPackaged, snapshotPlan, assertNotes, assignmentsOf, comparison, rebaseline, creatorsOf, editorIds, loadLines, loadPlan };
+module.exports = { assertYearOpen, cycleLocked, awaitingPublish, assertVisible, seesDrafts, EDITABLE, assertNotPackaged, snapshotPlan, assertNotes, assignmentsOf, comparison, rebaseline, creatorsOf, editorIds, loadLines, loadPlan, fadForecast };

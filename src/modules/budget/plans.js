@@ -24,6 +24,8 @@ const { inScope, restrictionOf, viewRestrictionOf } = require('./scope');
 const { stageOf } = require('./stage-rules');
 const { referenceOf } = require('./reference');
 const { worksheetOf } = require('./worksheet');
+const { recordPlanChanges, registerHistory } = require('./changes');
+const { registerProgress } = require('./progress');
 
 const plansRouter = Router();
 plansRouter.use(authenticate);
@@ -40,6 +42,9 @@ plansRouter.use((req, _res, next) => {
   if (!id) next();
   else assertVisible(pool, req.user, id).then(() => next(), next);
 });
+// Trước các route '/:id'.
+registerHistory(plansRouter);
+registerProgress(plansRouter);
 
 // Mẫu ngân sách dùng mã có dấu chấm, ví dụ SW_1.1.
 const CODE_PATTERN = /^[A-Z0-9][A-Z0-9_.-]{0,29}$/;
@@ -83,12 +88,19 @@ async function insertLines(c, planId, lines) {
   }
 }
 
+// Trả về các dòng của phiếu bị thay, để lịch sử so được số cũ.
 async function freeSlot(c, year, division, userId) {
   const id = await replaceReturned(c, year, division);
-  if (!id) return;
+  if (!id) return [];
   const reason = 'Được thay bằng phiếu mới.';
   await record(c, { type: 'budget_plan', id, step: 'REQUESTER', actorId: userId, decision: 'CANCEL', comment: reason });
   await audit(c, userId, 'PLAN_REPLACED', 'budget_plan', id, null, { status: 'CANCELLED', reason });
+  return loadLines(c, id);
+}
+
+// Lịch sử số của phiếu vừa tạo: người tạo nhập số, không đòi lý do.
+async function recordCreated(c, { id, year, division }, before, user) {
+  await recordPlanChanges(c, { id, year, division, created_by: user.id }, before, await loadLines(c, id), { user, enforce: false });
 }
 
 function planDto(p) {
@@ -167,13 +179,14 @@ plansRouter.post(
     const id = await tx(async (c) => {
       await assertLines(c, body.division, body.lines);
       await assertYearOpen(c, body.year, user);
-      await freeSlot(c, body.year, body.division, user.id);
+      const replaced = await freeSlot(c, body.year, body.division, user.id);
       const r = await c.query(
         'INSERT INTO budget_plans (year, division, note, created_by) VALUES ($1,$2,$3,$4) RETURNING id',
         [body.year, body.division, body.note || null, user.id],
       );
       const planId = r.rows[0].id;
       await insertLines(c, planId, body.lines);
+      await recordCreated(c, { id: planId, year: body.year, division: body.division }, replaced, user);
       await audit(c, user.id, 'PLAN_CREATE', 'budget_plan', planId, null, body);
       return planId;
     });
@@ -197,13 +210,14 @@ plansRouter.post(
       const lines = await loadLines(c, src.id);
       await assertLines(c, src.division, lines);
       await assertYearOpen(c, body.year, user);
-      await freeSlot(c, body.year, src.division, user.id);
+      const replaced = await freeSlot(c, body.year, src.division, user.id);
       const r = await c.query(
         'INSERT INTO budget_plans (year, division, note, created_by) VALUES ($1,$2,$3,$4) RETURNING id',
         [body.year, src.division, `Kế thừa từ phiếu #${src.id} (${src.year})`, user.id],
       );
       const planId = r.rows[0].id;
       await insertLines(c, planId, lines.map((l) => ({ ...l, amount: l.originalAmount })));
+      await recordCreated(c, { id: planId, year: body.year, division: src.division }, replaced, user);
       await audit(c, user.id, 'PLAN_CLONE', 'budget_plan', planId, null, { fromPlanId: src.id, year: body.year });
       return planId;
     });
@@ -349,6 +363,7 @@ plansRouter.post(
       await insertLines(c, id, body.lines);
       await c.query('UPDATE budget_plans SET revision = revision + 1 WHERE id = $1', [id]);
       await rebaseline(c, plan, await loadLines(c, id));
+      await recordPlanChanges(c, plan, before, await loadLines(c, id), { user, reason: body.note });
       await record(c, { type: 'budget_plan', id, step: 'FAD_BUDGET', actorId: user.id, decision: 'ADJUST', comment: body.note });
       await audit(c, user.id, 'PLAN_FAD_ADJUST', 'budget_plan', id, { lines: before }, { note: body.note, lines: await loadLines(c, id) });
       await announce(c, `FAD điều chỉnh ngân sách ${plan.division} năm ${plan.year}`, body.note, user.id);
@@ -574,6 +589,12 @@ plansRouter.put(
       .extend({
         lines: z.array(lineSchema), revision: z.number().int().optional(), reason: z.string().trim().max(1000).nullish(),
         removedNotes: z.record(z.string().max(2000)).optional(),
+        // Lý do khi sửa số người khác nhập: chung cho lần lưu, hoặc riêng từng dòng.
+        changeReason: z.string().trim().max(1000).nullish(),
+        reasons: z.array(z.object({
+          costCode: z.string().max(30), expenseType: z.string().max(10).nullish(), item: z.string().max(100).nullish(),
+          reason: z.string().trim().max(1000),
+        })).max(2000).optional(),
       })
       .parse(req.body);
     await tx(async (c) => {
@@ -598,6 +619,7 @@ plansRouter.put(
       }
       const before = await loadLines(c, id);
       const mine = locked ? null : restrictionOf(await assignmentsOf(c, id), user);
+      let notes = {};
       if (locked) await snapshotPlan(c, id, user.id, `Sửa sau khi khóa kỳ: ${body.reason}`);
       if (mine) {
         await saveScoped(c, plan, mine, body.lines);
@@ -615,8 +637,13 @@ plansRouter.put(
       if (body.removedNotes) {
         const levels = new Map((await c.query('SELECT code, budget_level FROM public_cost_codes')).rows.map((r) => [r.code, r.budget_level]));
         const own = Object.entries(body.removedNotes).filter(([costCode]) => !mine || inScope(mine, { costCode, budgetLevel: levels.get(costCode) }));
-        await c.query('UPDATE budget_plans SET removed_notes = removed_notes || $2::jsonb WHERE id = $1', [id, JSON.stringify(Object.fromEntries(own))]);
+        notes = Object.fromEntries(own);
+        await c.query('UPDATE budget_plans SET removed_notes = removed_notes || $2::jsonb WHERE id = $1', [id, JSON.stringify(notes)]);
       }
+      // Thiếu lý do thì cả lần lưu bị hủy cùng giao dịch.
+      await recordPlanChanges(c, plan, before, await loadLines(c, id), {
+        user, reasons: body.reasons || [], removedNotes: notes, reason: locked ? body.reason : body.changeReason,
+      });
       await c.query('UPDATE budget_plans SET revision = revision + 1 WHERE id = $1', [id]);
       // Sửa bản nháp của FAD không tính là lập phiếu, để FAD còn rà soát được.
       await audit(c, user.id, plan.fad_draft ? 'PLAN_DRAFT_UPDATE' : 'PLAN_UPDATE', 'budget_plan', id, { lines: before }, { note: body.note, lines: await loadLines(c, id), ...(body.removedNotes ? { removedNotes: body.removedNotes } : {}), ...(locked ? { lockedReason: body.reason } : {}) });
@@ -852,13 +879,14 @@ plansRouter.post(
         }
       }
       for (const [i, g] of [...groups.values()].entries()) {
-        await freeSlot(c, g.year, g.division, user.id);
+        const replaced = await freeSlot(c, g.year, g.division, user.id);
         const r = await c.query(
           'INSERT INTO budget_plans (year, division, note, created_by) VALUES ($1,$2,$3,$4) RETURNING id',
           [g.year, g.division, 'Nạp từ file', user.id],
         );
         plans[i].id = r.rows[0].id;
         await insertLines(c, plans[i].id, g.lines);
+        await recordCreated(c, { id: plans[i].id, year: g.year, division: g.division }, replaced, user);
         await audit(c, user.id, 'PLAN_IMPORT', 'budget_plan', plans[i].id, null, { lines: g.lines });
       }
       return { errors, plans, newCodes, created: true };

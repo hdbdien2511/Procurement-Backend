@@ -47,7 +47,7 @@ function clientError(err) {
 
 function errorHandler(err, req, res, _next) {
   if (err instanceof HttpError) {
-    return res.status(err.status).json({ error: { code: err.code, message: err.message } });
+    return res.status(err.status).json({ error: { code: err.code, message: err.message, details: err.details } });
   }
   if (err instanceof ZodError) {
     return res.status(400).json({
