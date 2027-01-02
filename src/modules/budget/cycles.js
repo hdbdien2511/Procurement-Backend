@@ -398,11 +398,18 @@ actualsRouter.get('/', requirePermission('budget_cycle.manage'), h(async (req, r
       [q.year],
     ),
   ]);
-  res.json({ divisions: summary.rows, batches: batches.rows });
+  const [payments, references] = await Promise.all([
+    pool.query('SELECT division, count(DISTINCT month)::int AS months, sum(amount)::float8 AS total FROM budget_payments WHERE year = $1 GROUP BY division ORDER BY division', [q.year]),
+    pool.query(`SELECT division, count(*)::int AS lines, sum(original)::float8 AS original, sum(adjustment)::float8 AS adjustment,
+                  sum(prior_actual)::float8 AS "priorActual" FROM budget_references WHERE year = $1 GROUP BY division ORDER BY division`, [q.year]),
+  ]);
+  res.json({ divisions: summary.rows, batches: batches.rows, payments: payments.rows, references: references.rows });
 }));
 
 const importSchema = z.object({
   year,
+  // EXPENSE: chi phí ghi nhận, dùng để lập ngân sách. PAYMENT: tiền đã thanh toán.
+  kind: z.enum(['EXPENSE', 'PAYMENT']).default('EXPENSE'),
   fileName: z.string().trim().max(200).optional(),
   dryRun: z.boolean().default(true),
   // Kiểu từng ô kiểm ở checkActuals để báo lỗi theo dòng.
@@ -428,8 +435,24 @@ actualsRouter.post('/import', requirePermission('budget_cycle.manage'), h(async 
     // Nạp lại một (tháng, Phòng ban) thì thay toàn bộ số cũ của tháng, Phòng ban đó.
     const pairs = [...new Set(lines.map((l) => `${l.month}|${l.division}`))];
     const match = `year = $1 AND month || '|' || division = ANY($2)`;
-    summary.replaced = (await c.query(`SELECT count(*)::int AS n FROM budget_actuals WHERE ${match}`, [b.year, pairs])).rows[0].n;
+    const table = b.kind === 'PAYMENT' ? 'budget_payments' : 'budget_actuals';
+    summary.replaced = (await c.query(b.kind === 'PAYMENT'
+      ? `SELECT count(*)::int AS n FROM budget_payments WHERE ${match}`
+      : `SELECT count(*)::int AS n FROM budget_actuals WHERE ${match}`, [b.year, pairs])).rows[0].n;
     if (b.dryRun) return summary;
+
+    if (table === 'budget_payments') {
+      await c.query(`DELETE FROM budget_payments WHERE ${match}`, [b.year, pairs]);
+      await c.query(
+        `INSERT INTO budget_payments (year, month, division, cost_code, amount)
+         SELECT $1, x.month, x.division, x."costCode", x.amount
+         FROM jsonb_to_recordset($2::jsonb) AS x(month int, division text, "costCode" text, amount numeric)`,
+        [b.year, JSON.stringify(lines)],
+      );
+      await audit(c, req.user.id, 'PAYMENTS_IMPORT', 'budget_payment', String(b.year), null,
+        { year: b.year, fileName: b.fileName || null, lineCount: lines.length, total, replaced: summary.replaced });
+      return { ...summary, imported: true };
+    }
 
     await c.query(`DELETE FROM budget_actuals WHERE ${match}`, [b.year, pairs]);
     const batch = (await c.query(
@@ -444,6 +467,57 @@ actualsRouter.post('/import', requirePermission('budget_cycle.manage'), h(async 
     );
     await audit(c, req.user.id, 'ACTUALS_IMPORT', 'budget_actual_batch', String(batch), null,
       { year: b.year, fileName: b.fileName || null, lineCount: lines.length, total, replaced: summary.replaced });
+    return { ...summary, imported: true };
+  });
+  res.json(result);
+}));
+
+const amount = z.number().min(-1e15).max(1e15);
+const referenceSchema = z.object({
+  year,
+  fileName: z.string().trim().max(200).optional(),
+  dryRun: z.boolean().default(true),
+  rows: z.array(z.object({
+    row: z.number().int().optional(),
+    division: z.string().max(50),
+    costCode: z.string().max(50),
+    original: amount.nullable(),
+    adjustment: amount.nullable(),
+    priorActual: amount.nullable(),
+  })).min(1).max(20000),
+});
+
+// Ngân sách gốc, điều chỉnh của năm và thực chi năm trước đó. Nạp lại thì thay toàn bộ số của Phòng ban có trong tệp.
+actualsRouter.post('/reference', requirePermission('budget_cycle.manage'), h(async (req, res) => {
+  const b = referenceSchema.parse(req.body);
+  const result = await tx(async (c) => {
+    const codes = async (view) => new Set((await c.query(`SELECT code FROM ${view}`)).rows.map((r) => r.code));
+    const divisions = await codes('public_divisions');
+    const costCodes = await codes('public_cost_codes');
+    const errors = b.rows.flatMap((r) => {
+      const problems = [
+        !divisions.has(r.division) && `Phòng ban "${r.division}" không có trong danh mục`,
+        !costCodes.has(r.costCode) && `Mã chi phí "${r.costCode}" không có trong danh mục`,
+        [r.original, r.adjustment, r.priorActual].includes(null) && 'Số tiền không đọc được',
+      ].filter(Boolean);
+      return problems.map((message) => ({ row: r.row, message }));
+    });
+    const total = b.rows.reduce((s, r) => s + (r.original || 0) + (r.adjustment || 0), 0);
+    const summary = { errors: errors.slice(0, 500), errorCount: errors.length, lineCount: b.rows.length, total, replaced: 0, imported: false };
+    if (errors.length) return summary;
+    const own = [...new Set(b.rows.map((r) => r.division))];
+    summary.replaced = (await c.query('SELECT count(*)::int AS n FROM budget_references WHERE year = $1 AND division = ANY($2)', [b.year, own])).rows[0].n;
+    if (b.dryRun) return summary;
+    await c.query('DELETE FROM budget_references WHERE year = $1 AND division = ANY($2)', [b.year, own]);
+    await c.query(
+      `INSERT INTO budget_references (year, division, cost_code, original, adjustment, prior_actual)
+       SELECT $1, x.division, x."costCode", sum(x.original), sum(x.adjustment), sum(x."priorActual")
+       FROM jsonb_to_recordset($2::jsonb) AS x(division text, "costCode" text, original numeric, adjustment numeric, "priorActual" numeric)
+       GROUP BY x.division, x."costCode"`,
+      [b.year, JSON.stringify(b.rows)],
+    );
+    await audit(c, req.user.id, 'BUDGET_REFERENCE_IMPORT', 'budget_reference', String(b.year), null,
+      { year: b.year, fileName: b.fileName || null, lineCount: b.rows.length, total, replaced: summary.replaced });
     return { ...summary, imported: true };
   });
   res.json(result);

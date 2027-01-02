@@ -9,7 +9,7 @@ const { writeXlsx } = require('../../shared/xlsx');
 const { namedIds } = require('../workflow/index');
 const { roleGateError } = require('./cycle-rules');
 const { codeErrors } = require('./validate');
-const { changePct, compute, groupOf, needsNote, notReady, settingsOf, spread } = require('./forecast-rules');
+const { changePct, compute, groupOf, missingFields, needsNote, notReady, settingsOf, sheetOf, spread } = require('./forecast-rules');
 
 const HISTORY = ['FORECAST_GENERATE', 'FORECAST_UPDATE', 'FORECAST_RETURN', 'FORECAST_REJECT'];
 const entityId = (year, division) => `${year}-${division}`;
@@ -38,7 +38,8 @@ const headerOf = async (c, year, division) => (await c.query(
 const linesOf = async (c, year, division) => (await c.query(
   `SELECT l.cost_code AS "costCode", l.expense_type AS "expenseType", l.actuals::float8[] AS actuals, l.method, l.months,
           l.rate_pct::float8 AS "ratePct", l.manual_estimate::float8 AS "manualEstimate", l.override_amount::float8 AS override,
-          l.estimate::float8 AS estimate, l.amount::float8 AS amount, l.note, l.comment, l.excluded, l.edited_at AS "editedAt", l.edited_by AS "editedById",
+          l.estimate::float8 AS estimate, l.amount::float8 AS amount, l.note, l.comment, l.excluded, l.sheet,
+          (SELECT budget_level FROM public_cost_codes WHERE code = l.cost_code) AS "mainItem", l.edited_at AS "editedAt", l.edited_by AS "editedById",
           (SELECT full_name FROM public_users WHERE id = l.edited_by) AS "editedBy",
           (SELECT name FROM public_cost_codes WHERE code = l.cost_code) AS name
    FROM budget_forecast_lines l WHERE l.year = $1 AND l.division = $2 ORDER BY l.cost_code, l.expense_type`,
@@ -64,6 +65,29 @@ async function actualsOf(c, year, division) {
   return { lastMonth: Math.max(0, ...rows.filter((r) => r.amount !== 0).map((r) => r.month)), byCode };
 }
 
+// Số của bảng lập ngân sách ngoài thực chi: tiền đã thanh toán, ngân sách năm trước (tệp nạp hoặc ngân sách đã duyệt).
+async function extrasOf(c, year, division) {
+  const payments = new Map();
+  const paid = await c.query(
+    'SELECT cost_code AS "costCode", month, sum(amount)::float8 AS amount FROM budget_payments WHERE year = $1 AND division = $2 GROUP BY cost_code, month',
+    [year, division],
+  );
+  for (const r of paid.rows) {
+    if (!payments.has(r.costCode)) payments.set(r.costCode, Array(12).fill(0));
+    payments.get(r.costCode)[r.month - 1] = r.amount;
+  }
+  const references = new Map((await c.query(
+    'SELECT cost_code AS "costCode", original::float8 AS original, adjustment::float8 AS adjustment, prior_actual::float8 AS "priorActual" FROM budget_references WHERE year = $1 AND division = $2',
+    [year, division],
+  )).rows.map((r) => [r.costCode, r]));
+  const budgets = new Map((await c.query(
+    `SELECT l.cost_code AS "costCode", l.expense_type AS "expenseType", sum(l.amount)::float8 AS amount
+     FROM budget_lines l JOIN budget_plans p ON p.id = l.plan_id AND p.status = 'ACTIVE'
+     WHERE p.year = $1 AND p.division = $2 GROUP BY l.cost_code, l.expense_type`, [year, division],
+  )).rows.map((r) => [`${r.costCode}|${r.expenseType || 'BAU'}`, r.amount]));
+  return { payments, references, budgets };
+}
+
 // Ghi các dòng đã tính và chép sang bản nháp phiếu để phát hành đúng số đang thấy.
 async function save(c, cycle, division, header, lines, userId) {
   const settings = settingsOf(cycle.settings);
@@ -82,11 +106,11 @@ async function save(c, cycle, division, header, lines, userId) {
   for (const l of computed) {
     await c.query(
       `INSERT INTO budget_forecast_lines (year, division, cost_code, expense_type, actuals, method, months, rate_pct,
-         manual_estimate, override_amount, estimate, amount, note, comment, excluded, edited_by, edited_at)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)`,
+         manual_estimate, override_amount, estimate, amount, note, comment, excluded, edited_by, edited_at, sheet)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18)`,
       [cycle.year, division, l.costCode, l.expenseType, l.actuals, l.method || null, l.months || null, l.ratePct ?? null,
         l.manualEstimate ?? null, l.override ?? null, l.estimate, l.amount, l.note?.trim() || null, l.comment?.trim() || null,
-        Boolean(l.excluded), l.editedById || null, l.editedAt || null],
+        Boolean(l.excluded), l.editedById || null, l.editedAt || null, JSON.stringify(l.sheet || {})],
     );
   }
 
@@ -110,8 +134,12 @@ async function save(c, cycle, division, header, lines, userId) {
   return computed;
 }
 
+// jsonb không giữ thứ tự khóa nên so theo thứ tự cố định.
+const sheetKey = (s) => [s?.payForecast ?? null, s?.basis || '', [0, 1, 2].map((i) => s?.outlook?.[i] ?? null), s?.khoiAmount ?? null,
+  s?.khoiFactors || '', s?.khoiComment || ''];
+
 const inputs = (l) => JSON.stringify([l.method || null, l.months || null, l.ratePct ?? null, l.manualEstimate ?? null,
-  l.override ?? null, l.note || '', l.comment || '', Boolean(l.excluded)]);
+  l.override ?? null, l.note || '', l.comment || '', Boolean(l.excluded), sheetKey(l.sheet)]);
 
 // Tính mới hoặc tính lại từ thực chi hiện tại. Giữ nguyên phần người dùng đã nhập.
 async function generate(c, cycle, division, userId) {
@@ -129,6 +157,8 @@ async function generate(c, cycle, division, userId) {
      WHERE p.year = $1 AND p.division = $2`, [cycle.year - 1, division],
   )).rows;
   for (const p of prior) keys.set(`${p.costCode}|${p.expenseType || 'BAU'}`, p.costCode);
+  const extra = await extrasOf(c, cycle.year - 1, division);
+  for (const code of [...extra.payments.keys(), ...extra.references.keys()]) keys.set(`${code}|${types.get(code) || 'BAU'}`, code);
   for (const [key, l] of old) keys.set(key, l.costCode);
 
   const lines = [...keys].map(([key, costCode]) => {
@@ -170,7 +200,7 @@ function invalid(codes, head, lines) {
 async function summaries(c, cycleId) {
   const { year, variancePct, settings: saved } = await cycleOf(c, cycleId);
   const heads = (await c.query(
-    'SELECT division, cost_center AS "costCenter", actual_batch AS "actualBatch", settings, decision, decision_reason AS reason FROM budget_forecasts WHERE year = $1', [year],
+    'SELECT division, cost_center AS "costCenter", last_month AS "lastMonth", actual_batch AS "actualBatch", settings, decision, decision_reason AS reason FROM budget_forecasts WHERE year = $1', [year],
   )).rows;
   const codes = await activeCodes(c);
   const batch = await latestBatch(c, year - 1);
@@ -184,7 +214,7 @@ async function summaries(c, cycleId) {
       estimate: lines.reduce((s, l) => s + l.estimate, 0),
       over: lines.filter((l) => needsNote(l.amount, l.estimate, variancePct)).length,
       // Mã sai phải chặn ngay ở đây, nếu không Phòng ban nhận phiếu mà không lưu được.
-      problem: notReady(head.division, lines, variancePct) || invalid(codes, head, lines),
+      problem: notReady(head.division, lines, variancePct, settingsOf(saved).required, head.lastMonth) || invalid(codes, head, lines),
       stale: head.actualBatch !== batch || JSON.stringify(settingsOf(head.settings)) !== settings,
       decision: head.decision,
       reason: head.reason,
@@ -200,6 +230,48 @@ async function assertReady(c, cycleId, divisions) {
   if (problems.length) throw new HttpError(409, 'FORECAST_REQUIRED', `Chưa phát hành được. ${problems.join('; ')}.`);
 }
 
+// Bảng lập ngân sách ra Excel: cùng thứ tự cột với màn hình, số theo VND.
+function sheetExport(data) {
+  const y = data.year;
+  const done = data.lastMonth;
+  const text = (header, width = 30) => ({ header, width });
+  const money = (header) => ({ header, width: 18 });
+  const columns = [
+    text('No.', 6), text('Main item / Expenses', 40), text('L8 Code', 12), text('BAU/NEW', 10),
+    money(`Payment Actual ${done}T-${y - 1}`), money(`Payment Forecast ${12 - done}T-${y - 1}`), money(`Payment Total ${y - 1}`),
+    money(`Expense Actual ${done}T-${y - 1}`), money(`Expense Forecast ${12 - done}T-${y - 1}`), money(`Expense Total ${y - 1}`),
+    text(`Cơ sở ước tính ${12 - done}T-${y - 1}`),
+    money(`Budget ${y - 1} gốc`), money(`Budget ${y - 1} điều chỉnh`), money(`Budget ${y - 1} tổng`), money('% Budget'),
+    money(`Thực chi ${y - 2}`), money(`Ước ${y - 1}`),
+    money(`FAD Budget ${y}`), money(`Định hướng ${y + 1}`), money(`Định hướng ${y + 2}`), money(`Định hướng ${y + 3}`),
+    text(`FAD yếu tố cấu thành chi phí ${y}`), text('FAD comments'),
+    money(`Khối Budget ${y}`), text(`Khối yếu tố cấu thành chi phí ${y}`), text('Khối comment'),
+  ];
+  const figures = (l) => [l.calc.payment.toDate, l.calc.payment.forecast, l.calc.payment.total,
+    l.calc.expense.toDate, l.calc.expense.forecast, l.calc.expense.total, null,
+    l.calc.budget.original, l.calc.budget.adjustment, l.calc.budget.total, l.calc.budget.usedPct ?? '',
+    l.calc.priorActual, l.calc.expense.total, l.amount, ...l.calc.outlook, null, null, l.sheet?.khoiAmount ?? 0];
+  const live = data.lines.filter((l) => !l.excluded);
+  const items = [...new Set(live.map((l) => l.mainItem || l.group))].sort();
+  const rows = items.flatMap((item, i) => {
+    const own = live.filter((l) => (l.mainItem || l.group) === item);
+    const values = own.map(figures);
+    const total = values[0].map((v, k) => (v === null ? '' : values.reduce((s, r) => s + (Number(r[k]) || 0), 0)));
+    total[10] = total[9] > 0 ? Math.round((total[5] / total[9]) * 1000) / 10 : '';
+    return [
+      [i + 1, item, '', '', ...total, '', ''],
+      ...own.map((l) => {
+        const v = figures(l);
+        v[6] = l.sheet?.basis || '';
+        v[17] = l.note || '';
+        v[18] = l.comment || '';
+        return ['', l.name || '', l.costCode, l.expenseType, ...v, l.sheet?.khoiFactors || '', l.sheet?.khoiComment || ''];
+      }),
+    ];
+  });
+  return { columns, rows };
+}
+
 const number = z.number().min(0).max(1e15).nullish();
 const saveSchema = z.object({
   costCenter: z.string().min(1).max(50),
@@ -208,6 +280,8 @@ const saveSchema = z.object({
     groupRates: z.record(z.string().max(30), z.number().min(-100).max(1000)),
     months: z.number().int().min(1).max(3),
     spreadPct: z.number().min(0).max(10000),
+    outlookRatePct: z.number().min(-100).max(1000).nullish(),
+    required: z.array(z.enum(['basis', 'factors', 'khoiAmount', 'khoiFactors'])).optional(),
   }),
   lines: z.array(z.object({
     costCode: z.string().min(1).max(50),
@@ -220,6 +294,14 @@ const saveSchema = z.object({
     note: z.string().max(2000).nullish(),
     comment: z.string().max(2000).nullish(),
     excluded: z.boolean().optional(),
+    sheet: z.object({
+      payForecast: number,
+      basis: z.string().max(2000).nullish(),
+      outlook: z.array(number).max(3).optional(),
+      khoiAmount: number,
+      khoiFactors: z.string().max(2000).nullish(),
+      khoiComment: z.string().max(2000).nullish(),
+    }).optional(),
   })).max(1000),
 });
 
@@ -237,7 +319,8 @@ function forecastRoutes(router, deps) {
     const lastMonth = header?.lastMonth ?? (await actualsOf(c, cycle.year - 1, division)).lastMonth;
     const codes = await activeCodes(c);
     const own = codes.allowed.get(division);
-    const addable = (await c.query('SELECT code, name, expense_type AS "expenseType" FROM public_cost_codes WHERE active ORDER BY code')).rows
+    const extra = await extrasOf(c, cycle.year - 1, division);
+    const addable = (await c.query('SELECT code, name, expense_type AS "expenseType", budget_level AS "mainItem" FROM public_cost_codes WHERE active ORDER BY code')).rows
       .filter((x) => !own || own.has(x.code));
     const ids = await entriesOf(c, 'budget_forecast', entityId(cycle.year, division), HISTORY, 50);
     const names = new Map((await c.query('SELECT id, full_name FROM public_users WHERE id = ANY($1)', [ids.map((e) => e.actorId)])).rows
@@ -250,8 +333,15 @@ function forecastRoutes(router, deps) {
       pending: Boolean(cycle.request?.divisions.includes(division)),
       lines: stored.map((l) => {
         const r = compute(l, lastMonth, header.settings);
+        // Tiền thanh toán và ngân sách năm trước gắn vào dòng đúng loại BAU/NEW của danh mục.
+        const own = l.expenseType === (codes.expenseTypes.get(l.costCode) || 'BAU');
+        const sheetValues = sheetOf(l, {
+          lastMonth, settings, payments: (own && extra.payments.get(l.costCode)) || Array(12).fill(0),
+          reference: own ? extra.references.get(l.costCode) : null, budget: extra.budgets.get(`${l.costCode}|${l.expenseType}`),
+        });
         return {
-          ...l, group: groupOf(l.costCode), toDate: r.toDate, usedMethod: r.method, usedMonths: r.windowMonths, runRate: r.runRate,
+          ...l, calc: sheetValues, missing: l.excluded || !(l.amount > 0) ? [] : missingFields(l, settings.required, lastMonth),
+          group: groupOf(l.costCode), toDate: r.toDate, usedMethod: r.method, usedMonths: r.windowMonths, runRate: r.runRate,
           usedRate: r.ratePct, auto: r.auto, warnings: r.warnings, changePct: changePct(l.amount, l.estimate),
           needsNote: !l.excluded && needsNote(l.amount, l.estimate, cycle.variancePct),
         };
@@ -313,6 +403,7 @@ function forecastRoutes(router, deps) {
         if (dirty) changed.push({ costCode: l.costCode, before: before ? before.amount : null, excluded: Boolean(l.excluded) });
         return {
           ...l,
+          sheet: l.sheet || before?.sheet || {},
           // Thực chi giữ theo lần tính gần nhất; chỉ "Tính lại" mới lấy số mới.
           actuals: before?.actuals || Array(12).fill(0),
           editedById: dirty ? req.user.id : before.editedById,
@@ -340,18 +431,7 @@ function forecastRoutes(router, deps) {
   router.get('/:id/forecast/:code/xlsx', manage, h(async (req, res) => {
     const { id, division } = idOf(req);
     const data = await view(pool, id, division, req.user);
-    const columns = [
-      { header: 'L8_Code', width: 14 }, { header: 'L8_Name', width: 40 }, { header: 'BAU/NEW', width: 10 },
-      { header: `Thực chi ${data.year - 1} (${data.lastMonth}T)`, width: 20 }, { header: `Ước cả năm ${data.year - 1}`, width: 20 },
-      { header: 'Tăng %', width: 10 }, { header: `Forecast ${data.year}`, width: 20 }, { header: 'Chênh lệch %', width: 14 },
-      ...['Q1', 'Q2', 'Q3', 'Q4'].map((q) => ({ header: `${q}/${data.year}`, width: 16 })),
-      { header: 'Giải trình', width: 40 }, { header: 'Góp ý', width: 40 },
-    ];
-    const rows = data.lines.filter((l) => !l.excluded).map((l) => {
-      const m = spread(l.amount);
-      return [l.costCode, l.name || '', l.expenseType, l.toDate, l.estimate, l.usedRate, l.amount, l.changePct ?? '',
-        ...[0, 3, 6, 9].map((i) => m[i] + m[i + 1] + m[i + 2]), l.note || '', l.comment || ''];
-    });
+    const { columns, rows } = sheetExport(data);
     const buffer = writeXlsx(`${division} ${data.year}`, columns, rows);
     res.json({ name: `forecast-${division}-${data.year}.xlsx`, mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', contentBase64: buffer.toString('base64') });
   }));
