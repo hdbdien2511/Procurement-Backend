@@ -25,7 +25,7 @@ async function enqueue(c, { to, subject, body, kase = null, auto = false, inRepl
     );
     if (r.rows[0].n >= AUTO_LIMIT_PER_HOUR) status = 'SUPPRESSED';
   }
-  const link = config.reviewAppUrl ? `\n\nĐăng nhập cổng để xem: ${config.reviewAppUrl}` : '\n\nĐăng nhập cổng eProcurement để xem.';
+  const link = config.reviewAppUrl ? `\n\nĐăng nhập cổng để xem: ${config.reviewAppUrl}` : '\n\nĐăng nhập cổng Procurement để xem.';
   await c.query(
     `INSERT INTO review_mail_outbox (case_id, to_user, to_email, subject, body, auto, status, message_id, in_reply_to)
      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)`,

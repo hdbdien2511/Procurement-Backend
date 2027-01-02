@@ -34,9 +34,9 @@ async function testSend(to) {
     password = settings.password;
     const mailer = createMailer(settings.mode, settings);
     if (!mailer.canSend) return { ok: false, message: 'Đang tắt kết nối thư.' };
-    const text = 'Thư thử kết nối từ hệ thống eProcurement. Không cần trả lời.';
+    const text = 'Thư thử kết nối từ hệ thống Procurement. Không cần trả lời.';
     await mailer.send({
-      to, subject: '[eProcurement] Thư thử kết nối', text, html: textToHtml(text),
+      to, subject: '[Procurement] Thư thử kết nối', text, html: textToHtml(text),
       messageId: `<test-${randomUUID()}@procurement.local>`, autoSubmitted: true,
     });
     return { ok: true, message: settings.mode === 'mock' ? 'Chế độ mô phỏng: không gửi thư thật.' : `Đã gửi thư thử tới ${to}.` };
