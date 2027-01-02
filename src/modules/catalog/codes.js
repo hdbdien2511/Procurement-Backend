@@ -1,3 +1,4 @@
+const { HttpError } = require('../../shared/http');
 const { audit } = require('../audit/index');
 const { logMove } = require('./main-items');
 
@@ -70,10 +71,19 @@ async function createCodes(c, userId, missing) {
   }
 }
 
+// Mã tạo ngay trong bảng lập ngân sách: giao luôn cho Phòng ban đang lập.
+async function createOwnedCode(c, userId, x, division) {
+  if ((await c.query('SELECT 1 FROM cost_codes WHERE lower(code) = lower($1)', [x.code])).rowCount) {
+    throw new HttpError(409, 'DUPLICATE', `Mã ${x.code} đã có trong danh mục.`);
+  }
+  await createCodes(c, userId, { costCodes: [x], costCenters: [] });
+  await c.query('UPDATE cost_codes SET owner_division = $2 WHERE code = $1', [x.code, division]);
+}
+
 // Bổ sung nhóm ngân sách cho mã đã có nhưng chưa khai.
 async function fillBudgetLevel(c, code, budgetLevel, userId = null) {
   const r = await c.query('UPDATE cost_codes SET budget_level = $2 WHERE code = $1 AND budget_level IS NULL', [code, budgetLevel]);
   if (r.rowCount) await logMove(c, userId, code, null, budgetLevel);
 }
 
-module.exports = { CONSULT_GROUPS, EXPENSE_TYPES, activeCodes, costCodesFor, createCodes, fillBudgetLevel, findCostCode, knownCodes, usableBy };
+module.exports = { CONSULT_GROUPS, EXPENSE_TYPES, activeCodes, costCodesFor, createCodes, createOwnedCode, fillBudgetLevel, findCostCode, knownCodes, usableBy };

@@ -9,6 +9,14 @@ const TYPES = {
   '.msg': { mime: 'application/vnd.ms-outlook' },
 };
 const EXTENSIONS = ['.docx', '.xlsx', '.pdf', '.msg'];
+// Ảnh chỉ nhận ở nơi gọi có bật images; nhận theo chữ ký đầu tệp.
+const PNG = Buffer.from('89504e470d0a1a0a', 'hex');
+const JPEG = Buffer.from('ffd8ff', 'hex');
+const IMAGES = {
+  '.png': { mime: 'image/png', magic: PNG },
+  '.jpg': { mime: 'image/jpeg', magic: JPEG },
+  '.jpeg': { mime: 'image/jpeg', magic: JPEG },
+};
 // Thư Outlook là tệp OLE có các luồng tên __substg1.0_; nhờ đó không nhầm với .doc, .xls đổi đuôi.
 const OLE = Buffer.from('d0cf11e0a1b11ae1', 'hex');
 const MSG_STREAM = Buffer.from('__substg1.0_', 'utf16le');
@@ -43,14 +51,15 @@ function zipEntries(b) {
 const fail = (code, message) => ({ code, message });
 
 // Trả về null nếu tệp hợp lệ, ngược lại {code, message}.
-function checkFile(name, data) {
+function checkFile(name, data, { images = false } = {}) {
   const ext = extensionOf(name);
-  const type = TYPES[ext];
-  if (!type) return fail('FILE_TYPE', `Tệp "${name}": chỉ nhận .docx, .xlsx, .pdf, .msg.`);
+  const type = TYPES[ext] || (images ? IMAGES[ext] : undefined);
+  if (!type) return fail('FILE_TYPE', `Tệp "${name}": chỉ nhận .docx, .xlsx, .pdf, .msg${images ? ', .jpg, .png' : ''}.`);
   if (name.length > 200) return fail('FILE_NAME', 'Tên tệp dài quá 200 ký tự.');
   if (!data.length) return fail('FILE_EMPTY', `Tệp "${name}" rỗng.`);
   if (data.length > MAX_FILE_BYTES) return fail('FILE_TOO_LARGE', `Tệp "${name}" vượt 25 MB.`);
   const wrong = fail('FILE_CONTENT', `Tệp "${name}": nội dung không đúng định dạng, có thể đã đặt mật khẩu. Vui lòng gửi bản không mã hóa.`);
+  if (type.magic) return data.subarray(0, type.magic.length).equals(type.magic) ? null : wrong;
   if (ext === '.msg') return data.subarray(0, 8).equals(OLE) && data.includes(MSG_STREAM) ? null : wrong;
   if (ext === '.pdf') {
     if (data.subarray(0, 5).toString('latin1') !== '%PDF-') return wrong;
@@ -70,18 +79,18 @@ function checkFile(name, data) {
 }
 
 // Kiểm tra cả lần gửi. files: [{name, data: Buffer}]
-function checkUpload(files) {
+function checkUpload(files, options) {
   if (!files.length) return fail('FILE_REQUIRED', 'Cần ít nhất một tệp.');
   if (files.length > MAX_FILES) return fail('FILE_COUNT', `Tối đa ${MAX_FILES} tệp mỗi lần gửi.`);
   if (new Set(files.map((f) => f.name.toLowerCase())).size !== files.length) return fail('FILE_DUPLICATE', 'Có hai tệp trùng tên trong một lần gửi.');
   if (files.reduce((n, f) => n + f.data.length, 0) > MAX_TOTAL_BYTES) return fail('FILE_TOO_LARGE', 'Tổng dung lượng vượt 50 MB.');
   for (const f of files) {
-    const error = checkFile(f.name, f.data);
+    const error = checkFile(f.name, f.data, options);
     if (error) return error;
   }
   return null;
 }
 
 module.exports = {
-  EXTENSIONS, MAX_FILE_BYTES, MAX_TOTAL_BYTES, TYPES, checkFile, checkUpload, cleanName, extensionOf,
+  EXTENSIONS, IMAGES, MAX_FILE_BYTES, MAX_TOTAL_BYTES, TYPES, checkFile, checkUpload, cleanName, extensionOf,
 };

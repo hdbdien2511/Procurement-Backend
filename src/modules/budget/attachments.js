@@ -47,12 +47,12 @@ const SELECT = `SELECT a.id, a.year, a.plan_id AS "planId", a.cost_code AS "cost
 attachmentsRouter.get('/', requirePermission('budget_plan.view', 'budget_cycle.manage'), h(async (req, res) => {
   const q = z.object({ planId: z.coerce.number().int().optional(), year: z.coerce.number().int().optional() }).parse(req.query);
   if (!q.planId) {
-    res.json((await pool.query(`${SELECT} WHERE a.year = $1 AND a.category = 'TEMPLATE' ORDER BY a.name, a.version DESC`, [q.year])).rows);
+    res.json((await pool.query(`${SELECT} WHERE a.year = $1 AND a.category = 'TEMPLATE' AND a.removed_at IS NULL ORDER BY a.name, a.version DESC`, [q.year])).rows);
     return;
   }
   const plan = await viewablePlan(pool, q.planId, req.user);
   const rows = (await pool.query(
-    `${SELECT} WHERE a.plan_id = $1 OR (a.category = 'TEMPLATE' AND a.year = $2) ORDER BY a.category, a.cost_code NULLS FIRST, a.name, a.version DESC`,
+    `${SELECT} WHERE (a.plan_id = $1 OR (a.category = 'TEMPLATE' AND a.year = $2)) AND a.removed_at IS NULL ORDER BY a.category, a.cost_code NULLS FIRST, a.name, a.version DESC`,
     [plan.id, plan.year],
   )).rows;
   const mine = viewRestrictionOf(await assignmentsOf(pool, plan.id), req.user, isNamed(plan.flow, req.user));
@@ -79,7 +79,7 @@ attachmentsRouter.post('/', requirePermission('budget_plan.edit', 'budget_cycle.
   const template = body.category === 'TEMPLATE';
   if (template ? !body.year : !body.planId) throw new HttpError(400, 'VALIDATION', 'Thiếu phiếu hoặc năm ngân sách.');
   if (!can(user, template ? 'budget_cycle.manage' : 'budget_plan.edit')) throw new HttpError(403, 'FORBIDDEN', 'Bạn không có quyền đính tệp này.');
-  const prepared = await prepare(body.files);
+  const prepared = await prepare(body.files, { images: !template });
   await tx(async (c) => {
     let { year } = body;
     let planId = null;
@@ -124,7 +124,7 @@ attachmentsRouter.post('/', requirePermission('budget_plan.edit', 'budget_cycle.
 }));
 
 attachmentsRouter.get('/:id/download', requirePermission('budget_plan.view', 'budget_cycle.manage', 'budget_package.manage', 'budget_package.decide'), h(async (req, res) => {
-  const file = (await pool.query('SELECT * FROM budget_attachments WHERE id = $1', [idOf(req.params.id)])).rows[0];
+  const file = (await pool.query('SELECT * FROM budget_attachments WHERE id = $1 AND removed_at IS NULL', [idOf(req.params.id)])).rows[0];
   if (!file) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy tệp.');
   if (file.package_id) {
     if (!['budget_package.manage', 'budget_package.decide', 'budget_plan.apply'].some((x) => can(req.user, x))) {
@@ -137,6 +137,24 @@ attachmentsRouter.get('/:id/download', requirePermission('budget_plan.view', 'bu
   const data = await getObject(file.object_key);
   await audit(pool, req.user.id, 'BUDGET_FILE_DOWNLOAD', 'budget_attachment', String(file.id), null, { name: file.name, version: file.version });
   res.json({ name: file.name, mime: file.mime, contentBase64: data.toString('base64') });
+}));
+
+// Gỡ chứng từ: chỉ người đã tải lên, khi phiếu còn sửa được. Giữ lại tệp, chỉ đánh dấu đã gỡ.
+attachmentsRouter.delete('/:id', requirePermission('budget_plan.edit', 'budget_cycle.manage'), h(async (req, res) => {
+  await tx(async (c) => {
+    const file = (await c.query(
+      `SELECT id, plan_id, name, uploaded_by FROM budget_attachments WHERE id = $1 AND category = 'EVIDENCE' AND removed_at IS NULL FOR UPDATE`,
+      [idOf(req.params.id)],
+    )).rows[0];
+    if (!file) throw new HttpError(404, 'NOT_FOUND', 'Không tìm thấy tệp.');
+    if (file.uploaded_by !== req.user.id) throw new HttpError(403, 'FORBIDDEN', 'Chỉ người tải lên được gỡ tệp này.');
+    const plan = await loadPlan(c, file.plan_id, true);
+    await assertYearOpen(c, plan.year, req.user);
+    if (!EDITABLE.includes(plan.status)) throw new HttpError(409, 'LOCKED', 'Phiếu đã gửi duyệt hoặc đang hiệu lực, không gỡ tệp được.');
+    await c.query('UPDATE budget_attachments SET removed_at = now(), removed_by = $2 WHERE id = $1', [file.id, req.user.id]);
+    await audit(c, req.user.id, 'BUDGET_FILE_REMOVE', 'budget_plan', String(plan.id), { name: file.name }, null);
+  });
+  res.json({ ok: true });
 }));
 
 module.exports = { attachmentsRouter };

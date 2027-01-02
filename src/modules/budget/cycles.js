@@ -334,16 +334,21 @@ cyclesRouter.post('/:id/publish', requirePermission('budget_cycle.manage'), h(as
 // Người thứ hai duyệt: mở bản nháp, gửi thư kèm tệp tổng hợp của từng Phòng ban.
 cyclesRouter.post('/:id/publish/approve', requirePermission('budget_cycle.manage'), h(async (req, res) => {
   const id = z.coerce.number().int().parse(req.params.id);
+  const chosen = z.object({ divisions: codesSchema.optional() }).parse(req.body || {}).divisions || null;
   const created = await tx(async (c) => {
     const cycle = await openCycle(c, id);
     const problem = decisionError(cycle.request, req.user.id, 'approve');
     if (problem) throw new HttpError(409, problem.code, problem.message);
-    await assertFlowRole(c, cycle.request.divisions, req.user, 'publishRole');
-    await assertReady(c, id, cycle.request.divisions);
-    const count = (await release(c, cycle, id, cycle.request, req.user.id)).length;
+    const divisions = chosen ? cycle.request.divisions.filter((d) => chosen.includes(d)) : cycle.request.divisions;
+    if (!divisions.length) throw new HttpError(409, 'NO_REQUEST', 'Phòng ban này không còn chờ duyệt.');
+    const rest = cycle.request.divisions.filter((d) => !divisions.includes(d));
+    await assertFlowRole(c, divisions, req.user, 'publishRole');
+    await assertReady(c, id, divisions);
+    const count = (await release(c, cycle, id, { ...cycle.request, divisions }, req.user.id)).length;
+    if (rest.length) await c.query('UPDATE budget_cycles SET publish_request = $2 WHERE id = $1', [id, JSON.stringify({ ...cycle.request, divisions: rest })]);
     await mail(c, [cycle.request.by], {
       subject: `Đã duyệt phát hành ngân sách năm ${cycle.year}`,
-      body: `${req.user.fullName} đã duyệt và phát hành cho: ${cycle.request.divisions.join(', ')}. Số đã phát hành gồm cả phần người duyệt chỉnh, xem lịch sử ở màn forecast.`,
+      body: `${req.user.fullName} đã duyệt và phát hành cho: ${divisions.join(', ')}. Số đã phát hành gồm cả phần người duyệt chỉnh, xem lịch sử ở màn forecast.`,
       path: '/budget-cycles',
     });
     return count;

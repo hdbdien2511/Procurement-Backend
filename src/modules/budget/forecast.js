@@ -2,13 +2,14 @@
 const { randomUUID } = require('crypto');
 const { z } = require('zod');
 const { audit, entriesOf } = require('../audit/index');
-const { activeCodes } = require('../catalog/index');
-const { requirePermission } = require('../identity/index');
+const { activeCodes, createOwnedCode } = require('../catalog/index');
+const { requirePermission, usersWithPermission } = require('../identity/index');
 const { pool, tx } = require('../../shared/db');
 const { h, HttpError } = require('../../shared/http');
 const { writeXlsx } = require('../../shared/xlsx');
 const { namedIds } = require('../workflow/index');
 const { roleGateError } = require('./cycle-rules');
+const { mail } = require('./notify');
 const { codeErrors } = require('./validate');
 const { changePct, compute, groupOf, missingFields, needsNote, notReady, settingsOf, sheetOf, spread } = require('./forecast-rules');
 const { addComment, changedSince, markSubmitted, mergeSheet, overrideOf, removeComment, threadsOf, unfixed } = require('./forecast-sheet-rules');
@@ -497,6 +498,26 @@ function forecastRoutes(router, deps) {
       else if (sheet.fix) sheet.fix = { ...sheet.fix, done: true };
       return sheet;
     }));
+  }));
+
+  // Thiếu mã thì tạo ngay ở bảng: ghi vào danh mục, giao cho Phòng ban, báo người quản trị danh mục rà sau.
+  router.post('/:id/forecast/:code/new-code', manage, h(async (req, res) => {
+    const { id, division } = idOf(req);
+    const b = z.object({
+      code: z.string().trim().min(1, 'Nhập mã.').max(50), name: z.string().trim().min(1, 'Nhập tên khoản chi.').max(500),
+      expenseType: z.enum(['BAU', 'NEW']), budgetLevel: z.string().trim().min(1, 'Chọn Main Item.').max(200),
+    }).parse(req.body);
+    await tx(async (c) => {
+      await guard(c, id, division, req.user);
+      await createOwnedCode(c, req.user.id, b, division);
+      const admins = (await usersWithPermission(c, 'catalog.manage')).map((u) => u.id);
+      await mail(c, admins, {
+        subject: `Mã chi phí mới cần rà soát: ${b.code}`,
+        body: `${req.user.fullName} tạo mã ${b.code} - ${b.name} (${b.budgetLevel}) cho ${division} khi lập ngân sách.`,
+        path: '/catalog',
+      });
+    });
+    res.json(await view(pool, id, division, req.user));
   }));
 
   // Người duyệt trả lại (sửa rồi trình lại) hoặc từ chối (loại khỏi đợt này) riêng một Phòng ban. Bản nháp vẫn giữ.
